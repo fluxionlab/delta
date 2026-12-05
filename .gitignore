@@ -1,0 +1,7 @@
+target/
+_build/
+.mooncakes/
+node_modules/
+.DS_Store
+prompt/output/
+*.log
