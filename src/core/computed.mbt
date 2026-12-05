@@ -11,7 +11,7 @@ pub struct TrackContext {
 /// Registers a cleanup callback on this evaluation's scope. Executed in LIFO
 /// order right before the next recomputation or upon disposal.
 pub fn TrackContext::on_cleanup(self : TrackContext, cb : () -> Unit) -> Unit {
-  if self.rt.is_scope_alive(self.eval_scope) {
+  if self.rt.is_scope_active(self.eval_scope) {
     self.rt.scopes[self.eval_scope.index].cleanups.push(cb)
   }
 }
@@ -113,7 +113,7 @@ pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
     if slot.scheduler is None && slot.state != Clean {
       self.rt.ensure_computed_fresh(self.id)
     }
-    if self.rt.tracking_stack.length() > 0 {
+    if self.rt.is_tracking() {
       self.rt.track_signal(self.id)
     }
   }

@@ -6,6 +6,19 @@ import {
 }
 
 // Values
+pub fn autorun(Runtime, () -> Unit) -> EffectHandle
+
+pub fn autorun_with_options(Runtime, scheduler? : &Scheduler, (TrackContext) -> Unit) -> EffectHandle
+
+pub fn[T] batch(Runtime, () -> T raise?) -> T raise?
+
+pub fn[T] on_change(Runtime, Atom[T], (T, T) -> Unit) -> EffectHandle
+
+pub fn once(Runtime, () -> Bool) -> EffectHandle
+
+pub fn once_with_options(Runtime, scheduler? : &Scheduler, (TrackContext) -> Bool) -> EffectHandle
+
+pub fn[T] untrack(Runtime, () -> T raise?) -> T raise?
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -43,6 +56,13 @@ pub fn[T] Computed::new_with_options(Runtime, eq~ : (T, T) -> Bool, scheduler? :
 pub fn[T] Computed::peek(Self[T]) -> T
 pub fn[T] Computed::raw(Self[T]) -> T
 pub fn[T] Computed::try_get(Self[T]) -> T raise CoreError
+
+pub struct EffectHandle {
+  // private fields
+}
+pub fn EffectHandle::dispose(Self) -> Unit
+pub fn EffectHandle::id(Self) -> EffectId
+pub fn EffectHandle::is_alive(Self) -> Bool
 
 #derive(Eq, Hash, @debug.Debug)
 pub struct EffectId {
@@ -92,11 +112,15 @@ pub fn RetainedDiagnostics::total_created_signals(Self) -> Int32
 pub struct Runtime {
   // private fields
 }
+pub fn[T] Runtime::batch(Self, () -> T raise?) -> T raise?
+pub fn Runtime::clear_effect_deps(Self, EffectId) -> Unit
 pub fn Runtime::create_custom_signal(Self) -> SignalId
 pub fn Runtime::create_detached_scope(Self) -> OwnerScope
+pub fn Runtime::create_manual_effect(Self, scheduler? : &Scheduler, () -> Unit) -> EffectId
 pub fn Runtime::create_scope(Self) -> OwnerScope
 pub fn Runtime::current_scope(Self) -> ScopeId?
 pub fn Runtime::diagnostics(Self) -> RetainedDiagnostics
+pub fn Runtime::dispose_effect(Self, EffectId) -> Unit
 pub fn Runtime::dispose_scope(Self, ScopeId) -> Unit
 pub fn Runtime::dispose_signal(Self, SignalId) -> Unit
 pub fn Runtime::in_batch(Self) -> Bool
@@ -104,12 +128,14 @@ pub fn Runtime::is_effect_alive(Self, EffectId) -> Bool
 pub fn Runtime::is_scope_alive(Self, ScopeId) -> Bool
 pub fn Runtime::is_signal_alive(Self, SignalId) -> Bool
 pub fn Runtime::is_tracking(Self) -> Bool
+pub fn Runtime::manual_track(Self, EffectId, SignalId) -> Unit
 pub fn Runtime::new() -> Self
 pub fn Runtime::notify_signal(Self, SignalId) -> Unit
 pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::pause_collect_child(Self) -> Unit
 pub fn Runtime::resume_collect_child(Self) -> Unit
 pub fn Runtime::track_signal(Self, SignalId) -> Unit
+pub fn[T] Runtime::untrack(Self, () -> T raise?) -> T raise?
 pub fn[T] Runtime::with_scope(Self, OwnerScope, () -> T raise?) -> T raise?
 pub fn[T] Runtime::without_owner(Self, () -> T raise?) -> T raise?
 

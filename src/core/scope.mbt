@@ -101,9 +101,10 @@ pub fn OwnerScope::is_alive(self : OwnerScope) -> Bool {
 
 ///|
 /// Registers a cleanup callback on this scope to execute in LIFO order upon
-/// `dispose`. Safe no-op if this scope has already been disposed.
+/// `dispose`. Safe no-op if this scope has already been disposed or is
+/// currently disposing.
 pub fn OwnerScope::on_cleanup(self : OwnerScope, cb : () -> Unit) -> Unit {
-  if self.rt.is_scope_alive(self.id) {
+  if self.rt.is_scope_active(self.id) {
     self.rt.scopes[self.id.index].cleanups.push(cb)
   }
 }

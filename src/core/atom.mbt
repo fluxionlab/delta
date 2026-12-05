@@ -54,7 +54,7 @@ pub fn[T] Atom::from_lazy(getter : () -> T) -> Atom[T] {
 pub fn[T] Atom::get(self : Atom[T]) -> T {
   match self.repr {
     Mutable(rt, id, cell, _) => {
-      if rt.tracking_stack.length() > 0 {
+      if rt.is_tracking() {
         rt.track_signal(id)
       }
       cell.val

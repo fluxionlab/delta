@@ -14,36 +14,7 @@ fn wb_remove_edge(
 
 ///|
 fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
-  let owner = rt.active_owner_scope()
-  let id : EffectId = match rt.free_effects.pop() {
-    Some(idx) => {
-      rt.effect_alive[idx] = true
-      rt.effect_owner[idx] = owner
-      rt.effect_deps[idx].clear()
-      rt.effect_on_notify[idx] = Some(on_notify)
-      rt.effect_dirty[idx] = false
-      rt.effect_disposing[idx] = false
-      { index: idx, gen: rt.effect_gen[idx], }
-    }
-    None => {
-      let idx = rt.effect_alive.length()
-      let gen = 1
-      rt.effect_alive.push(true)
-      rt.effect_gen.push(gen)
-      rt.effect_owner.push(owner)
-      rt.effect_deps.push([])
-      rt.effect_on_notify.push(Some(on_notify))
-      rt.effect_dirty.push(false)
-      rt.effect_disposing.push(false)
-      { index: idx, gen, }
-    }
-  }
-  rt.active_effects += 1
-  match owner {
-    Some(scope_id) => rt.scopes[scope_id.index].owned_effects.push(id)
-    None => ()
-  }
-  id
+  rt.create_manual_effect(on_notify)
 }
 
 ///|
@@ -52,10 +23,7 @@ fn[T] wb_with_tracking_effect(
   eff_id : EffectId,
   f : () -> T raise?,
 ) -> T raise? {
-  rt.tracking_stack.push({
-    subscriber: SubscriberId::from_effect(eff_id),
-    collected: None,
-  })
+  rt.tracking_stack.push(Active(SubscriberId::from_effect(eff_id), None))
   defer ignore(rt.tracking_stack.pop())
   f()
 }
@@ -76,25 +44,47 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     if slot.alive {
       live_scopes += 1
       assert_false(slot.disposing)
-      // Structural single-ownership check: distinguish Computed internal
-      // eval_scopes (`owner_signal is Some`) from user OwnerScopes (`None`).
-      match slot.owner_signal {
-        Some(sig_id) => {
+      // Structural single-ownership check: distinguish Computed/Effect internal
+      // eval_scopes (`eval_owner is Some`) from user OwnerScopes (`None`).
+      match slot.eval_owner {
+        Some(owner_sub) => {
           assert_eq(slot.parent, None)
-          assert_true(rt.is_signal_alive(sig_id))
-          assert_true(rt.signals[sig_id.index].kind == Computed)
-          assert_eq(rt.signals[sig_id.index].eval_scope, Some(sid))
-          match rt.signals[sig_id.index].owner {
-            Some(owner_sid) =>
-              if rt.is_scope_alive(owner_sid) {
-                assert_eq(slot.depth, rt.scopes[owner_sid.index].depth + 1)
-              }
-            None => assert_eq(slot.depth, 0)
-          }
           for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
             if rt.scopes[s_idx].alive {
               assert_false(array_contains(rt.scopes[s_idx].children, sid))
             }
+          }
+          match owner_sub.to_computed_id() {
+            Some(sig_id) => {
+              assert_true(rt.is_signal_alive(sig_id))
+              assert_true(rt.signals[sig_id.index].kind == Computed)
+              assert_eq(rt.signals[sig_id.index].eval_scope, Some(sid))
+              match rt.signals[sig_id.index].owner {
+                Some(owner_sid) =>
+                  if rt.is_scope_alive(owner_sid) {
+                    assert_eq(slot.depth, rt.scopes[owner_sid.index].depth + 1)
+                  }
+                None => assert_eq(slot.depth, 0)
+              }
+            }
+            None =>
+              match owner_sub.to_effect_id() {
+                Some(eff_id) => {
+                  assert_true(rt.is_effect_alive(eff_id))
+                  assert_eq(rt.effects[eff_id.index].eval_scope, Some(sid))
+                  match rt.effects[eff_id.index].owner {
+                    Some(owner_sid) =>
+                      if rt.is_scope_alive(owner_sid) {
+                        assert_eq(
+                          slot.depth,
+                          rt.scopes[owner_sid.index].depth + 1,
+                        )
+                      }
+                    None => assert_eq(slot.depth, 0)
+                  }
+                }
+                None => fail("unexpected eval_owner kind")
+              }
           }
         }
         None =>
@@ -128,12 +118,12 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       for j = 0; j < slot.owned_effects.length(); j = j + 1 {
         let eff_id = slot.owned_effects[j]
         assert_true(rt.is_effect_alive(eff_id))
-        assert_eq(rt.effect_owner[eff_id.index], Some(sid))
+        assert_eq(rt.effects[eff_id.index].owner, Some(sid))
       }
     } else {
       dead_scopes += 1
       assert_eq(slot.parent, None)
-      assert_eq(slot.owner_signal, None)
+      assert_true(slot.eval_owner is None)
       assert_false(slot.disposing)
       assert_eq(slot.depth, 0)
       assert_eq(slot.children.length(), 0)
@@ -182,7 +172,10 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
               // Structural single-ownership invariant (DEF-05): a Computed's
               // internal eval_scope must NEVER be attached as a child of any
               // OwnerScope (sole owner & disposal path is the Computed itself).
-              assert_eq(rt.scopes[esid.index].owner_signal, Some(sig_id))
+              assert_true(
+                rt.scopes[esid.index].eval_owner ==
+                Some(SubscriberId::from_computed(sig_id)),
+              )
               assert_eq(rt.scopes[esid.index].parent, None)
               for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
                 if rt.scopes[s_idx].alive {
@@ -251,7 +244,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
               Some(eff_id) => {
                 assert_true(rt.is_effect_alive(eff_id))
                 assert_true(
-                  array_contains(rt.effect_deps[eff_id.index], sig_id),
+                  array_contains(rt.effects[eff_id.index].deps, sig_id),
                 )
               }
               None => fail("unexpected subscriber kind")
@@ -293,17 +286,36 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   let mut live_effects = 0
   let mut dead_effects = 0
   let mut effect_edge_sum = 0
-  for i = 0; i < rt.effect_alive.length(); i = i + 1 {
-    let eff_id : EffectId = { index: i, gen: rt.effect_gen[i], }
+  for i = 0; i < rt.effects.length(); i = i + 1 {
+    let slot = rt.effects[i]
+    let eff_id : EffectId = { index: i, gen: slot.gen, }
     let sub_id = SubscriberId::from_effect(eff_id)
-    if rt.effect_alive[i] {
+    if slot.alive {
       live_effects += 1
-      assert_false(rt.effect_disposing[i])
-      assert_true(rt.effect_on_notify[i] is Some(_))
-      if !rt.flushing {
-        assert_false(rt.effect_dirty[i])
+      assert_false(slot.disposing)
+      assert_false(slot.pending_dispose)
+      assert_true(slot.on_notify is Some(_))
+      if !rt.flushing && slot.scheduler is None {
+        assert_false(slot.dirty)
+        assert_false(slot.scheduled)
       }
-      match rt.effect_owner[i] {
+      // Structural single-ownership invariant (symmetric to DEF-05): an
+      // Effect's internal eval_scope must NEVER be attached as a child of any
+      // OwnerScope (sole owner & disposal path is the Effect itself).
+      match slot.eval_scope {
+        Some(esid) => {
+          assert_true(rt.is_scope_alive(esid))
+          assert_true(rt.scopes[esid.index].eval_owner == Some(sub_id))
+          assert_eq(rt.scopes[esid.index].parent, None)
+          for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+            if rt.scopes[s_idx].alive {
+              assert_false(array_contains(rt.scopes[s_idx].children, esid))
+            }
+          }
+        }
+        None => ()
+      }
+      match slot.owner {
         Some(sid) => {
           assert_true(rt.is_scope_alive(sid))
           assert_true(
@@ -312,7 +324,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         }
         None => ()
       }
-      let deps = rt.effect_deps[i]
+      let deps = slot.deps
       effect_edge_sum += deps.length()
       for j = 0; j < deps.length(); j = j + 1 {
         let sig_id = deps[j]
@@ -326,19 +338,26 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       }
     } else {
       dead_effects += 1
-      assert_eq(rt.effect_owner[i], None)
-      assert_eq(rt.effect_deps[i].length(), 0)
-      assert_true(rt.effect_on_notify[i] is None)
-      assert_false(rt.effect_dirty[i])
-      assert_false(rt.effect_disposing[i])
+      assert_eq(slot.owner, None)
+      assert_false(slot.disposing)
+      assert_eq(slot.deps.length(), 0)
+      assert_eq(slot.eval_scope, None)
+      assert_true(slot.on_notify is None)
+      assert_true(slot.scheduler is None)
+      assert_false(slot.dirty)
+      assert_false(slot.scheduled)
+      assert_eq(slot.scheduled_epoch, 0)
+      assert_eq(slot.creation_seq, 0)
+      assert_false(slot.pending_dispose)
+      assert_eq(slot.last_eval_seq, 0)
     }
   }
   assert_eq(snap.active_effects, live_effects)
   assert_eq(rt.free_effects.length(), dead_effects)
   for i = 0; i < rt.free_effects.length(); i = i + 1 {
     let idx = rt.free_effects[i]
-    assert_true(idx >= 0 && idx < rt.effect_alive.length())
-    assert_false(rt.effect_alive[idx])
+    assert_true(idx >= 0 && idx < rt.effects.length())
+    assert_false(rt.effects[idx].alive)
     for j = i + 1; j < rt.free_effects.length(); j = j + 1 {
       assert_true(rt.free_effects[j] != idx)
     }
@@ -412,9 +431,9 @@ test "wb: slotmap recycling and generation guard reject stale handles" {
   let e1 = wb_alloc_effect(rt, fn() { () })
   assert_eq(e1.index(), 0)
   assert_eq(e1.gen(), 1)
-  rt.dispose_effect_internal(e1)
+  rt.dispose_effect(e1)
   assert_false(rt.is_effect_alive(e1))
-  assert_true(rt.effect_on_notify[0] is None)
+  assert_true(rt.effects[0].on_notify is None)
 
   let e2 = wb_alloc_effect(rt, fn() { count2.val += 1 })
   assert_eq(e2.index(), 0)
@@ -422,7 +441,7 @@ test "wb: slotmap recycling and generation guard reject stale handles" {
   assert_true(e1 != e2)
 
   // Stale e1 disposal must not affect e2
-  rt.dispose_effect_internal(e1)
+  rt.dispose_effect(e1)
   assert_true(rt.is_effect_alive(e2))
 
   // Out-of-bounds forged IDs safely rejected
@@ -434,7 +453,7 @@ test "wb: slotmap recycling and generation guard reject stale handles" {
   assert_false(rt.is_effect_alive({ index: 99, gen: 1, }))
 
   // Clean up everything
-  rt.dispose_effect_internal(e2)
+  rt.dispose_effect(e2)
   a2.dispose()
   s2.dispose()
   assert_diagnostics_consistent(rt)
@@ -548,14 +567,14 @@ test "wb: signal dispose detaches subscriber and effect dispose detaches signal"
   // Dispose signal `a` while `eff` is still alive
   a.dispose()
   assert_eq(rt.diagnostics().active_edges, 1)
-  assert_eq(rt.effect_deps[eff.index()].length(), 1)
+  assert_eq(rt.effects[eff.index()].deps.length(), 1)
   assert_diagnostics_consistent(rt)
 
   // Dispose `eff` while `b` is still alive
-  rt.dispose_effect_internal(eff)
+  rt.dispose_effect(eff)
   assert_eq(rt.diagnostics().active_edges, 0)
   assert_eq(rt.signals[b.id().unwrap().index()].subscribers.length(), 0)
-  assert_true(rt.effect_on_notify[eff.index()] is None)
+  assert_true(rt.effects[eff.index()].on_notify is None)
   assert_diagnostics_consistent(rt)
 
   // Clean up remaining atom
@@ -574,7 +593,7 @@ test "wb: notify_signal snapshot handles subscriber self-disposal safely" {
   let eff1 = wb_alloc_effect(rt, fn() {
     log.push("e1")
     match eff1_ref.val {
-      Some(id) => rt.dispose_effect_internal(id)
+      Some(id) => rt.dispose_effect(id)
       None => ()
     }
   })
@@ -595,7 +614,7 @@ test "wb: notify_signal snapshot handles subscriber self-disposal safely" {
   rt.notify_signal(sig)
   assert_eq(log, ["e1", "e2", "e2"])
 
-  rt.dispose_effect_internal(eff2)
+  rt.dispose_effect(eff2)
   rt.dispose_signal(sig)
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
@@ -777,7 +796,7 @@ test "wb: atom self-disposal inside update and from_lazy inner tracking" {
   assert_eq(rt.diagnostics().active_edges, 0)
   assert_diagnostics_consistent(rt)
 
-  rt.dispose_effect_internal(eff)
+  rt.dispose_effect(eff)
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
@@ -1636,6 +1655,491 @@ test "wb: DEF-05 scope dispose never resurrects owned computeds across cleanups"
   assert_diagnostics_consistent(rt)
 
   ext.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-06 disposing scope on stack rejects new nodes and cleanups" {
+  let rt = Runtime::new()
+  let ext = Atom::new(rt, 1)
+
+  // Scenarios 1-3: child1.with_scope(fn() { parent.dispose() }) where sibling
+  // child2.on_cleanup reads current_scope(), registers cleanups, and creates
+  // OwnerScope, Atom, Computed, and autorun.
+  let parent = rt.create_scope()
+  let mut child1_opt : OwnerScope? = None
+  let mut child2_opt : OwnerScope? = None
+  parent.with_scope(fn() {
+    child1_opt = Some(rt.create_scope())
+    child2_opt = Some(rt.create_scope())
+  })
+  let child1 = child1_opt.unwrap()
+  let child2 = child2_opt.unwrap()
+
+  let sneaky1_runs = Ref(0)
+  let sneaky2_runs = Ref(0)
+  let sneaky_eff_runs = Ref(0)
+  let sneaky1_opt : Ref[Computed[Int32]?] = Ref(None)
+  let sneaky2_opt : Ref[Computed[Int32]?] = Ref(None)
+  let sneaky_scope_opt : Ref[OwnerScope?] = Ref(None)
+  let sneaky_atom_opt : Ref[Atom[Int32]?] = Ref(None)
+  let sneaky_eff_opt : Ref[EffectHandle?] = Ref(None)
+  let observed_current : Ref[ScopeId?] = Ref(Some(parent.id()))
+  let late_cleanup_ran = Ref(false)
+
+  child2.on_cleanup(fn() {
+    observed_current.val = rt.current_scope()
+    rt.on_cleanup(fn() { late_cleanup_ran.val = true })
+    child1.on_cleanup(fn() { late_cleanup_ran.val = true })
+    sneaky_scope_opt.val = Some(rt.create_scope())
+    sneaky_atom_opt.val = Some(Atom::new(rt, 99))
+    sneaky1_opt.val = Some(
+      Computed::new(rt, fn() {
+        sneaky1_runs.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() { ext.set(v + 10) })
+        v
+      }),
+    )
+    sneaky2_opt.val = Some(
+      Computed::new(rt, fn() {
+        sneaky2_runs.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() { ext.set(v + 20) })
+        v
+      }),
+    )
+    sneaky_eff_opt.val = Some(
+      autorun(rt, fn() {
+        sneaky_eff_runs.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() { ext.set(v + 30) })
+      }),
+    )
+  })
+
+  child1.with_scope(fn() { parent.dispose() })
+
+  assert_eq(observed_current.val, None)
+  assert_false(late_cleanup_ran.val)
+  assert_eq(sneaky1_runs.val, 1)
+  assert_eq(sneaky2_runs.val, 1)
+  assert_eq(sneaky_eff_runs.val, 1)
+
+  // All nodes created while child1 was disposing are detached (not attached to child1)
+  let s_scope = sneaky_scope_opt.val.unwrap()
+  let s_atom = sneaky_atom_opt.val.unwrap()
+  let s1 = sneaky1_opt.val.unwrap()
+  let s2 = sneaky2_opt.val.unwrap()
+  let s_eff = sneaky_eff_opt.val.unwrap()
+  assert_true(s_scope.is_alive())
+  assert_true(s_atom.is_alive())
+  assert_true(s1.is_alive())
+  assert_true(s2.is_alive())
+  assert_true(s_eff.is_alive())
+  s_scope.dispose()
+  s_atom.dispose()
+  s1.dispose()
+  s2.dispose()
+  s_eff.dispose()
+  assert_diagnostics_consistent(rt)
+
+  // Scenarios 4 & 5: Explicit child1.with_scope(...) when child1.disposing == true,
+  // and TrackContext::on_cleanup on Computed & autorun when eval_scope.disposing == true.
+  let parent2 = rt.create_scope()
+  let mut c1_opt : OwnerScope? = None
+  let mut c2_opt : OwnerScope? = None
+  let comp_ctx_ref : Ref[TrackContext?] = Ref(None)
+  let eff_ctx_ref : Ref[TrackContext?] = Ref(None)
+  let detached_in_with_scope : Ref[Atom[Int32]?] = Ref(None)
+  let explicit_ws_current : Ref[ScopeId?] = Ref(Some(parent2.id()))
+  let late_ctx_cleanup_ran = Ref(false)
+
+  parent2.with_scope(fn() {
+    let c1 = rt.create_scope()
+    c1_opt = Some(c1)
+    c1.with_scope(fn() {
+      ignore(
+        Computed::new_with_options(rt, eq=fn(a, b) { a == b }, fn(ctx) {
+          comp_ctx_ref.val = Some(ctx)
+          ext.get()
+        }),
+      )
+      ignore(
+        autorun_with_options(rt, fn(ctx) {
+          eff_ctx_ref.val = Some(ctx)
+          ignore(ext.get())
+        }),
+      )
+    })
+    let c2 = rt.create_scope()
+    c2_opt = Some(c2)
+  })
+  let p2_c1 = c1_opt.unwrap()
+  let p2_c2 = c2_opt.unwrap()
+  p2_c2.on_cleanup(fn() {
+    // Calling with_scope on disposing p2_c1 must NOT bind or attach anything
+    p2_c1.with_scope(fn() {
+      explicit_ws_current.val = rt.current_scope()
+      rt.on_cleanup(fn() { late_ctx_cleanup_ran.val = true })
+      detached_in_with_scope.val = Some(Atom::new(rt, 7))
+    })
+    // Calling TrackContext::on_cleanup on disposing eval_scopes must be ignored
+    match comp_ctx_ref.val {
+      Some(ctx) => ctx.on_cleanup(fn() { late_ctx_cleanup_ran.val = true })
+      None => ()
+    }
+    match eff_ctx_ref.val {
+      Some(ctx) => ctx.on_cleanup(fn() { late_ctx_cleanup_ran.val = true })
+      None => ()
+    }
+  })
+
+  parent2.dispose()
+  assert_eq(explicit_ws_current.val, None)
+  assert_false(late_ctx_cleanup_ran.val)
+  let detached_a = detached_in_with_scope.val.unwrap()
+  assert_true(detached_a.is_alive())
+  detached_a.dispose()
+  ext.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: autorun single-owner eval_scope, dispose disarm, and scheduled re-dirty" {
+  let rt = Runtime::new()
+  let ext = Atom::new(rt, 1)
+
+  // 1. Sibling autorun + Computed + QueueScheduler autorun + scope cleanup
+  //    all mutating `ext` during teardown must never resurrect any node.
+  let scope = rt.create_scope()
+  let q = QueueScheduler::new()
+  let tearing_down = Ref(false)
+  let a1_runs = Ref(0)
+  let a1_cleanups = Ref(0)
+  let a2_runs = Ref(0)
+  let a2_cleanups = Ref(0)
+  let c_runs = Ref(0)
+  let c_cleanups = Ref(0)
+  let qa_runs = Ref(0)
+  let qa_cleanups = Ref(0)
+
+  scope.with_scope(fn() {
+    scope.on_cleanup(fn() { ext.set(999) })
+    ignore(
+      autorun(rt, fn() {
+        a1_runs.val += 1
+        let _ = ext.get()
+        rt.on_cleanup(fn() {
+          a1_cleanups.val += 1
+          if tearing_down.val {
+            ext.set(100)
+          }
+        })
+      }),
+    )
+    ignore(
+      Computed::new(rt, fn() {
+        c_runs.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() {
+          c_cleanups.val += 1
+          if tearing_down.val {
+            ext.set(200)
+          }
+        })
+        v * 2
+      }),
+    )
+    ignore(
+      autorun(rt, fn() {
+        a2_runs.val += 1
+        let _ = ext.get()
+        rt.on_cleanup(fn() {
+          a2_cleanups.val += 1
+          if tearing_down.val {
+            ext.set(300)
+          }
+        })
+      }),
+    )
+    ignore(
+      autorun_with_options(rt, scheduler=q, fn(ctx) {
+        qa_runs.val += 1
+        let _ = ext.get()
+        ctx.on_cleanup(fn() {
+          qa_cleanups.val += 1
+          if tearing_down.val {
+            ext.set(400)
+          }
+        })
+      }),
+    )
+  })
+  assert_diagnostics_consistent(rt)
+
+  // Trigger queue so qa is also queued before dispose
+  ext.set(2)
+  assert_eq(a1_runs.val, 2)
+  assert_eq(a2_runs.val, 2)
+  assert_eq(c_runs.val, 2)
+  assert_eq(qa_runs.val, 1)
+  assert_eq(q.pending_count(), 1)
+  assert_diagnostics_consistent(rt)
+
+  tearing_down.val = true
+  scope.dispose()
+  assert_eq(a1_runs.val, 2)
+  assert_eq(a1_cleanups.val, 2)
+  assert_eq(a2_runs.val, 2)
+  assert_eq(a2_cleanups.val, 2)
+  assert_eq(c_runs.val, 2)
+  assert_eq(c_cleanups.val, 2)
+  assert_eq(qa_runs.val, 1)
+  assert_eq(qa_cleanups.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Flushing stale task in QueueScheduler after dispose is a safe no-op
+  q.flush()
+  assert_eq(qa_runs.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // 2. DEF-04 equivalent on QueueScheduler autorun: on_cleanup + body write
+  //    upstream, plus clear() + upstream write inside flush.
+  let a = Atom::new(rt, 1)
+  let q2 = QueueScheduler::new()
+  let seen1 : Array[Int32] = []
+  let seen2 : Array[Int32] = []
+  let h1 = autorun_with_options(rt, scheduler=q2, fn(ctx) {
+    let v = a.get()
+    seen1.push(v)
+    if v == 3 {
+      a.set(4)
+    }
+    ctx.on_cleanup(fn() {
+      if a.peek() == 2 {
+        q2.clear()
+        a.set(3)
+      }
+    })
+  })
+  let h2 = autorun_with_options(rt, scheduler=q2, fn(_ctx) {
+    seen2.push(a.get())
+  })
+  assert_eq(seen1, [1])
+  assert_eq(seen2, [1])
+
+  a.set(2)
+  assert_eq(q2.pending_count(), 2)
+  q2.flush()
+  // h1 cleanup cleared q2 and wrote a=3, h1 body read 3 and wrote a=4, then
+  // next wave flushed h1 and h2 to converge on 4.
+  assert_eq(a.peek(), 4)
+  assert_eq(seen1[seen1.length() - 1], 4)
+  assert_eq(seen2[seen2.length() - 1], 4)
+  assert_diagnostics_consistent(rt)
+
+  h1.dispose()
+  h2.dispose()
+  a.dispose()
+  ext.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: R-04 dynamic reconnect diamond, nested autorun, once self-dispose, and batch rewrite" {
+  let rt = Runtime::new()
+
+  // 1. Dynamic reconnect diamond feeding an autorun: zero glitch, exact 1 run
+  let flag = Atom::new(rt, true)
+  let src = Atom::new(rt, 1)
+  let left = Computed::new(rt, fn() { src.get() + 10 })
+  let right = Computed::new(rt, fn() { src.get() * 10 })
+  let dynamic_join = Computed::new(rt, fn() {
+    if flag.get() {
+      left.get()
+    } else {
+      left.get() + right.get()
+    }
+  })
+  let observed : Array[Int32] = []
+  let h_join = autorun(rt, fn() { observed.push(dynamic_join.get()) })
+  assert_eq(observed, [11])
+
+  rt.batch(fn() {
+    flag.set(false)
+    src.set(2)
+  })
+  // left = 12, right = 20 => dynamic_join = 32 in a single glitch-free wave
+  assert_eq(observed, [11, 32])
+  assert_diagnostics_consistent(rt)
+
+  // 2. Unowned 3-level nested autorun sharing deps: 0 zombie runs even when
+  //    innermost dep is mutated before outer dep in the same batch!
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 10)
+  let c = Atom::new(rt, 100)
+  let log : Array[String] = []
+  let outer_h = autorun(rt, fn() {
+    let av = a.get()
+    log.push("L1:" + av.to_string())
+    ignore(
+      autorun(rt, fn() {
+        let bv = b.get()
+        log.push("L2:" + av.to_string() + ":" + bv.to_string())
+        ignore(
+          autorun(rt, fn() {
+            let cv = c.get()
+            log.push(
+              "L3:" +
+              av.to_string() +
+              ":" +
+              bv.to_string() +
+              ":" +
+              cv.to_string(),
+            )
+          }),
+        )
+      }),
+    )
+  })
+  assert_eq(log, ["L1:1", "L2:1:10", "L3:1:10:100"])
+  assert_diagnostics_consistent(rt)
+
+  // Mutate inner deps BEFORE outer dep inside one batch: outer MUST run first
+  // and dispose old L2/L3 so zero stale L2/L3 executions occur.
+  log.clear()
+  rt.batch(fn() {
+    c.set(200)
+    b.set(20)
+    a.set(2)
+  })
+  assert_eq(log, ["L1:2", "L2:2:20", "L3:2:20:200"])
+  assert_diagnostics_consistent(rt)
+
+  // 3. `once` self-disposing mid-batch & releasing all edges synchronously
+  let once_runs = Ref(0)
+  let once_cleanups = Ref(0)
+  let edges_before_once = rt.diagnostics().active_edges
+  let effects_before_once = rt.diagnostics().active_effects
+  let once_h = once(rt, fn() {
+    once_runs.val += 1
+    let v = a.get()
+    rt.on_cleanup(fn() { once_cleanups.val += 1 })
+    v >= 5
+  })
+  assert_true(once_h.is_alive())
+  assert_eq(rt.diagnostics().active_effects, effects_before_once + 1)
+  assert_eq(rt.diagnostics().active_edges, edges_before_once + 1)
+  assert_diagnostics_consistent(rt)
+
+  rt.batch(fn() {
+    a.set(4)
+    a.set(5)
+  })
+  assert_false(once_h.is_alive())
+  assert_eq(once_runs.val, 2)
+  assert_eq(once_cleanups.val, 2)
+  assert_eq(rt.diagnostics().active_effects, effects_before_once)
+  assert_eq(rt.diagnostics().active_edges, edges_before_once)
+  assert_diagnostics_consistent(rt)
+
+  // Clean up everything
+  outer_h.dispose()
+  h_join.dispose()
+  dynamic_join.dispose()
+  left.dispose()
+  right.dispose()
+  flag.dispose()
+  src.dispose()
+  a.dispose()
+  b.dispose()
+  c.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: Q-02 manual effect hooks, clear_effect_deps, scheduler, and slot recycling" {
+  let rt = Runtime::new()
+  let scope = rt.create_scope()
+  let hits = Ref(0)
+  let q_hits = Ref(0)
+  let q = QueueScheduler::new()
+  let sig1 = rt.create_custom_signal()
+  let sig2 = rt.create_custom_signal()
+
+  let mut e1_opt : EffectId? = None
+  let mut e2_opt : EffectId? = None
+  scope.with_scope(fn() {
+    let e1 = rt.create_manual_effect(fn() { hits.val += 1 })
+    let e2 = rt.create_manual_effect(scheduler=q, fn() { q_hits.val += 1 })
+    e1_opt = Some(e1)
+    e2_opt = Some(e2)
+    // Deduplicated manual_track
+    rt.manual_track(e1, sig1)
+    rt.manual_track(e1, sig1)
+    rt.manual_track(e1, sig2)
+    rt.manual_track(e2, sig1)
+  })
+  let e1 = e1_opt.unwrap()
+  let e2 = e2_opt.unwrap()
+  assert_eq(rt.diagnostics().active_effects, 2)
+  assert_eq(rt.diagnostics().created_effects, 2)
+  assert_eq(rt.diagnostics().active_edges, 3)
+  assert_diagnostics_consistent(rt)
+
+  rt.notify_signal(sig1)
+  assert_eq(hits.val, 1)
+  assert_eq(q_hits.val, 0)
+  assert_eq(q.pending_count(), 1)
+  q.flush()
+  assert_eq(q_hits.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // clear_effect_deps detaches all edges from e1 without disposing e1
+  rt.clear_effect_deps(e1)
+  assert_true(rt.is_effect_alive(e1))
+  assert_eq(rt.diagnostics().active_edges, 1)
+  rt.notify_signal(sig1)
+  rt.notify_signal(sig2)
+  assert_eq(hits.val, 1)
+  q.flush()
+  assert_eq(q_hits.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  // Re-track sig2 on e1, then dispose e1 and recycle slot with gen guard
+  rt.manual_track(e1, sig2)
+  assert_eq(rt.diagnostics().active_edges, 2)
+  rt.dispose_effect(e1)
+  assert_false(rt.is_effect_alive(e1))
+  assert_eq(rt.diagnostics().active_edges, 1)
+
+  let e3_hits = Ref(0)
+  let e3 = rt.create_manual_effect(fn() { e3_hits.val += 1 })
+  assert_eq(e3.index(), e1.index())
+  assert_eq(e3.gen(), e1.gen() + 1)
+  rt.manual_track(e3, sig2)
+
+  // Stale e1 calls must be safe no-ops and never affect e3
+  rt.manual_track(e1, sig1)
+  rt.clear_effect_deps(e1)
+  rt.dispose_effect(e1)
+  assert_true(rt.is_effect_alive(e3))
+  rt.notify_signal(sig2)
+  assert_eq(e3_hits.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Dispose scope (disposes e2) + manual cleanup of detached e3 and signals
+  scope.dispose()
+  assert_false(rt.is_effect_alive(e2))
+  assert_true(rt.is_effect_alive(e3))
+  rt.dispose_effect(e3)
+  rt.dispose_signal(sig1)
+  rt.dispose_signal(sig2)
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
