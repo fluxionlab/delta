@@ -910,3 +910,396 @@ test "computed with SyncScheduler and custom Scheduler trait implementation" {
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "computed mid-wave intermediate disposal never starves live downstream (DEF-01)" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // 1. Sibling disposes mid in same wave
+    let a = @core.Atom::new(rt, 1)
+    let mid_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let leaf_runs = Ref(0)
+
+    let killer = @core.Computed::new(rt, fn() {
+      let v = a.get()
+      if v == 2 {
+        match mid_ref.val {
+          Some(m) => m.dispose()
+          None => ()
+        }
+      }
+      v
+    })
+    let mid = @core.Computed::new(rt, fn() { a.get() * 10 })
+    mid_ref.val = Some(mid)
+    let leaf = @core.Computed::new(rt, fn() {
+      leaf_runs.val += 1
+      let av = a.get()
+      if mid.is_alive() {
+        av + mid.get()
+      } else {
+        av
+      }
+    })
+
+    assert_eq(killer.get(), 1)
+    assert_eq(leaf.get(), 11)
+    assert_eq(leaf_runs.val, 1)
+
+    a.set(2)
+    assert_false(mid.is_alive())
+    assert_eq(leaf_runs.val, 2)
+    assert_eq(leaf.get(), 2)
+
+    // 2. Mid self-disposes in on_cleanup while leaf also depends on source
+    let b = @core.Atom::new(rt, 1)
+    let mid2_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let leaf2_runs = Ref(0)
+
+    let mid2 = @core.Computed::new(rt, fn() {
+      let v = b.get()
+      rt.on_cleanup(fn() {
+        match mid2_ref.val {
+          Some(m) => m.dispose()
+          None => ()
+        }
+      })
+      v * 10
+    })
+    mid2_ref.val = Some(mid2)
+    let leaf2 = @core.Computed::new(rt, fn() {
+      leaf2_runs.val += 1
+      let bv = b.get()
+      if mid2.is_alive() {
+        bv + mid2.get()
+      } else {
+        bv
+      }
+    })
+
+    assert_eq(leaf2.get(), 11)
+    assert_eq(leaf2_runs.val, 1)
+
+    b.set(2)
+    assert_false(mid2.is_alive())
+    assert_eq(leaf2_runs.val, 2)
+    assert_eq(leaf2.get(), 2)
+
+    // 3. Mid self-disposes inside its own getter body while live leaf depends on both
+    let d = @core.Atom::new(rt, 1)
+    let mid3_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let leaf3_runs = Ref(0)
+
+    let mid3 = @core.Computed::new(rt, fn() {
+      let v = d.get()
+      if v == 2 {
+        match mid3_ref.val {
+          Some(m) => m.dispose()
+          None => ()
+        }
+      }
+      v * 10
+    })
+    mid3_ref.val = Some(mid3)
+    let leaf3 = @core.Computed::new(rt, fn() {
+      leaf3_runs.val += 1
+      let dv = d.get()
+      if mid3.is_alive() {
+        dv + mid3.get()
+      } else {
+        dv * 5
+      }
+    })
+
+    assert_eq(leaf3.get(), 11)
+    assert_eq(leaf3_runs.val, 1)
+
+    d.set(2)
+    assert_false(mid3.is_alive())
+    assert_eq(leaf3_runs.val, 2)
+    assert_eq(leaf3.get(), 10)
+  })
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "QueueScheduler clear allows re-scheduling single, shared, and flush-cleared computeds (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    let q = @core.QueueScheduler::new()
+    let a = @core.Atom::new(rt, 10)
+    let c1_runs = Ref(0)
+    let c2_runs = Ref(0)
+
+    let c1 = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        c1_runs.val += 1
+        a.get() + 50
+      },
+    )
+    let c2 = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        c2_runs.val += 1
+        a.get() * 2
+      },
+    )
+
+    assert_eq(c1.get(), 60)
+    assert_eq(c2.get(), 20)
+    assert_eq(q.pending_count(), 0)
+
+    // Multiple writes coalesce (1 task per computed = 2 total)
+    a.set(20)
+    a.set(25)
+    assert_eq(q.pending_count(), 2)
+
+    // Clear discards both tasks
+    q.clear()
+    assert_eq(q.pending_count(), 0)
+    q.flush()
+    assert_eq(c1_runs.val, 1)
+    assert_eq(c2_runs.val, 1)
+    assert_eq(c1.get(), 60)
+    assert_eq(c2.get(), 20)
+
+    // Subsequent write MUST re-enqueue both computeds!
+    a.set(30)
+    assert_eq(q.pending_count(), 2)
+    // Another write before flush still coalesces to 2
+    a.set(35)
+    assert_eq(q.pending_count(), 2)
+
+    q.flush()
+    assert_eq(q.pending_count(), 0)
+    assert_eq(c1_runs.val, 2)
+    assert_eq(c2_runs.val, 2)
+    assert_eq(c1.get(), 85)
+    assert_eq(c2.get(), 70)
+
+    // Calling clear() inside a task during flush() cancels remaining tasks AND
+    // still lets them re-enqueue on subsequent writes!
+    let q3 = @core.QueueScheduler::new()
+    let s = @core.Atom::new(rt, 1)
+    let second_runs = Ref(0)
+    let first = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q3,
+      fn(_ctx) {
+        let v = s.get()
+        if v == 2 {
+          q3.clear()
+        }
+        v
+      },
+    )
+    let second = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q3,
+      fn(_ctx) {
+        second_runs.val += 1
+        s.get() * 10
+      },
+    )
+    assert_eq(first.get(), 1)
+    assert_eq(second.get(), 10)
+    assert_eq(second_runs.val, 1)
+
+    s.set(2)
+    assert_eq(q3.pending_count(), 2)
+    q3.flush()
+    assert_eq(first.get(), 2)
+    // second was cancelled by q3.clear() inside first
+    assert_eq(second_runs.val, 1)
+    assert_eq(second.get(), 10)
+
+    // Next update re-enqueues second properly
+    s.set(3)
+    assert_eq(q3.pending_count(), 2)
+    q3.flush()
+    assert_eq(first.get(), 3)
+    assert_eq(second_runs.val, 2)
+    assert_eq(second.get(), 30)
+
+    // Early cutoff before QueueScheduler still enqueues 0 tasks even after clear
+    let q4 = @core.QueueScheduler::new()
+    let p_src = @core.Atom::new(rt, 1)
+    let parity = @core.Computed::new(rt, fn() { p_src.get() % 2 })
+    let after_p_runs = Ref(0)
+    let after_p = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q4,
+      fn(_ctx) {
+        after_p_runs.val += 1
+        parity.get() + 10
+      },
+    )
+    assert_eq(after_p.get(), 11)
+    p_src.set(2)
+    assert_eq(q4.pending_count(), 1)
+    q4.clear()
+    // 2 -> 4 keeps parity == 0 (unchanged), so 0 tasks enqueued
+    p_src.set(4)
+    assert_eq(q4.pending_count(), 0)
+    // 4 -> 5 changes parity to 1, re-enqueues 1 task
+    p_src.set(5)
+    assert_eq(q4.pending_count(), 1)
+    q4.flush()
+    assert_eq(after_p_runs.val, 2)
+    assert_eq(after_p.get(), 11)
+  })
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "computed acyclic dynamic direction reversal handles [x, b], [b, x], and dirty old deps (DEF-03)" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // 1. c is Check with dep order [x, b]; x changes -> c turns Dirty and drops b
+    let flag1 = @core.Atom::new(rt, false)
+    let c1_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let a1 = @core.Computed::new(rt, fn() {
+      if flag1.get() {
+        c1_ref.val.unwrap().get() + 1
+      } else {
+        10
+      }
+    })
+    let b1 = @core.Computed::new(rt, fn() { a1.get() + 1 })
+    let x1 = @core.Computed::new(rt, fn() { if flag1.get() { 2 } else { 1 } })
+    let c1 = @core.Computed::new(rt, fn() {
+      if x1.get() == 1 {
+        b1.get()
+      } else {
+        99
+      }
+    })
+    c1_ref.val = Some(c1)
+
+    assert_eq(c1.get(), 11)
+    flag1.set(true)
+    assert_eq(c1.get(), 99)
+    assert_eq(a1.get(), 100)
+    assert_eq(b1.get(), 101)
+
+    // 2. c is Check with reverse dep order [b, x]; x changes -> c turns Dirty and drops b!
+    let flag2 = @core.Atom::new(rt, false)
+    let c2_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let a2 = @core.Computed::new(rt, fn() {
+      if flag2.get() {
+        c2_ref.val.unwrap().get() + 1
+      } else {
+        10
+      }
+    })
+    let b2 = @core.Computed::new(rt, fn() { a2.get() + 1 })
+    let x2 = @core.Computed::new(rt, fn() { if flag2.get() { 2 } else { 1 } })
+    // On initial eval (flag2 == false), read b2 BEFORE x2 so c2.deps = [b2, x2].
+    // When flag2 == true, x2 becomes 2, so c2 returns 99 without reading b2!
+    let c2_first_run = Ref(true)
+    let c2 = @core.Computed::new(rt, fn() {
+      if c2_first_run.val {
+        c2_first_run.val = false
+        let bv = b2.get()
+        let xv = x2.get()
+        bv + xv
+      } else if x2.get() == 1 {
+        b2.get()
+      } else {
+        99
+      }
+    })
+    c2_ref.val = Some(c2)
+
+    assert_eq(c2.get(), 12)
+    flag2.set(true)
+    assert_eq(c2.get(), 99)
+    assert_eq(a2.get(), 100)
+    assert_eq(b2.get(), 101)
+
+    // 3. c is initially Dirty with old dep b (depending on a on eval_stack), new branch skips b
+    let flag3 = @core.Atom::new(rt, false)
+    let c3_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let a3 = @core.Computed::new(rt, fn() {
+      if flag3.get() {
+        c3_ref.val.unwrap().get() + 1
+      } else {
+        5
+      }
+    })
+    let b3 = @core.Computed::new(rt, fn() { a3.get() * 2 })
+    let c3 = @core.Computed::new(rt, fn() {
+      if flag3.get() {
+        77
+      } else {
+        b3.get()
+      }
+    })
+    c3_ref.val = Some(c3)
+
+    assert_eq(c3.get(), 10)
+    flag3.set(true)
+    assert_eq(c3.get(), 77)
+    assert_eq(a3.get(), 78)
+    assert_eq(b3.get(), 156)
+
+    // 4. True indirect cycle a -> c -> b -> a (when x does NOT change) MUST still raise CyclicDependency
+    let flag4 = @core.Atom::new(rt, false)
+    let c4_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let caught4 : Array[@core.SignalId] = []
+    let a4 = @core.Computed::new(rt, fn() {
+      if flag4.get() {
+        c4_ref.val.unwrap().try_get() catch {
+          @core.CoreError::CyclicDependency(id) => {
+            caught4.push(id)
+            -44
+          }
+        }
+      } else {
+        10
+      }
+    })
+    let b4 = @core.Computed::new(rt, fn() { a4.get() + 1 })
+    // x4 always returns 1 (unchanged!), so c4 stays Check and truly cycles back to a4!
+    let x4 = @core.Computed::new(rt, fn() {
+      ignore(flag4.get())
+      1
+    })
+    let c4 = @core.Computed::new(rt, fn() {
+      if x4.get() == 1 {
+        b4.get()
+      } else {
+        99
+      }
+    })
+    c4_ref.val = Some(c4)
+
+    assert_eq(c4.get(), 11)
+    flag4.set(true)
+    assert_eq(caught4, [a4.id()])
+    assert_eq(a4.get(), -44)
+    assert_eq(b4.get(), -43)
+    assert_eq(c4.get(), -43)
+  })
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

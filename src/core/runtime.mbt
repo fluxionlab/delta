@@ -46,6 +46,18 @@ priv struct SignalSlot {
   mut dirty_in_degree : Int32
   wave_children : Array[SignalId]
   mut scheduled : Bool
+  mut scheduled_epoch : Int32
+}
+
+///|
+fn SignalSlot::is_currently_scheduled(self : SignalSlot) -> Bool {
+  if !self.scheduled {
+    return false
+  }
+  match self.scheduler {
+    Some(sched) => self.scheduled_epoch == sched.epoch()
+    None => false
+  }
 }
 
 ///|
@@ -379,6 +391,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
       slot.dirty_in_degree = 0
       slot.wave_children.clear()
       slot.scheduled = false
+      slot.scheduled_epoch = 0
       { index: idx, gen: slot.gen, }
     }
     None => {
@@ -400,6 +413,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
         dirty_in_degree: 0,
         wave_children: [],
         scheduled: false,
+        scheduled_epoch: 0,
       })
       { index: idx, gen, }
     }
@@ -445,6 +459,14 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   let slot = self.signals[id.index]
   let old_kind = slot.kind
   let old_eval_scope = slot.eval_scope
+  let pending_wave_children = if slot.in_wave && !slot.wave_done {
+    let c = slot.wave_children.copy()
+    slot.wave_children.clear()
+    c
+  } else {
+    slot.wave_children.clear()
+    []
+  }
   slot.alive = false
   slot.gen += 1
   slot.eval_fn = None
@@ -454,8 +476,8 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   slot.in_wave = false
   slot.wave_done = false
   slot.dirty_in_degree = 0
-  slot.wave_children.clear()
   slot.scheduled = false
+  slot.scheduled_epoch = 0
   match old_kind {
     Atom => self.active_atoms -= 1
     Computed => self.active_computeds -= 1
@@ -511,6 +533,11 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   match old_eval_scope {
     Some(scope_id) => self.dispose_scope(scope_id)
     None => ()
+  }
+  // 4. Release any pending wave children so surviving downstream nodes in an
+  //    active Kahn propagation wave never starve waiting on this disposed node.
+  if pending_wave_children.length() > 0 {
+    self.release_wave_children(pending_wave_children, false)
   }
   self.free_signals.push(id.index)
 }
@@ -742,18 +769,71 @@ fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
 }
 
 ///|
-/// Pre-pulls all non-active upstream sync computed dependencies of `id` while
-/// guarding `id` on `eval_stack`. Returns the first upstream dep currently on
-/// `eval_stack`, if any.
-fn Runtime::pull_computed_deps(
+/// Enqueues a custom-scheduled `Computed` if it is not already queued under
+/// its scheduler's current epoch.
+fn Runtime::enqueue_scheduled(self : Runtime, id : SignalId) -> Unit {
+  let slot = self.signals[id.index]
+  match slot.scheduler {
+    Some(sched) =>
+      if !slot.is_currently_scheduled() {
+        slot.scheduled = true
+        slot.scheduled_epoch = sched.epoch()
+        self.active_scheduled_queue.push(id)
+      }
+    None => ()
+  }
+}
+
+///|
+/// Releases recorded wave children for a completed or mid-wave-disposed
+/// synchronous `Computed`, balancing Mark-phase `dirty_in_degree` 1-to-1.
+fn Runtime::release_wave_children(
   self : Runtime,
-  id : SignalId,
-) -> SignalId? raise CoreError {
+  children : Array[SignalId],
+  changed : Bool,
+) -> Unit {
+  for i = 0; i < children.length(); i = i + 1 {
+    let child_id = children[i]
+    if !self.is_signal_alive(child_id) {
+      continue
+    }
+    let child = self.signals[child_id.index]
+    match child.scheduler {
+      Some(_) =>
+        if changed {
+          child.state = Dirty
+          self.enqueue_scheduled(child_id)
+        }
+      None =>
+        if child.in_wave && !child.wave_done {
+          if changed {
+            child.state = Dirty
+          }
+          child.dirty_in_degree -= 1
+          if child.dirty_in_degree <= 0 {
+            self.active_ready_queue.push(child_id)
+          }
+        }
+    }
+  }
+}
+
+///|
+/// Pre-pulls upstream sync computed dependencies while `id` remains in `Check`
+/// state to determine whether any upstream actually changed (preserving early
+/// cutoff). Stops immediately once `id` transitions to `Dirty` so stale old
+/// branch dependencies are never pulled unnecessarily. Catches cyclic errors on
+/// individual deps while checking remaining deps in case another dep switches
+/// `id` to `Dirty`.
+fn Runtime::pull_computed_deps(self : Runtime, id : SignalId) -> SignalId? {
   let deps_snapshot = self.signals[id.index].deps.copy()
   let mut blocked_by_cycle : SignalId? = None
   self.eval_stack.push(id)
   defer ignore(self.eval_stack.pop())
   for i = 0; i < deps_snapshot.length(); i = i + 1 {
+    if !self.is_signal_alive(id) || self.signals[id.index].state != Check {
+      break
+    }
     let dep_id = deps_snapshot[i]
     if self.is_signal_alive(dep_id) {
       let dslot = self.signals[dep_id.index]
@@ -763,7 +843,12 @@ fn Runtime::pull_computed_deps(
             blocked_by_cycle = Some(dep_id)
           }
         } else if dslot.state != Clean {
-          self.ensure_computed_fresh(dep_id)
+          self.ensure_computed_fresh(dep_id) catch {
+            CoreError::CyclicDependency(cyc_id) =>
+              if blocked_by_cycle is None {
+                blocked_by_cycle = Some(cyc_id)
+              }
+          }
         }
       }
     }
@@ -788,14 +873,16 @@ fn Runtime::ensure_computed_fresh(
   if array_contains(self.eval_stack, id) {
     raise CoreError::CyclicDependency(id)
   }
-  let blocked_by_cycle = self.pull_computed_deps(id)
-  if !self.is_signal_alive(id) {
-    return
-  }
-  if self.signals[id.index].state == Check {
-    match blocked_by_cycle {
-      Some(cyc_id) => raise CoreError::CyclicDependency(cyc_id)
-      None => ()
+  if slot.state == Check {
+    let blocked_by_cycle = self.pull_computed_deps(id)
+    if !self.is_signal_alive(id) {
+      return
+    }
+    if self.signals[id.index].state == Check {
+      match blocked_by_cycle {
+        Some(cyc_id) => raise CoreError::CyclicDependency(cyc_id)
+        None => ()
+      }
     }
   }
   self.process_wave_computed(id)
@@ -815,40 +902,16 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
     return
   }
   let changed = if slot.state == Dirty { self.eval_computed(id) } else { false }
-  if self.is_signal_alive(id) {
-    slot.state = Clean
-    slot.wave_done = true
+  if !self.is_signal_alive(id) {
+    // Disposed during eval_computed: dispose_signal already released wave_children.
+    return
   }
+  slot.state = Clean
+  slot.wave_done = true
   // Propagate to recorded wave children (1-to-1 with Mark phase in-degree increments).
   let children = slot.wave_children.copy()
   slot.wave_children.clear()
-  for i = 0; i < children.length(); i = i + 1 {
-    let child_id = children[i]
-    if !self.is_signal_alive(child_id) {
-      continue
-    }
-    let child = self.signals[child_id.index]
-    match child.scheduler {
-      Some(_) =>
-        if changed {
-          child.state = Dirty
-          if !child.scheduled {
-            child.scheduled = true
-            self.active_scheduled_queue.push(child_id)
-          }
-        }
-      None =>
-        if child.in_wave && !child.wave_done {
-          if changed {
-            child.state = Dirty
-          }
-          child.dirty_in_degree -= 1
-          if child.dirty_in_degree <= 0 {
-            self.active_ready_queue.push(child_id)
-          }
-        }
-    }
-  }
+  self.release_wave_children(children, changed)
   if changed && self.is_signal_alive(id) {
     let subs = self.signals[id.index].subscribers
     for i = 0; i < subs.length(); i = i + 1 {
@@ -948,11 +1011,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
             let cslot = self.signals[cid.index]
             cslot.state = Dirty
             match cslot.scheduler {
-              Some(_) =>
-                if !cslot.scheduled {
-                  cslot.scheduled = true
-                  self.active_scheduled_queue.push(cid)
-                }
+              Some(_) => self.enqueue_scheduled(cid)
               None =>
                 if !cslot.in_wave {
                   cslot.in_wave = true

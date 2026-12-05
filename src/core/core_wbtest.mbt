@@ -231,6 +231,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(slot.dirty_in_degree, 0)
       assert_eq(slot.wave_children.length(), 0)
       assert_false(slot.scheduled)
+      assert_eq(slot.scheduled_epoch, 0)
     }
   }
   assert_eq(snap.active_atoms, live_atoms)
@@ -1089,6 +1090,281 @@ test "wb: mid-wave downstream disposal and dynamic pull with early cutoff" {
     assert_eq(mirror.get(), 50)
     assert_eq(follower.get(), 51)
     assert_eq(downstream_runs.val, 2)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-01 mid-wave intermediate computed disposal preserves downstream and invariants" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  rt.with_scope(root, () => {
+    // 1. Sibling disposes mid (a -> {killer, mid, leaf}, mid -> leaf) + slot reuse in same wave
+    let a = Atom::new(rt, 1)
+    let mid_ref : Ref[Computed[Int32]?] = Ref(None)
+    let recycled_ref : Ref[Computed[Int32]?] = Ref(None)
+    let leaf_runs = Ref(0)
+
+    let killer = Computed::new(rt, fn() {
+      let v = a.get()
+      if v == 2 {
+        match mid_ref.val {
+          Some(m) => m.dispose()
+          None => ()
+        }
+        // Immediately recycle mid's slot in the same wave
+        if recycled_ref.val is None {
+          recycled_ref.val = Some(Computed::new(rt, fn() { a.get() + 50 }))
+        }
+      }
+      v
+    })
+    let mid = Computed::new(rt, fn() { a.get() * 10 })
+    mid_ref.val = Some(mid)
+    let leaf = Computed::new(rt, fn() {
+      leaf_runs.val += 1
+      let av = a.get()
+      if mid.is_alive() {
+        av + mid.get()
+      } else {
+        av
+      }
+    })
+
+    assert_eq(killer.get(), 1)
+    assert_eq(leaf.get(), 11)
+    assert_eq(leaf_runs.val, 1)
+    assert_diagnostics_consistent(rt)
+
+    a.set(2)
+    assert_false(mid.is_alive())
+    assert_eq(leaf_runs.val, 2)
+    assert_eq(leaf.get(), 2)
+    let recycled = recycled_ref.val.unwrap()
+    assert_true(recycled.is_alive())
+    assert_eq(recycled.get(), 52)
+    assert_diagnostics_consistent(rt)
+
+    // 2. Intermediate mid self-disposes inside on_cleanup with live multi-hop downstream
+    //    b -> mid2 -> hop1(Check) -> hop2(Dirty, also reads b)
+    //    mid2 -> sched_child(QueueScheduler) must NOT be falsely scheduled!
+    let b = Atom::new(rt, 1)
+    let q = QueueScheduler::new()
+    let mid2_ref : Ref[Computed[Int32]?] = Ref(None)
+    let hop1_runs = Ref(0)
+    let hop2_runs = Ref(0)
+    let sched_runs = Ref(0)
+
+    let mid2 = Computed::new(rt, fn() {
+      let v = b.get()
+      rt.on_cleanup(fn() {
+        match mid2_ref.val {
+          Some(m) => m.dispose()
+          None => ()
+        }
+      })
+      v * 100
+    })
+    mid2_ref.val = Some(mid2)
+    let hop1 = Computed::new(rt, fn() {
+      hop1_runs.val += 1
+      mid2.get() + 1
+    })
+    let hop2 = Computed::new(rt, fn() {
+      hop2_runs.val += 1
+      b.get() + hop1.get()
+    })
+    let sched_child = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        sched_runs.val += 1
+        mid2.get() + 5
+      },
+    )
+
+    assert_eq(hop1.get(), 101)
+    assert_eq(hop2.get(), 102)
+    assert_eq(sched_child.get(), 105)
+    assert_eq(q.pending_count(), 0)
+    assert_diagnostics_consistent(rt)
+
+    // b.set(2): mid2 self-disposes in on_cleanup without changing value;
+    // hop1 stays Check (0 runs, early cutoff), hop2 is Dirty and MUST recompute!
+    // sched_child MUST NOT be scheduled!
+    b.set(2)
+    assert_false(mid2.is_alive())
+    assert_eq(hop1_runs.val, 1)
+    assert_eq(hop2_runs.val, 2)
+    assert_eq(hop2.get(), 2 + 101)
+    assert_eq(q.pending_count(), 0)
+    q.flush()
+    assert_eq(sched_runs.val, 1)
+    assert_diagnostics_consistent(rt)
+
+    // 3. Parent OwnerScope::dispose() cascades mid3 disposal mid-wave with live outside leaf
+    let c = Atom::new(rt, 1)
+    let child_scope = rt.create_scope()
+    let mut mid3_opt : Computed[Int32]? = None
+    child_scope.with_scope(fn() {
+      mid3_opt = Some(Computed::new(rt, fn() { c.get() * 10 }))
+    })
+    let mid3 = mid3_opt.unwrap()
+    let scope_killer = Computed::new(rt, fn() {
+      let v = c.get()
+      if v == 2 {
+        child_scope.dispose()
+      }
+      v
+    })
+    let outside_runs = Ref(0)
+    let outside_leaf = Computed::new(rt, fn() {
+      outside_runs.val += 1
+      let cv = c.get()
+      if mid3.is_alive() {
+        cv + mid3.get()
+      } else {
+        cv * 3
+      }
+    })
+
+    assert_eq(scope_killer.get(), 1)
+    assert_eq(outside_leaf.get(), 11)
+    assert_eq(outside_runs.val, 1)
+    assert_diagnostics_consistent(rt)
+
+    c.set(2)
+    assert_false(child_scope.is_alive())
+    assert_false(mid3.is_alive())
+    assert_eq(outside_runs.val, 2)
+    assert_eq(outside_leaf.get(), 6)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-02 QueueScheduler clear resets scheduling state across slot reuse" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    let q = QueueScheduler::new()
+    let a = Atom::new(rt, 10)
+    let runs = Ref(0)
+
+    let c = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        runs.val += 1
+        a.get() + 50
+      },
+    )
+    let c_id = c.id()
+    assert_eq(c.get(), 60)
+    assert_eq(runs.val, 1)
+
+    a.set(20)
+    assert_eq(q.pending_count(), 1)
+    q.clear()
+    assert_eq(q.pending_count(), 0)
+    q.flush()
+    assert_eq(runs.val, 1)
+    assert_eq(c.get(), 60)
+    assert_diagnostics_consistent(rt)
+
+    // Subsequent write MUST re-enqueue and update on flush
+    a.set(30)
+    assert_eq(q.pending_count(), 1)
+    q.flush()
+    assert_eq(runs.val, 2)
+    assert_eq(c.get(), 80)
+    assert_diagnostics_consistent(rt)
+
+    // set -> dispose -> clear -> recycle slot -> set -> flush (no generation interference)
+    a.set(40)
+    assert_eq(q.pending_count(), 1)
+    c.dispose()
+    q.clear()
+    let runs2 = Ref(0)
+    let c2 = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        runs2.val += 1
+        a.get() + 100
+      },
+    )
+    assert_eq(c2.id().index(), c_id.index())
+    assert_eq(c2.id().gen(), c_id.gen() + 1)
+    assert_eq(c2.get(), 140)
+    assert_eq(runs2.val, 1)
+
+    a.set(45)
+    assert_eq(q.pending_count(), 1)
+    q.flush()
+    assert_eq(runs.val, 2)
+    assert_eq(runs2.val, 2)
+    assert_eq(c2.get(), 145)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-03 acyclic dynamic direction reversal keeps eval_stack and diagnostics clean" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // Order [x, b]: c is Check depending on [x, b]; x changes -> c turns Dirty and drops b
+    let flag = Atom::new(rt, false)
+    let c_ref : Ref[Computed[Int32]?] = Ref(None)
+    let a = Computed::new(rt, fn() {
+      if flag.get() {
+        c_ref.val.unwrap().get() + 1
+      } else {
+        10
+      }
+    })
+    let b = Computed::new(rt, fn() { a.get() + 1 })
+    let x = Computed::new(rt, fn() { if flag.get() { 2 } else { 1 } })
+    let c = Computed::new(rt, fn() { if x.get() == 1 { b.get() } else { 99 } })
+    c_ref.val = Some(c)
+
+    assert_eq(a.get(), 10)
+    assert_eq(b.get(), 11)
+    assert_eq(c.get(), 11)
+    assert_diagnostics_consistent(rt)
+
+    flag.set(true)
+    assert_eq(x.get(), 2)
+    assert_eq(c.get(), 99)
+    assert_eq(a.get(), 100)
+    assert_eq(b.get(), 101)
+    assert_diagnostics_consistent(rt)
+
+    // Reverse back to false cleanly
+    flag.set(false)
+    assert_eq(x.get(), 1)
+    assert_eq(a.get(), 10)
+    assert_eq(b.get(), 11)
+    assert_eq(c.get(), 11)
     assert_diagnostics_consistent(rt)
   })
 

@@ -10,6 +10,12 @@ pub suberror CoreError {
 /// `Computed` nodes or effects execute after becoming dirty.
 pub(open) trait Scheduler {
   fn schedule(Self, () -> Unit) -> Unit
+  fn epoch(Self) -> Int32 = _
+}
+
+///|
+impl Scheduler with fn epoch(_self) -> Int32 {
+  0
 }
 
 ///|
@@ -33,20 +39,28 @@ pub impl Scheduler for SyncScheduler with fn schedule(_self, task) {
 /// Deterministic FIFO in-memory queue scheduler with zero host API coupling.
 ///
 /// Tasks enqueued via `Scheduler::schedule` are buffered until `flush()` is
-/// invoked explicitly.
+/// invoked explicitly. Calling `clear()` discards buffered tasks and advances
+/// the scheduler epoch so previously queued nodes can be re-scheduled on
+/// subsequent upstream updates.
 pub struct QueueScheduler {
   priv queue : Array[() -> Unit]
+  priv mut generation : Int32
 }
 
 ///|
 /// Creates an empty `QueueScheduler`.
 pub fn QueueScheduler::new() -> QueueScheduler {
-  { queue: [], }
+  { queue: [], generation: 0, }
 }
 
 ///|
 pub impl Scheduler for QueueScheduler with fn schedule(self, task) {
   self.queue.push(task)
+}
+
+///|
+pub impl Scheduler for QueueScheduler with fn epoch(self) -> Int32 {
+  self.generation
 }
 
 ///|
@@ -58,6 +72,8 @@ pub fn QueueScheduler::pending_count(self : QueueScheduler) -> Int32 {
 ///|
 /// Drains and executes all buffered tasks in FIFO order, including any
 /// cascading tasks enqueued during execution, until the queue is empty.
+/// If a task invokes `clear()`, remaining buffered tasks from the cleared
+/// generation are skipped.
 pub fn QueueScheduler::flush(self : QueueScheduler) -> Unit {
   let mut waves : Int32 = 0
   while self.queue.length() > 0 {
@@ -67,14 +83,20 @@ pub fn QueueScheduler::flush(self : QueueScheduler) -> Unit {
     }
     let batch = self.queue.copy()
     self.queue.clear()
+    let start_gen = self.generation
     for i = 0; i < batch.length(); i = i + 1 {
+      if self.generation != start_gen {
+        break
+      }
       batch[i]()
     }
   }
 }
 
 ///|
-/// Discards all currently buffered tasks without executing them.
+/// Discards all currently buffered tasks without executing them and advances
+/// the queue epoch so cleared subscribers can be re-scheduled cleanly.
 pub fn QueueScheduler::clear(self : QueueScheduler) -> Unit {
   self.queue.clear()
+  self.generation += 1
 }

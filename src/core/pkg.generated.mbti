@@ -146,4 +146,5 @@ pub fn TrackContext::scope_id(Self) -> ScopeId
 // Traits
 pub(open) trait Scheduler {
   fn schedule(Self, () -> Unit) -> Unit
+  fn epoch(Self) -> Int32 = _
 }
