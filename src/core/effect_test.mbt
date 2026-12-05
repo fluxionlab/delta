@@ -804,3 +804,138 @@ test "Q-02 manual effect public hooks integrate with custom signals, computeds, 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "cross-context isolation across flush, nested error batch, dispose, and schedulers" {
+  let rt = @core.Runtime::new()
+  let a = @core.Atom::new(rt, 1)
+  let b = @core.Atom::new(rt, 10)
+  let c = @core.Atom::new(rt, 100)
+  let d = @core.Atom::new(rt, 1000)
+  let q = @core.QueueScheduler::new()
+  let ext_s : ExternalEffectScheduler = { tasks: [], }
+
+  let dedicated_scope = rt.create_scope()
+  let disposable_scope = rt.create_scope()
+  let leaked_cleanup_ran = Ref(false)
+  let explicit_scoped_atom : Ref[@core.Atom[Int32]?] = Ref(None)
+  let detached_atoms : Array[@core.Atom[Int32]] = []
+
+  // Downstream on_change(b) reads unrelated `c`, creates a detached atom,
+  // tries rt.on_cleanup (must NOT attach to caller), AND explicitly binds
+  // dedicated_scope.with_scope (which MUST still attach to dedicated_scope).
+  let oc_h = @core.on_change(rt, b, fn(_old, _new) {
+    ignore(c.get())
+    detached_atoms.push(@core.Atom::new(rt, 1))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+    if explicit_scoped_atom.val is None {
+      dedicated_scope.with_scope(fn() {
+        explicit_scoped_atom.val = Some(@core.Atom::new(rt, 2))
+      })
+    }
+  })
+
+  // Disposable scope whose cleanup reads `d` and tries rt.on_cleanup
+  disposable_scope.on_cleanup(fn() {
+    ignore(d.get())
+    detached_atoms.push(@core.Atom::new(rt, 3))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+
+  // Scheduled manual effects on QueueScheduler and external Scheduler
+  let q_eff = rt.create_manual_effect(scheduler=q, fn() {
+    ignore(c.get())
+    detached_atoms.push(@core.Atom::new(rt, 4))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+  rt.manual_track(q_eff, b.id().unwrap())
+
+  let ext_eff = rt.create_manual_effect(scheduler=ext_s, fn() {
+    ignore(d.get())
+    detached_atoms.push(@core.Atom::new(rt, 5))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+  rt.manual_track(ext_eff, b.id().unwrap())
+
+  // Combined caller: active OwnerScope + autorun tracking frame + nested error
+  // batch flushing `b` + q.flush() + external scheduler flush + dispose()
+  let caller_scope = rt.create_scope()
+  let caller_runs = Ref(0)
+  let state_trace : Array[Bool] = []
+  caller_scope.with_scope(fn() {
+    ignore(
+      @core.autorun_with_options(rt, fn(ctx) {
+        caller_runs.val += 1
+        ignore(a.get())
+        if caller_runs.val == 1 {
+          // Nested batch that throws still flushes `b` cleanly & isolated
+          let caught = try {
+            let _ : Unit = @core.batch(rt, fn() raise EffectTestErr {
+              @core.batch(rt, fn() { b.set(20) })
+              raise EffectTestErr::Boom
+            })
+            false
+          } catch {
+            EffectTestErr::Boom => true
+          }
+          state_trace.push(caught)
+          state_trace.push(!rt.in_batch())
+          state_trace.push(rt.is_tracking())
+          state_trace.push(rt.current_scope() == Some(ctx.scope_id()))
+
+          // Flush QueueScheduler and external Scheduler inside active tracking frame
+          q.flush()
+          for i = 0; i < ext_s.tasks.length(); i = i + 1 {
+            ext_s.tasks[i]()
+          }
+          ext_s.tasks.clear()
+          state_trace.push(rt.is_tracking())
+          state_trace.push(rt.current_scope() == Some(ctx.scope_id()))
+
+          // Dispose unrelated scope inside active tracking frame
+          disposable_scope.dispose()
+          state_trace.push(rt.is_tracking())
+          state_trace.push(rt.current_scope() == Some(ctx.scope_id()))
+        }
+      }),
+    )
+  })
+
+  assert_eq(caller_runs.val, 1)
+  assert_eq(state_trace, [true, true, true, true, true, true, true, true])
+  assert_false(rt.is_tracking())
+  assert_false(rt.in_batch())
+  assert_eq(rt.current_scope(), None)
+
+  // Unrelated c and d MUST NOT have leaked as ghost deps on caller autorun
+  c.set(101)
+  d.set(1001)
+  assert_eq(caller_runs.val, 1)
+
+  // Updating `a` still properly triggers caller autorun
+  a.set(2)
+  assert_eq(caller_runs.val, 2)
+
+  // Disposing caller_scope must NOT kill detached atoms or explicit_scoped_atom
+  // and must NOT fire leaked cleanups
+  caller_scope.dispose()
+  assert_false(leaked_cleanup_ran.val)
+  assert_true(explicit_scoped_atom.val.unwrap().is_alive())
+  for i = 0; i < detached_atoms.length(); i = i + 1 {
+    assert_true(detached_atoms[i].is_alive())
+    detached_atoms[i].dispose()
+  }
+
+  // Disposing dedicated_scope DOES dispose explicit_scoped_atom
+  dedicated_scope.dispose()
+  assert_false(explicit_scoped_atom.val.unwrap().is_alive())
+
+  oc_h.dispose()
+  rt.dispose_effect(q_eff)
+  rt.dispose_effect(ext_eff)
+  a.dispose()
+  b.dispose()
+  c.dispose()
+  d.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

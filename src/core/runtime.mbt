@@ -283,6 +283,23 @@ pub fn[T] Runtime::untrack(self : Runtime, f : () -> T raise?) -> T raise? {
 }
 
 ///|
+/// Unified cross-context isolation boundary (DEF-07): decouples both
+/// `tracking_stack` (via `Untracked`) and `scope_stack` (via `scope: None`)
+/// from any enclosing caller context while executing propagation waves,
+/// deferred scheduler callbacks, teardown cleanups, or on-demand upstream
+/// pulls. Restores both stacks deterministically via `defer` even on error.
+fn[T] Runtime::with_isolated_context(
+  self : Runtime,
+  f : () -> T raise?,
+) -> T raise? {
+  self.tracking_stack.push(Untracked)
+  defer ignore(self.tracking_stack.pop())
+  self.scope_stack.push({ scope: None, paused: 0, })
+  defer ignore(self.scope_stack.pop())
+  f()
+}
+
+///|
 /// Runs `f` inside a transaction batch (arbitrarily nestable and error-safe
 /// via `defer`), coalescing all signal updates until the outermost `batch`
 /// exits and then flushing pending updates even if `f` raises.
@@ -511,6 +528,14 @@ fn Runtime::mark_subtree_disposing(self : Runtime, id : ScopeId) -> Unit {
 /// disposing subtree before executing any user cleanup callback so mutations
 /// to external signals can never resurrect disposing nodes.
 pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
+  if !self.is_scope_alive(id) {
+    return
+  }
+  self.with_isolated_context(fn() { self.dispose_scope_isolated(id) })
+}
+
+///|
+fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
   if !self.is_scope_alive(id) {
     return
   }
@@ -1177,19 +1202,21 @@ fn Runtime::ensure_computed_fresh(
   if array_contains(self.eval_stack, id) {
     raise CoreError::CyclicDependency(id)
   }
-  if slot.state == Check {
-    let blocked_by_cycle = self.pull_computed_deps(id)
-    if !self.is_signal_alive(id) {
-      return
-    }
-    if self.signals[id.index].state == Check {
-      match blocked_by_cycle {
-        Some(cyc_id) => raise CoreError::CyclicDependency(cyc_id)
-        None => ()
+  self.with_isolated_context(fn() raise CoreError {
+    if slot.state == Check {
+      let blocked_by_cycle = self.pull_computed_deps(id)
+      if !self.is_signal_alive(id) {
+        return
+      }
+      if self.signals[id.index].state == Check {
+        match blocked_by_cycle {
+          Some(cyc_id) => raise CoreError::CyclicDependency(cyc_id)
+          None => ()
+        }
       }
     }
-  }
-  self.process_wave_computed(id)
+    self.process_wave_computed(id)
+  })
 }
 
 ///|
@@ -1239,19 +1266,21 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
 /// so upstream mutations during evaluation that re-dirty this node are never
 /// lost.
 fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
-  if !self.is_signal_active(id) {
-    return
-  }
-  let slot = self.signals[id.index]
-  slot.scheduled = false
-  if slot.state == Clean {
-    return
-  }
-  slot.state = Clean
-  let changed = self.eval_computed(id)
-  if self.is_signal_active(id) && changed && slot.subscribers.length() > 0 {
-    self.notify_signal(id)
-  }
+  self.with_isolated_context(fn() {
+    if !self.is_signal_active(id) {
+      return
+    }
+    let slot = self.signals[id.index]
+    slot.scheduled = false
+    if slot.state == Clean {
+      return
+    }
+    slot.state = Clean
+    let changed = self.eval_computed(id)
+    if self.is_signal_active(id) && changed && slot.subscribers.length() > 0 {
+      self.notify_signal(id)
+    }
+  })
 }
 
 ///|
@@ -1260,19 +1289,21 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
 /// `on_notify` so upstream mutations during evaluation that re-dirty this
 /// effect are never lost.
 fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
-  if !self.is_effect_active(id) {
-    return
-  }
-  let slot = self.effects[id.index]
-  slot.scheduled = false
-  if !slot.dirty {
-    return
-  }
-  slot.dirty = false
-  match slot.on_notify {
-    Some(cb) => cb()
-    None => ()
-  }
+  self.with_isolated_context(fn() {
+    if !self.is_effect_active(id) {
+      return
+    }
+    let slot = self.effects[id.index]
+    slot.scheduled = false
+    if !slot.dirty {
+      return
+    }
+    slot.dirty = false
+    match slot.on_notify {
+      Some(cb) => cb()
+      None => ()
+    }
+  })
 }
 
 ///|
@@ -1314,6 +1345,11 @@ fn Runtime::flush(self : Runtime) -> Unit {
   if self.flushing {
     return
   }
+  self.with_isolated_context(fn() { self.flush_isolated() })
+}
+
+///|
+fn Runtime::flush_isolated(self : Runtime) -> Unit {
   self.flushing = true
   defer {
     self.flushing = false

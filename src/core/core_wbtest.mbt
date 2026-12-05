@@ -367,6 +367,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   assert_eq(signal_edge_sum, computed_dep_sum + effect_edge_sum)
   assert_eq(snap.active_edges, signal_edge_sum)
   if !rt.flushing {
+    assert_eq(rt.tracking_stack.length(), 0)
     assert_eq(rt.eval_stack.length(), 0)
     assert_eq(rt.active_ready_queue.length(), 0)
     assert_eq(rt.active_scheduled_queue.length(), 0)
@@ -2140,6 +2141,387 @@ test "wb: Q-02 manual effect hooks, clear_effect_deps, scheduler, and slot recyc
   rt.dispose_effect(e3)
   rt.dispose_signal(sig1)
   rt.dispose_signal(sig2)
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-07 path 1 - sync flush inside autorun/Computed/batch isolates tracking and scope" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 10)
+  let b2 = Atom::new(rt, 100)
+  let c = Atom::new(rt, 1000)
+  let d = Atom::new(rt, 2000)
+  let e = Atom::new(rt, 3000)
+
+  let leaked_cleanup_ran = Ref(false)
+  let created_atoms : Array[Atom[Int32]] = []
+
+  // Downstream on_change(b) reads unrelated `c`, creates an Atom, and tries rt.on_cleanup
+  let oc_h = on_change(rt, b, fn(_old, _new) {
+    ignore(c.get())
+    created_atoms.push(Atom::new(rt, 77))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+
+  // Downstream Computed(b) whose on_cleanup reads unrelated `d` and tries rt.on_cleanup
+  let downstream_c = Computed::new(rt, fn() {
+    let v = b.get()
+    rt.on_cleanup(fn() {
+      ignore(d.get())
+      created_atoms.push(Atom::new(rt, 88))
+      rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+    })
+    v * 2
+  })
+
+  // Downstream manual effect on b2 reads unrelated `e` and tries rt.on_cleanup
+  let manual_eff = rt.create_manual_effect(fn() {
+    ignore(e.get())
+    created_atoms.push(Atom::new(rt, 99))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+  rt.manual_track(manual_eff, b2.id().unwrap())
+
+  // Outer autorun reads only `a`, writes `b` directly and `b2` inside nested batch
+  let outer_runs = Ref(0)
+  let outer_tracking_after = Ref(false)
+  let outer_scope_preserved = Ref(false)
+  let outer_h = autorun_with_options(rt, fn(ctx) {
+    outer_runs.val += 1
+    let av = a.get()
+    if av == 1 {
+      b.set(20)
+      rt.batch(fn() { b2.set(200) })
+    }
+    outer_tracking_after.val = rt.is_tracking()
+    outer_scope_preserved.val = rt.current_scope() == Some(ctx.scope_id())
+  })
+
+  assert_eq(outer_runs.val, 1)
+  assert_true(outer_tracking_after.val)
+  assert_true(outer_scope_preserved.val)
+  assert_eq(created_atoms.length(), 3)
+  assert_diagnostics_consistent(rt)
+
+  // Updating unrelated c, d, e MUST trigger 0 outer autorun re-runs
+  c.set(1001)
+  d.set(2001)
+  e.set(3001)
+  assert_eq(outer_runs.val, 1)
+
+  // Outer Computed writing `b` on initial run must also stay isolated
+  let comp_runs = Ref(0)
+  let outer_comp = Computed::new(rt, fn() {
+    comp_runs.val += 1
+    let av = a.get()
+    if av == 1 {
+      b.set(30)
+    }
+    av + 10
+  })
+  assert_eq(comp_runs.val, 1)
+  c.set(1002)
+  d.set(2002)
+  assert_eq(comp_runs.val, 1)
+
+  // Disposing outer autorun & outer Computed must NOT kill atoms created in
+  // downstream callbacks or run their leaked cleanups
+  outer_h.dispose()
+  outer_comp.dispose()
+  assert_false(leaked_cleanup_ran.val)
+  for i = 0; i < created_atoms.length(); i = i + 1 {
+    assert_true(created_atoms[i].is_alive())
+  }
+
+  oc_h.dispose()
+  downstream_c.dispose()
+  rt.dispose_effect(manual_eff)
+  // Dispose all detached atoms created across initial flushes and final cleanups
+  for i = 0; i < created_atoms.length(); i = i + 1 {
+    created_atoms[i].dispose()
+  }
+  a.dispose()
+  b.dispose()
+  b2.dispose()
+  c.dispose()
+  d.dispose()
+  e.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-07 path 2 - sync flush inside unrelated OwnerScope never hijacks downstream nodes or cleanups" {
+  let rt = Runtime::new()
+  let trigger = Atom::new(rt, 1)
+  let scope_a = rt.create_scope()
+  let scope_b = rt.create_scope()
+
+  let hijacked_cleanup_ran = Ref(false)
+  let downstream_atoms : Array[Atom[Int32]] = []
+
+  scope_a.with_scope(fn() {
+    ignore(
+      on_change(rt, trigger, fn(_old, _new) {
+        downstream_atoms.push(Atom::new(rt, 11))
+        rt.on_cleanup(fn() { hijacked_cleanup_ran.val = true })
+      }),
+    )
+    let me = rt.create_manual_effect(fn() {
+      downstream_atoms.push(Atom::new(rt, 22))
+      rt.on_cleanup(fn() { hijacked_cleanup_ran.val = true })
+    })
+    rt.manual_track(me, trigger.id().unwrap())
+    ignore(
+      Computed::new(rt, fn() {
+        let v = trigger.get()
+        rt.on_cleanup(fn() {
+          downstream_atoms.push(Atom::new(rt, 33))
+          rt.on_cleanup(fn() { hijacked_cleanup_ran.val = true })
+        })
+        v * 10
+      }),
+    )
+  })
+
+  // Trigger propagation from inside unrelated short-lived scope_b
+  let scope_b_restored = Ref(false)
+  scope_b.with_scope(fn() {
+    trigger.set(2)
+    rt.batch(fn() { trigger.set(3) })
+    scope_b_restored.val = rt.current_scope() == Some(scope_b.id())
+  })
+  assert_true(scope_b_restored.val)
+  assert_eq(downstream_atoms.length(), 6)
+
+  // Disposing unrelated scope_b must NOT dispose downstream_atoms or fire hijacked cleanups
+  scope_b.dispose()
+  assert_false(hijacked_cleanup_ran.val)
+  for i = 0; i < downstream_atoms.length(); i = i + 1 {
+    assert_true(downstream_atoms[i].is_alive())
+  }
+
+  scope_a.dispose()
+  for i = 0; i < downstream_atoms.length(); i = i + 1 {
+    downstream_atoms[i].dispose()
+  }
+  trigger.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-07 path 3 - dispose inside autorun/Computed/OwnerScope isolates cleanup reads and ownership" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let c = Atom::new(rt, 10)
+  let other_scope = rt.create_scope()
+  let other_comp = Computed::new(rt, fn() {
+    let v = a.get()
+    rt.on_cleanup(fn() {
+      ignore(c.get())
+      rt.on_cleanup(fn() { () })
+    })
+    v
+  })
+  let leaked_cleanup_ran = Ref(false)
+  let created_in_cleanup : Ref[Atom[Int32]?] = Ref(None)
+  other_scope.on_cleanup(fn() {
+    ignore(c.get())
+    created_in_cleanup.val = Some(Atom::new(rt, 55))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+
+  let runs = Ref(0)
+  let tracking_restored = Ref(false)
+  let scope_restored = Ref(false)
+  let h = autorun_with_options(rt, fn(ctx) {
+    runs.val += 1
+    ignore(a.get())
+    if runs.val == 1 {
+      other_scope.dispose()
+      other_comp.dispose()
+    }
+    tracking_restored.val = rt.is_tracking()
+    scope_restored.val = rt.current_scope() == Some(ctx.scope_id())
+  })
+
+  assert_eq(runs.val, 1)
+  assert_true(tracking_restored.val)
+  assert_true(scope_restored.val)
+  assert_diagnostics_consistent(rt)
+
+  // Unrelated `c` read inside other_scope/other_comp cleanup must NOT be tracked
+  c.set(20)
+  assert_eq(runs.val, 1)
+
+  // Disposing caller autorun must NOT kill atom created in other_scope cleanup or run leaked cleanup
+  h.dispose()
+  assert_false(leaked_cleanup_ran.val)
+  let orphan = created_in_cleanup.val.unwrap()
+  assert_true(orphan.is_alive())
+  orphan.dispose()
+
+  a.dispose()
+  c.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-07 path 4 - QueueScheduler::flush inside autorun/OwnerScope isolates scheduled callbacks" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 10)
+  let c = Atom::new(rt, 100)
+  let d = Atom::new(rt, 200)
+  let q = QueueScheduler::new()
+
+  let leaked_cleanup_ran = Ref(false)
+  let created_in_sched : Array[Atom[Int32]] = []
+
+  let sched_comp = Computed::new_with_options(
+    rt,
+    eq=fn(x, y) { x == y },
+    scheduler=q,
+    fn(ctx) {
+      let v = b.get()
+      ctx.on_cleanup(fn() {
+        ignore(d.get())
+        created_in_sched.push(Atom::new(rt, 61))
+        rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+      })
+      v * 2
+    },
+  )
+  let sched_manual = rt.create_manual_effect(scheduler=q, fn() {
+    ignore(c.get())
+    created_in_sched.push(Atom::new(rt, 62))
+    rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+  })
+  rt.manual_track(sched_manual, b.id().unwrap())
+
+  // Enqueue both scheduled computed and scheduled manual effect
+  b.set(20)
+  assert_eq(q.pending_count(), 2)
+
+  // Flush `q` from inside an unrelated autorun
+  let outer_runs = Ref(0)
+  let outer_tracking_ok = Ref(false)
+  let outer_scope_ok = Ref(false)
+  let outer_h = autorun_with_options(rt, fn(ctx) {
+    outer_runs.val += 1
+    ignore(a.get())
+    if outer_runs.val == 1 {
+      q.flush()
+    }
+    outer_tracking_ok.val = rt.is_tracking()
+    outer_scope_ok.val = rt.current_scope() == Some(ctx.scope_id())
+  })
+
+  assert_eq(outer_runs.val, 1)
+  assert_eq(sched_comp.peek(), 40)
+  assert_true(outer_tracking_ok.val)
+  assert_true(outer_scope_ok.val)
+  assert_eq(created_in_sched.length(), 2)
+  assert_diagnostics_consistent(rt)
+
+  // Updating unrelated c, d must trigger 0 outer autorun runs
+  c.set(101)
+  d.set(201)
+  assert_eq(outer_runs.val, 1)
+
+  // Disposing outer autorun must NOT kill atoms created during q.flush() or run leaked cleanups
+  outer_h.dispose()
+  assert_false(leaked_cleanup_ran.val)
+  for i = 0; i < created_in_sched.length(); i = i + 1 {
+    assert_true(created_in_sched[i].is_alive())
+  }
+
+  sched_comp.dispose()
+  rt.dispose_effect(sched_manual)
+  for i = 0; i < created_in_sched.length(); i = i + 1 {
+    created_in_sched[i].dispose()
+  }
+  a.dispose()
+  b.dispose()
+  c.dispose()
+  d.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-07 path 5 - on-demand pull upstream Computed cleanup never leaks into caller Computed" {
+  let rt = Runtime::new()
+  let flag = Atom::new(rt, false)
+  let x = Atom::new(rt, 1)
+  let unrelated = Atom::new(rt, 100)
+
+  let leaked_cleanup_ran = Ref(false)
+  let cleanup_atoms : Array[Atom[Int32]] = []
+
+  // Upstream `b` is NOT initially read by `c`; its cleanup reads `unrelated`,
+  // creates an Atom, and calls `rt.on_cleanup`.
+  let b = Computed::new(rt, fn() {
+    let xv = x.get()
+    rt.on_cleanup(fn() {
+      ignore(unrelated.get())
+      cleanup_atoms.push(Atom::new(rt, 73))
+      rt.on_cleanup(fn() { leaked_cleanup_ran.val = true })
+    })
+    xv * 10
+  })
+
+  // Downstream `c` switches to read `b` dynamically mid-wave, forcing an
+  // on-demand pull of dirty `b` (which runs `b`'s on_cleanup while `c` is evaluating).
+  let c_runs = Ref(0)
+  let c = Computed::new(rt, fn() {
+    c_runs.val += 1
+    if flag.get() {
+      b.get() + 1
+    } else {
+      0
+    }
+  })
+  assert_eq(c.get(), 0)
+  assert_eq(c_runs.val, 1)
+
+  // In one batch, flip `flag` AND mutate `x` so `c` runs first (or pulls dirty `b`)
+  rt.batch(fn() {
+    flag.set(true)
+    x.set(2)
+  })
+  assert_eq(c.get(), 21)
+  assert_eq(c_runs.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  // Updating `unrelated` MUST trigger 0 recomputations of `c`
+  unrelated.set(200)
+  assert_eq(c_runs.val, 2)
+
+  // Updating `x` STILL properly updates `b` and `c`
+  x.set(3)
+  assert_eq(c.get(), 31)
+  assert_eq(c_runs.val, 3)
+
+  // Disposing `c` must NOT kill the atoms created in `b`'s cleanup or run leaked cleanup
+  c.dispose()
+  assert_false(leaked_cleanup_ran.val)
+  assert_true(cleanup_atoms.length() >= 2)
+  for i = 0; i < cleanup_atoms.length(); i = i + 1 {
+    assert_true(cleanup_atoms[i].is_alive())
+  }
+
+  b.dispose()
+  for i = 0; i < cleanup_atoms.length(); i = i + 1 {
+    cleanup_atoms[i].dispose()
+  }
+  flag.dispose()
+  x.dispose()
+  unrelated.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
