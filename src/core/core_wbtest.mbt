@@ -9,28 +9,7 @@ fn wb_remove_edge(
   sig_id : SignalId,
   sub_id : SubscriberId,
 ) -> Bool {
-  if !rt.is_signal_alive(sig_id) {
-    return false
-  }
-  match sub_id.to_effect_id() {
-    Some(eff_id) => {
-      if !rt.is_effect_alive(eff_id) {
-        return false
-      }
-      let removed_sub = remove_first(
-        rt.signals[sig_id.index].subscribers,
-        sub_id,
-      )
-      let removed_dep = remove_first(rt.effect_deps[eff_id.index], sig_id)
-      if removed_sub || removed_dep {
-        rt.active_edges -= 1
-        true
-      } else {
-        false
-      }
-    }
-    None => false
-  }
+  rt.remove_edge(sig_id, sub_id)
 }
 
 ///|
@@ -42,6 +21,7 @@ fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
       rt.effect_owner[idx] = owner
       rt.effect_deps[idx].clear()
       rt.effect_on_notify[idx] = Some(on_notify)
+      rt.effect_dirty[idx] = false
       { index: idx, gen: rt.effect_gen[idx], }
     }
     None => {
@@ -52,6 +32,7 @@ fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
       rt.effect_owner.push(owner)
       rt.effect_deps.push([])
       rt.effect_on_notify.push(Some(on_notify))
+      rt.effect_dirty.push(false)
       { index: idx, gen, }
     }
   }
@@ -69,7 +50,10 @@ fn[T] wb_with_tracking_effect(
   eff_id : EffectId,
   f : () -> T raise?,
 ) -> T raise? {
-  rt.tracking_stack.push(SubscriberId::from_effect(eff_id))
+  rt.tracking_stack.push({
+    subscriber: SubscriberId::from_effect(eff_id),
+    collected: None,
+  })
   defer ignore(rt.tracking_stack.pop())
   f()
 }
@@ -141,18 +125,64 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     }
   }
 
-  // 2. Scan signals
+  // 2. Scan signals (Atom, Computed, Custom)
   let mut live_atoms = 0
+  let mut live_computeds = 0
   let mut live_custom = 0
   let mut dead_signals = 0
   let mut signal_edge_sum = 0
+  let mut computed_dep_sum = 0
   for i = 0; i < rt.signals.length(); i = i + 1 {
     let slot = rt.signals[i]
     let sig_id : SignalId = { index: i, gen: slot.gen, }
     if slot.alive {
       match slot.kind {
-        Atom => live_atoms += 1
-        Custom => live_custom += 1
+        Atom => {
+          live_atoms += 1
+          assert_eq(slot.deps.length(), 0)
+          assert_eq(slot.eval_scope, None)
+          assert_true(slot.eval_fn is None)
+          assert_true(slot.scheduler is None)
+        }
+        Computed => {
+          live_computeds += 1
+          assert_true(slot.eval_fn is Some(_))
+          match slot.eval_scope {
+            Some(esid) => assert_true(rt.is_scope_alive(esid))
+            None => fail("live Computed missing eval_scope")
+          }
+          // Outside an active flush, wave state must be completely clean.
+          if !rt.flushing {
+            assert_false(slot.in_wave)
+            assert_false(slot.wave_done)
+            assert_eq(slot.dirty_in_degree, 0)
+            assert_eq(slot.wave_children.length(), 0)
+            if slot.scheduler is None {
+              assert_true(slot.state == Clean)
+              assert_false(slot.scheduled)
+            }
+          }
+          let self_sub = SubscriberId::from_computed(sig_id)
+          computed_dep_sum += slot.deps.length()
+          for j = 0; j < slot.deps.length(); j = j + 1 {
+            let dep_id = slot.deps[j]
+            assert_true(dep_id != sig_id)
+            for k = j + 1; k < slot.deps.length(); k = k + 1 {
+              assert_true(slot.deps[k] != dep_id)
+            }
+            assert_true(rt.is_signal_alive(dep_id))
+            assert_true(
+              array_contains(rt.signals[dep_id.index].subscribers, self_sub),
+            )
+          }
+        }
+        Custom => {
+          live_custom += 1
+          assert_eq(slot.deps.length(), 0)
+          assert_eq(slot.eval_scope, None)
+          assert_true(slot.eval_fn is None)
+          assert_true(slot.scheduler is None)
+        }
       }
       match slot.owner {
         Some(sid) => {
@@ -169,22 +199,42 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         for k = j + 1; k < slot.subscribers.length(); k = k + 1 {
           assert_true(slot.subscribers[k] != sub)
         }
-        match sub.to_effect_id() {
-          Some(eff_id) => {
-            assert_true(rt.is_effect_alive(eff_id))
-            assert_true(array_contains(rt.effect_deps[eff_id.index], sig_id))
+        match sub.to_computed_id() {
+          Some(comp_id) => {
+            assert_true(rt.is_signal_alive(comp_id))
+            assert_true(rt.signals[comp_id.index].kind == Computed)
+            assert_true(array_contains(rt.signals[comp_id.index].deps, sig_id))
           }
-          None => fail("unexpected subscriber kind in M-01")
+          None =>
+            match sub.to_effect_id() {
+              Some(eff_id) => {
+                assert_true(rt.is_effect_alive(eff_id))
+                assert_true(
+                  array_contains(rt.effect_deps[eff_id.index], sig_id),
+                )
+              }
+              None => fail("unexpected subscriber kind")
+            }
         }
       }
     } else {
       dead_signals += 1
       assert_eq(slot.owner, None)
       assert_eq(slot.subscribers.length(), 0)
+      assert_eq(slot.deps.length(), 0)
+      assert_eq(slot.eval_scope, None)
+      assert_true(slot.eval_fn is None)
+      assert_true(slot.scheduler is None)
+      assert_true(slot.state == Clean)
+      assert_false(slot.in_wave)
+      assert_false(slot.wave_done)
+      assert_eq(slot.dirty_in_degree, 0)
+      assert_eq(slot.wave_children.length(), 0)
+      assert_false(slot.scheduled)
     }
   }
   assert_eq(snap.active_atoms, live_atoms)
-  assert_eq(snap.active_computeds, 0)
+  assert_eq(snap.active_computeds, live_computeds)
   assert_eq(snap.active_custom_signals, live_custom)
   assert_eq(rt.free_signals.length(), dead_signals)
   for i = 0; i < rt.free_signals.length(); i = i + 1 {
@@ -206,6 +256,9 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     if rt.effect_alive[i] {
       live_effects += 1
       assert_true(rt.effect_on_notify[i] is Some(_))
+      if !rt.flushing {
+        assert_false(rt.effect_dirty[i])
+      }
       match rt.effect_owner[i] {
         Some(sid) => {
           assert_true(rt.is_scope_alive(sid))
@@ -232,6 +285,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(rt.effect_owner[i], None)
       assert_eq(rt.effect_deps[i].length(), 0)
       assert_true(rt.effect_on_notify[i] is None)
+      assert_false(rt.effect_dirty[i])
     }
   }
   assert_eq(snap.active_effects, live_effects)
@@ -245,9 +299,18 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     }
   }
 
-  // 4. Edge counter consistency
-  assert_eq(signal_edge_sum, effect_edge_sum)
+  // 4. Edge counter consistency & quiescent runtime stack invariants
+  assert_eq(signal_edge_sum, computed_dep_sum + effect_edge_sum)
   assert_eq(snap.active_edges, signal_edge_sum)
+  if !rt.flushing {
+    assert_eq(rt.eval_stack.length(), 0)
+    assert_eq(rt.active_ready_queue.length(), 0)
+    assert_eq(rt.active_scheduled_queue.length(), 0)
+    assert_eq(rt.active_wave_effects.length(), 0)
+    if rt.batch_depth == 0 {
+      assert_eq(rt.pending_dirty_roots.length(), 0)
+    }
+  }
 }
 
 ///|
@@ -670,6 +733,366 @@ test "wb: atom self-disposal inside update and from_lazy inner tracking" {
   assert_diagnostics_consistent(rt)
 
   rt.dispose_effect_internal(eff)
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: computed slot recycling, closure clearing, generation guard, and eval_scope hygiene" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 10)
+  let c1_runs = Ref(0)
+  let c1_cleanups = Ref(0)
+
+  let c1 = Computed::new(rt, fn() {
+    c1_runs.val += 1
+    rt.on_cleanup(fn() { c1_cleanups.val += 1 })
+    a.get() * 2
+  })
+  let c1_id = c1.id()
+  assert_eq(c1.get(), 20)
+  assert_eq(c1_runs.val, 1)
+  assert_eq(rt.diagnostics().active_computeds, 1)
+  assert_eq(rt.diagnostics().created_computeds, 1)
+  assert_eq(rt.diagnostics().active_scopes, 1)
+  assert_eq(rt.diagnostics().active_edges, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Dispose c1: slot closures must be None, eval_scope disposed, cleanup ran once
+  c1.dispose()
+  assert_false(c1.is_alive())
+  assert_eq(c1_cleanups.val, 1)
+  assert_true(rt.signals[c1_id.index()].eval_fn is None)
+  assert_true(rt.signals[c1_id.index()].scheduler is None)
+  assert_eq(rt.signals[c1_id.index()].eval_scope, None)
+  assert_eq(rt.diagnostics().active_computeds, 0)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_eq(rt.diagnostics().active_edges, 0)
+  assert_diagnostics_consistent(rt)
+
+  // Re-allocate a Computed: must recycle c1's slot index with incremented gen
+  let c2_runs = Ref(0)
+  let c2 = Computed::new(rt, fn() {
+    c2_runs.val += 1
+    a.get() + 5
+  })
+  let c2_id = c2.id()
+  assert_eq(c2_id.index(), c1_id.index())
+  assert_eq(c2_id.gen(), c1_id.gen() + 1)
+  assert_true(c1_id != c2_id)
+  assert_eq(c2.get(), 15)
+
+  // Stale c1 handle operations must never touch c2 or create edges
+  c1.dispose()
+  assert_true(c2.is_alive())
+  assert_eq(c1.get(), 20)
+  assert_eq(c1.peek(), 20)
+  assert_eq(c1.raw(), 20)
+  a.set(20)
+  assert_eq(c1_runs.val, 1)
+  assert_eq(c2_runs.val, 2)
+  assert_eq(c2.get(), 25)
+  assert_diagnostics_consistent(rt)
+
+  c2.dispose()
+  a.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: computed dynamic branch pruning and diagnostics reconciliation" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let runs = Ref(0)
+
+  rt.with_scope(root, () => {
+    let cond = Atom::new(rt, true)
+    let left = Atom::new(rt, 1)
+    let right = Atom::new(rt, 100)
+    let c = Computed::new(rt, fn() {
+      runs.val += 1
+      if cond.get() {
+        left.get()
+      } else {
+        right.get()
+      }
+    })
+
+    assert_eq(c.get(), 1)
+    assert_eq(runs.val, 1)
+    assert_eq(rt.diagnostics().active_edges, 2)
+    assert_diagnostics_consistent(rt)
+
+    // Unread `right` has no edge
+    right.set(200)
+    assert_eq(runs.val, 1)
+    assert_eq(rt.diagnostics().active_edges, 2)
+    assert_diagnostics_consistent(rt)
+
+    // Switch branch: `left` edge pruned immediately, `right` edge added
+    cond.set(false)
+    assert_eq(c.get(), 200)
+    assert_eq(runs.val, 2)
+    assert_eq(rt.diagnostics().active_edges, 2)
+    assert_eq(rt.signals[left.id().unwrap().index()].subscribers.length(), 0)
+    assert_eq(rt.signals[right.id().unwrap().index()].subscribers.length(), 1)
+    assert_diagnostics_consistent(rt)
+
+    // Old dep `left` triggers 0 recomputations
+    left.set(999)
+    assert_eq(runs.val, 2)
+    assert_diagnostics_consistent(rt)
+
+    // Switch to zero-extra-dep branch (only `cond`)
+    let extra = Atom::new(rt, true)
+    let c2 = Computed::new(rt, fn() {
+      if extra.get() {
+        left.get() + right.get()
+      } else {
+        0
+      }
+    })
+    assert_eq(c2.get(), 1199)
+    assert_eq(rt.diagnostics().active_edges, 5)
+    assert_diagnostics_consistent(rt)
+
+    extra.set(false)
+    assert_eq(c2.get(), 0)
+    assert_eq(rt.diagnostics().active_edges, 3)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: computed self-disposal in cleanup and re-entrant allocation during dispose" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let c_ref : Ref[Computed[Int32]?] = Ref(None)
+  let runs = Ref(0)
+  let spawned : Ref[Computed[Int32]?] = Ref(None)
+
+  let c = Computed::new(rt, fn() {
+    runs.val += 1
+    let v = a.get()
+    rt.on_cleanup(fn() {
+      // Self-dispose during recompute cleanup and allocate a new Computed
+      match c_ref.val {
+        Some(self_c) => self_c.dispose()
+        None => ()
+      }
+      if spawned.val is None {
+        spawned.val = Some(Computed::new(rt, fn() { a.get() + 100 }))
+      }
+    })
+    v * 10
+  })
+  c_ref.val = Some(c)
+  assert_eq(c.get(), 10)
+  assert_eq(runs.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Updating `a` triggers cleanup which disposes `c`; `c` must NOT recompute
+  // and `spawned` must NOT alias `c`'s slot while `c` is disposing.
+  a.set(2)
+  assert_false(c.is_alive())
+  assert_eq(runs.val, 1)
+  let s = spawned.val.unwrap()
+  assert_true(s.is_alive())
+  assert_eq(s.get(), 102)
+  assert_diagnostics_consistent(rt)
+
+  s.dispose()
+  a.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: computed wave propagation with early cutoff and whitebox effect subscribers" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let eff_hits = Ref(0)
+
+  rt.with_scope(root, () => {
+    let a = Atom::new(rt, 1)
+    let parity = Computed::new(rt, fn() { a.get() % 2 })
+    let eff = wb_alloc_effect(rt, fn() { eff_hits.val += 1 })
+    wb_with_tracking_effect(rt, eff, fn() { ignore(parity.get()) })
+    assert_eq(rt.diagnostics().active_edges, 2)
+    assert_diagnostics_consistent(rt)
+
+    // Parity unchanged (1 -> 3): effect must NOT fire (early cutoff)
+    a.set(3)
+    assert_eq(eff_hits.val, 0)
+    assert_diagnostics_consistent(rt)
+
+    // Parity changes (3 -> 4): effect fires once
+    a.set(4)
+    assert_eq(eff_hits.val, 1)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: cycle detection error leaves runtime stacks and wave state clean" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let caught : Array[SignalId] = []
+
+  rt.with_scope(root, () => {
+    let trigger = Atom::new(rt, false)
+    let c_ref : Ref[Computed[Int32]?] = Ref(None)
+    let c = Computed::new(rt, fn() {
+      if trigger.get() {
+        match c_ref.val {
+          Some(self_c) =>
+            self_c.try_get() catch {
+              CoreError::CyclicDependency(id) => {
+                caught.push(id)
+                -1
+              }
+            }
+          None => 0
+        }
+      } else {
+        7
+      }
+    })
+    c_ref.val = Some(c)
+    assert_eq(c.get(), 7)
+    assert_diagnostics_consistent(rt)
+
+    trigger.set(true)
+    assert_eq(c.get(), -1)
+    assert_eq(caught, [c.id()])
+    assert_eq(rt.eval_stack.length(), 0)
+    assert_eq(rt.tracking_stack.length(), 0)
+    assert_eq(rt.scope_stack.length(), 1)
+    assert_diagnostics_consistent(rt)
+
+    // Subsequent normal computation still works cleanly
+    trigger.set(false)
+    assert_eq(c.get(), 7)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: mid-wave downstream disposal and dynamic pull with early cutoff" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  rt.with_scope(root, () => {
+    // 1. Dynamic pull with early cutoff:
+    //    `c` pops before `x -> b`, dynamically pulls `b`, `x` is unchanged => `b` skipped (0 runs)!
+    let a = Atom::new(rt, 1)
+    let x_runs = Ref(0)
+    let b_runs = Ref(0)
+    let b_ref : Ref[Computed[Int32]?] = Ref(None)
+
+    let c = Computed::new(rt, fn() {
+      let av = a.get()
+      if av >= 3 {
+        av + b_ref.val.unwrap().get()
+      } else {
+        av
+      }
+    })
+    let x = Computed::new(rt, fn() {
+      x_runs.val += 1
+      a.get() % 2
+    })
+    let b = Computed::new(rt, fn() {
+      b_runs.val += 1
+      x.get() * 100
+    })
+    b_ref.val = Some(b)
+
+    assert_eq(c.get(), 1)
+    assert_eq(x_runs.val, 1)
+    assert_eq(b_runs.val, 1)
+
+    // a: 1 -> 3: x stays 1 (unchanged), c pulls b -> b pulls x -> x early-cutoffs -> b runs 0 times!
+    a.set(3)
+    assert_eq(x_runs.val, 2)
+    assert_eq(b_runs.val, 1)
+    assert_eq(c.get(), 103)
+    assert_diagnostics_consistent(rt)
+
+    // 2. Mid-wave disposal of a downstream Computed inside an upstream Computed
+    let trigger = Atom::new(rt, 0)
+    let victim_runs = Ref(0)
+    let victim_cleanups = Ref(0)
+    let victim_ref : Ref[Computed[Int32]?] = Ref(None)
+
+    let killer = Computed::new(rt, fn() {
+      let v = trigger.get()
+      if v == 1 {
+        match victim_ref.val {
+          Some(vic) => vic.dispose()
+          None => ()
+        }
+      }
+      v * 2
+    })
+    let victim = Computed::new(rt, fn() {
+      victim_runs.val += 1
+      rt.on_cleanup(fn() { victim_cleanups.val += 1 })
+      killer.get() + trigger.get()
+    })
+    victim_ref.val = Some(victim)
+
+    assert_eq(victim.get(), 0)
+    assert_eq(victim_runs.val, 1)
+    assert_diagnostics_consistent(rt)
+
+    // Trigger wave: killer disposes victim mid-wave; victim must NOT re-evaluate
+    trigger.set(1)
+    assert_false(victim.is_alive())
+    assert_eq(victim_runs.val, 1)
+    assert_eq(victim_cleanups.val, 1)
+    assert_eq(killer.get(), 2)
+    assert_diagnostics_consistent(rt)
+
+    // 3. Multi-wave cascading atom write during flush
+    let src = Atom::new(rt, 1)
+    let mirror = Atom::new(rt, 0)
+    let downstream_runs = Ref(0)
+    let writer = Computed::new(rt, fn() {
+      let v = src.get()
+      mirror.set(v * 10)
+      v
+    })
+    let follower = Computed::new(rt, fn() {
+      downstream_runs.val += 1
+      mirror.get() + 1
+    })
+    assert_eq(writer.get(), 1)
+    assert_eq(follower.get(), 11)
+    assert_eq(downstream_runs.val, 1)
+
+    src.set(5)
+    assert_eq(writer.get(), 5)
+    assert_eq(mirror.get(), 50)
+    assert_eq(follower.get(), 51)
+    assert_eq(downstream_runs.val, 2)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }

@@ -76,11 +76,28 @@ priv struct SubscriberId {
 }
 
 ///|
+const SUBSCRIBER_KIND_COMPUTED : Int32 = 0
+
+///|
 const SUBSCRIBER_KIND_EFFECT : Int32 = 1
+
+///|
+fn SubscriberId::from_computed(id : SignalId) -> SubscriberId {
+  { kind: SUBSCRIBER_KIND_COMPUTED, index: id.index, gen: id.gen, }
+}
 
 ///|
 fn SubscriberId::from_effect(id : EffectId) -> SubscriberId {
   { kind: SUBSCRIBER_KIND_EFFECT, index: id.index, gen: id.gen, }
+}
+
+///|
+fn SubscriberId::to_computed_id(self : SubscriberId) -> SignalId? {
+  if self.kind == SUBSCRIBER_KIND_COMPUTED {
+    Some({ index: self.index, gen: self.gen, })
+  } else {
+    None
+  }
 }
 
 ///|

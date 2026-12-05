@@ -8,6 +8,10 @@ import {
 // Values
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub suberror CoreError {
+  CyclicDependency(SignalId)
+}
 
 // Types and methods
 pub struct Atom[T] {
@@ -26,6 +30,20 @@ pub fn[T] Atom::raw(Self[T]) -> T
 pub fn[T] Atom::set(Self[T], T) -> Unit
 pub fn[T] Atom::update(Self[T], (T) -> T) -> Unit
 
+pub struct Computed[T] {
+  // private fields
+}
+pub fn[T] Computed::dispose(Self[T]) -> Unit
+pub fn[T] Computed::get(Self[T]) -> T
+pub fn[T] Computed::id(Self[T]) -> SignalId
+pub fn[T] Computed::is_alive(Self[T]) -> Bool
+pub fn[T : Eq] Computed::new(Runtime, () -> T) -> Self[T]
+pub fn[T] Computed::new_with_eq(Runtime, () -> T, (T, T) -> Bool) -> Self[T]
+pub fn[T] Computed::new_with_options(Runtime, eq~ : (T, T) -> Bool, scheduler? : &Scheduler, (TrackContext) -> T) -> Self[T]
+pub fn[T] Computed::peek(Self[T]) -> T
+pub fn[T] Computed::raw(Self[T]) -> T
+pub fn[T] Computed::try_get(Self[T]) -> T raise CoreError
+
 #derive(Eq, Hash, @debug.Debug)
 pub struct EffectId {
   // private fields
@@ -41,6 +59,15 @@ pub fn OwnerScope::id(Self) -> ScopeId
 pub fn OwnerScope::is_alive(Self) -> Bool
 pub fn OwnerScope::on_cleanup(Self, () -> Unit) -> Unit
 pub fn[T] OwnerScope::with_scope(Self, () -> T raise?) -> T raise?
+
+pub struct QueueScheduler {
+  // private fields
+}
+pub fn QueueScheduler::clear(Self) -> Unit
+pub fn QueueScheduler::flush(Self) -> Unit
+pub fn QueueScheduler::new() -> Self
+pub fn QueueScheduler::pending_count(Self) -> Int32
+pub impl Scheduler for QueueScheduler
 
 #derive(Eq, @debug.Debug)
 pub struct RetainedDiagnostics {
@@ -100,6 +127,23 @@ pub struct SignalId {
 pub fn SignalId::gen(Self) -> Int32
 pub fn SignalId::index(Self) -> Int32
 
+pub struct SyncScheduler {
+  // private fields
+}
+pub fn SyncScheduler::new() -> Self
+pub impl Scheduler for SyncScheduler
+
+pub struct TrackContext {
+  // private fields
+}
+pub fn TrackContext::on_cleanup(Self, () -> Unit) -> Unit
+pub fn TrackContext::pause_collect_child(Self) -> Unit
+pub fn TrackContext::resume_collect_child(Self) -> Unit
+pub fn TrackContext::scope_id(Self) -> ScopeId
+
 // Type aliases
 
 // Traits
+pub(open) trait Scheduler {
+  fn schedule(Self, () -> Unit) -> Unit
+}
