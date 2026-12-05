@@ -1,0 +1,105 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/core"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Atom[T] {
+  // private fields
+}
+pub fn[T] Atom::dispose(Self[T]) -> Unit
+pub fn[T] Atom::fixed(T) -> Self[T]
+pub fn[T] Atom::from_lazy(() -> T) -> Self[T]
+pub fn[T] Atom::get(Self[T]) -> T
+pub fn[T] Atom::id(Self[T]) -> SignalId?
+pub fn[T] Atom::is_alive(Self[T]) -> Bool
+pub fn[T : Eq] Atom::new(Runtime, T) -> Self[T]
+pub fn[T] Atom::new_with_eq(Runtime, T, (T, T) -> Bool) -> Self[T]
+pub fn[T] Atom::peek(Self[T]) -> T
+pub fn[T] Atom::raw(Self[T]) -> T
+pub fn[T] Atom::set(Self[T], T) -> Unit
+pub fn[T] Atom::update(Self[T], (T) -> T) -> Unit
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct EffectId {
+  // private fields
+}
+pub fn EffectId::gen(Self) -> Int32
+pub fn EffectId::index(Self) -> Int32
+
+pub struct OwnerScope {
+  // private fields
+}
+pub fn OwnerScope::dispose(Self) -> Unit
+pub fn OwnerScope::id(Self) -> ScopeId
+pub fn OwnerScope::is_alive(Self) -> Bool
+pub fn OwnerScope::on_cleanup(Self, () -> Unit) -> Unit
+pub fn[T] OwnerScope::with_scope(Self, () -> T raise?) -> T raise?
+
+#derive(Eq, @debug.Debug)
+pub struct RetainedDiagnostics {
+  active_scopes : Int32
+  active_atoms : Int32
+  active_computeds : Int32
+  active_custom_signals : Int32
+  active_effects : Int32
+  active_edges : Int32
+  created_scopes : Int32
+  created_atoms : Int32
+  created_computeds : Int32
+  created_custom_signals : Int32
+  created_effects : Int32
+  created_edges : Int32
+}
+pub fn RetainedDiagnostics::is_clean(Self) -> Bool
+pub fn RetainedDiagnostics::total_active_nodes(Self) -> Int32
+pub fn RetainedDiagnostics::total_active_signals(Self) -> Int32
+pub fn RetainedDiagnostics::total_created_signals(Self) -> Int32
+
+pub struct Runtime {
+  // private fields
+}
+pub fn Runtime::create_custom_signal(Self) -> SignalId
+pub fn Runtime::create_detached_scope(Self) -> OwnerScope
+pub fn Runtime::create_scope(Self) -> OwnerScope
+pub fn Runtime::current_scope(Self) -> ScopeId?
+pub fn Runtime::diagnostics(Self) -> RetainedDiagnostics
+pub fn Runtime::dispose_scope(Self, ScopeId) -> Unit
+pub fn Runtime::dispose_signal(Self, SignalId) -> Unit
+pub fn Runtime::in_batch(Self) -> Bool
+pub fn Runtime::is_effect_alive(Self, EffectId) -> Bool
+pub fn Runtime::is_scope_alive(Self, ScopeId) -> Bool
+pub fn Runtime::is_signal_alive(Self, SignalId) -> Bool
+pub fn Runtime::is_tracking(Self) -> Bool
+pub fn Runtime::new() -> Self
+pub fn Runtime::notify_signal(Self, SignalId) -> Unit
+pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
+pub fn Runtime::pause_collect_child(Self) -> Unit
+pub fn Runtime::resume_collect_child(Self) -> Unit
+pub fn Runtime::track_signal(Self, SignalId) -> Unit
+pub fn[T] Runtime::with_scope(Self, OwnerScope, () -> T raise?) -> T raise?
+pub fn[T] Runtime::without_owner(Self, () -> T raise?) -> T raise?
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct ScopeId {
+  // private fields
+}
+pub fn ScopeId::gen(Self) -> Int32
+pub fn ScopeId::index(Self) -> Int32
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct SignalId {
+  // private fields
+}
+pub fn SignalId::gen(Self) -> Int32
+pub fn SignalId::index(Self) -> Int32
+
+// Type aliases
+
+// Traits
