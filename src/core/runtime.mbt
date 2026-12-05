@@ -22,6 +22,8 @@ priv struct ScopeSlot {
   mut alive : Bool
   mut gen : Int32
   mut parent : ScopeId?
+  mut owner_signal : SignalId?
+  mut disposing : Bool
   mut depth : Int32
   children : Array[ScopeId]
   cleanups : Array[() -> Unit]
@@ -35,6 +37,7 @@ priv struct SignalSlot {
   mut gen : Int32
   mut kind : SignalKind
   mut owner : ScopeId?
+  mut disposing : Bool
   subscribers : Array[SubscriberId]
   deps : Array[SignalId]
   mut eval_scope : ScopeId?
@@ -91,6 +94,7 @@ pub struct Runtime {
   priv effect_deps : Array[Array[SignalId]]
   priv effect_on_notify : Array[(() -> Unit)?]
   priv effect_dirty : Array[Bool]
+  priv effect_disposing : Array[Bool]
   priv free_effects : Array[Int32]
   priv scope_stack : Array[ScopeFrame]
   priv tracking_stack : Array[TrackingFrame]
@@ -129,6 +133,7 @@ pub fn Runtime::new() -> Runtime {
     effect_deps: [],
     effect_on_notify: [],
     effect_dirty: [],
+    effect_disposing: [],
     free_effects: [],
     scope_stack: [],
     tracking_stack: [],
@@ -200,6 +205,20 @@ pub fn Runtime::is_effect_alive(self : Runtime, id : EffectId) -> Bool {
     return false
   }
   self.effect_alive[id.index] && self.effect_gen[id.index] == id.gen
+}
+
+///|
+/// Returns `true` if `id` refers to a live `SignalSlot` that is not currently
+/// being torn down as part of a disposing scope subtree.
+fn Runtime::is_signal_active(self : Runtime, id : SignalId) -> Bool {
+  self.is_signal_alive(id) && !self.signals[id.index].disposing
+}
+
+///|
+/// Returns `true` if `id` refers to a live effect slot that is not currently
+/// being torn down as part of a disposing scope subtree.
+fn Runtime::is_effect_active(self : Runtime, id : EffectId) -> Bool {
+  self.is_effect_alive(id) && !self.effect_disposing[id.index]
 }
 
 ///|
@@ -281,6 +300,8 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
       let slot = self.scopes[idx]
       slot.alive = true
       slot.parent = resolved_parent
+      slot.owner_signal = None
+      slot.disposing = false
       slot.depth = depth
       slot.children.clear()
       slot.cleanups.clear()
@@ -295,6 +316,8 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
         alive: true,
         gen,
         parent: resolved_parent,
+        owner_signal: None,
+        disposing: false,
         depth,
         children: [],
         cleanups: [],
@@ -314,16 +337,125 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
 }
 
 ///|
-/// Idempotently disposes the scope identified by `id` along with all nested
-/// child scopes, `on_cleanup` callbacks (LIFO), owned effects, and owned
-/// signals. Safe no-op on already-disposed or stale handles.
-pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
+/// Allocates an internal evaluation scope exclusively owned by a `Computed`
+/// signal (`owner_signal`). Never attached to any `OwnerScope::children`
+/// list so ownership and disposal have a single structural writer.
+fn Runtime::alloc_eval_scope(
+  self : Runtime,
+  owner_signal : SignalId,
+  owner_scope : ScopeId?,
+) -> ScopeId {
+  let depth = match owner_scope {
+    Some(pid) =>
+      if self.is_scope_alive(pid) {
+        self.scopes[pid.index].depth + 1
+      } else {
+        0
+      }
+    None => 0
+  }
+  let id : ScopeId = match self.free_scopes.pop() {
+    Some(idx) => {
+      let slot = self.scopes[idx]
+      slot.alive = true
+      slot.parent = None
+      slot.owner_signal = Some(owner_signal)
+      slot.disposing = false
+      slot.depth = depth
+      slot.children.clear()
+      slot.cleanups.clear()
+      slot.owned_signals.clear()
+      slot.owned_effects.clear()
+      { index: idx, gen: slot.gen, }
+    }
+    None => {
+      let idx = self.scopes.length()
+      let gen = 1
+      self.scopes.push({
+        alive: true,
+        gen,
+        parent: None,
+        owner_signal: Some(owner_signal),
+        disposing: false,
+        depth,
+        children: [],
+        cleanups: [],
+        owned_signals: [],
+        owned_effects: [],
+      })
+      { index: idx, gen, }
+    }
+  }
+  self.active_scopes += 1
+  self.created_scopes += 1
+  id
+}
+
+///|
+/// Recursively marks an entire disposing scope subtree (descendant scopes,
+/// owned effects, owned `Computed` signals, and their `eval_scope` subtrees)
+/// as `disposing = true` BEFORE any user cleanup callback runs, preventing any
+/// cleanup mutation of external signals from resurrecting nodes in teardown.
+fn Runtime::mark_subtree_disposing(self : Runtime, id : ScopeId) -> Unit {
   if !self.is_scope_alive(id) {
     return
   }
   let slot = self.scopes[id.index]
+  if slot.disposing {
+    return
+  }
+  slot.disposing = true
+  for i = 0; i < slot.children.length(); i = i + 1 {
+    self.mark_subtree_disposing(slot.children[i])
+  }
+  for i = 0; i < slot.owned_effects.length(); i = i + 1 {
+    let eff_id = slot.owned_effects[i]
+    if self.is_effect_alive(eff_id) {
+      self.effect_disposing[eff_id.index] = true
+    }
+  }
+  for i = 0; i < slot.owned_signals.length(); i = i + 1 {
+    let sig_id = slot.owned_signals[i]
+    if self.is_signal_alive(sig_id) {
+      let sig_slot = self.signals[sig_id.index]
+      if sig_slot.kind == Computed {
+        sig_slot.disposing = true
+        match sig_slot.eval_scope {
+          Some(esid) => self.mark_subtree_disposing(esid)
+          None => ()
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Idempotently disposes the scope identified by `id` along with all nested
+/// child scopes, owned effects & computed evaluation scopes, `on_cleanup`
+/// callbacks (LIFO), and remaining owned signals. Pre-disarms the entire
+/// disposing subtree before executing any user cleanup callback so mutations
+/// to external signals can never resurrect disposing nodes.
+pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
+  if !self.is_scope_alive(id) {
+    return
+  }
+  if !self.scopes[id.index].disposing {
+    self.mark_subtree_disposing(id)
+  }
+  let slot = self.scopes[id.index]
   slot.alive = false
   slot.gen += 1
+  slot.disposing = false
+  match slot.owner_signal {
+    Some(sig_id) => {
+      slot.owner_signal = None
+      if self.is_signal_alive(sig_id) &&
+        self.signals[sig_id.index].eval_scope == Some(id) {
+        self.signals[sig_id.index].eval_scope = None
+      }
+    }
+    None => ()
+  }
   self.active_scopes -= 1
 
   // 1. Detach from parent scope first.
@@ -337,7 +469,7 @@ pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
     None => ()
   }
 
-  // 2. Recursively dispose child scopes in reverse order.
+  // 2. Recursively dispose user child scopes in reverse order (D-02).
   while slot.children.length() > 0 {
     match slot.children.pop() {
       Some(child_id) => self.dispose_scope(child_id)
@@ -345,7 +477,30 @@ pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
     }
   }
 
-  // 3. Execute on_cleanup callbacks in LIFO order and release closure refs.
+  // 3. Dispose owned effects and owned Computed signals (inner-before-outer,
+  //    each Computed solely owns & disposes its eval_scope) before this
+  //    scope's own cleanups.
+  while slot.owned_effects.length() > 0 {
+    match slot.owned_effects.pop() {
+      Some(eff_id) => self.dispose_effect_internal(eff_id)
+      None => break
+    }
+  }
+  let owned_computeds : Array[SignalId] = []
+  let mut idx = slot.owned_signals.length() - 1
+  while idx >= 0 {
+    let sig_id = slot.owned_signals[idx]
+    if self.is_signal_alive(sig_id) &&
+      self.signals[sig_id.index].kind == Computed {
+      owned_computeds.push(sig_id)
+    }
+    idx -= 1
+  }
+  for j = 0; j < owned_computeds.length(); j = j + 1 {
+    self.dispose_signal(owned_computeds[j])
+  }
+
+  // 4. Execute on_cleanup callbacks in LIFO order and release closure refs.
   while slot.cleanups.length() > 0 {
     match slot.cleanups.pop() {
       Some(cb) => cb()
@@ -353,13 +508,7 @@ pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
     }
   }
 
-  // 4. Dispose owned effects and signals in reverse order.
-  while slot.owned_effects.length() > 0 {
-    match slot.owned_effects.pop() {
-      Some(eff_id) => self.dispose_effect_internal(eff_id)
-      None => break
-    }
-  }
+  // 5. Dispose remaining owned signals (Atom / Custom) in reverse order.
   while slot.owned_signals.length() > 0 {
     match slot.owned_signals.pop() {
       Some(sig_id) => self.dispose_signal(sig_id)
@@ -380,6 +529,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
       slot.alive = true
       slot.kind = kind
       slot.owner = owner
+      slot.disposing = false
       slot.subscribers.clear()
       slot.deps.clear()
       slot.eval_scope = None
@@ -402,6 +552,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
         gen,
         kind,
         owner,
+        disposing: false,
         subscribers: [],
         deps: [],
         eval_scope: None,
@@ -469,6 +620,7 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   }
   slot.alive = false
   slot.gen += 1
+  slot.disposing = false
   slot.eval_fn = None
   slot.scheduler = None
   slot.eval_scope = None
@@ -562,6 +714,23 @@ pub fn Runtime::track_signal(self : Runtime, id : SignalId) -> Unit {
 }
 
 ///|
+fn Runtime::has_active_subscriber(self : Runtime, id : SignalId) -> Bool {
+  let subs = self.signals[id.index].subscribers
+  for i = 0; i < subs.length(); i = i + 1 {
+    let sub = subs[i]
+    match sub.to_computed_id() {
+      Some(cid) => if self.is_signal_active(cid) { return true }
+      None =>
+        match sub.to_effect_id() {
+          Some(eid) => if self.is_effect_active(eid) { return true }
+          None => ()
+        }
+    }
+  }
+  false
+}
+
+///|
 /// Notifies all live subscribers currently attached to `id` via glitch-free
 /// topological propagation (deferred if inside a `batch` or active flush wave).
 /// Safe no-op on stale or disposed signal handles.
@@ -569,7 +738,7 @@ pub fn Runtime::notify_signal(self : Runtime, id : SignalId) -> Unit {
   if !self.is_signal_alive(id) {
     return
   }
-  if self.signals[id.index].subscribers.length() == 0 {
+  if !self.has_active_subscriber(id) {
     return
   }
   if !array_contains(self.pending_dirty_roots, id) {
@@ -712,7 +881,7 @@ fn[T] Runtime::eval_computed_initial(
   getter : (TrackContext) -> T,
 ) -> T {
   let owner = self.signals[id.index].owner
-  let eval_scope = self.alloc_scope(owner)
+  let eval_scope = self.alloc_eval_scope(id, owner)
   self.signals[id.index].eval_scope = Some(eval_scope)
   let new_deps : Array[SignalId] = []
   let sub_id = SubscriberId::from_computed(id)
@@ -734,7 +903,7 @@ fn[T] Runtime::eval_computed_initial(
 /// evaluation scope, re-tracking dependencies, and pruning stale edges.
 /// Returns `true` iff the computed remained alive and its value changed.
 fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
-  if !self.is_signal_alive(id) {
+  if !self.is_signal_active(id) {
     return false
   }
   let slot = self.signals[id.index]
@@ -744,15 +913,20 @@ fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
     Some(sid) => self.dispose_scope(sid)
     None => ()
   }
-  // Cleanup callback may have disposed this computed.
-  if !self.is_signal_alive(id) {
+  // Cleanup callback may have disposed this computed or its owner scope.
+  if !self.is_signal_active(id) {
     return false
+  }
+  // If a scheduled computed's on_cleanup mutated its own upstream, the
+  // immediately following eval_fn() already reads the latest upstream values.
+  if slot.scheduler is Some(_) {
+    slot.state = Clean
   }
   let eval_fn = match slot.eval_fn {
     Some(f) => f
     None => return false
   }
-  let new_eval_scope = self.alloc_scope(slot.owner)
+  let new_eval_scope = self.alloc_eval_scope(id, slot.owner)
   slot.eval_scope = Some(new_eval_scope)
   let new_deps : Array[SignalId] = []
   let sub_id = SubscriberId::from_computed(id)
@@ -772,6 +946,9 @@ fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
 /// Enqueues a custom-scheduled `Computed` if it is not already queued under
 /// its scheduler's current epoch.
 fn Runtime::enqueue_scheduled(self : Runtime, id : SignalId) -> Unit {
+  if !self.is_signal_active(id) {
+    return
+  }
   let slot = self.signals[id.index]
   match slot.scheduler {
     Some(sched) =>
@@ -794,7 +971,7 @@ fn Runtime::release_wave_children(
 ) -> Unit {
   for i = 0; i < children.length(); i = i + 1 {
     let child_id = children[i]
-    if !self.is_signal_alive(child_id) {
+    if !self.is_signal_active(child_id) {
       continue
     }
     let child = self.signals[child_id.index]
@@ -863,7 +1040,7 @@ fn Runtime::ensure_computed_fresh(
   self : Runtime,
   id : SignalId,
 ) -> Unit raise CoreError {
-  if !self.is_signal_alive(id) {
+  if !self.is_signal_active(id) {
     return
   }
   let slot = self.signals[id.index]
@@ -894,7 +1071,7 @@ fn Runtime::ensure_computed_fresh(
 /// `Clean` and `wave_done`, and propagates change/in-degree decrements to its
 /// wave children and attached effects.
 fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
-  if !self.is_signal_alive(id) {
+  if !self.is_signal_active(id) {
     return
   }
   let slot = self.signals[id.index]
@@ -902,7 +1079,7 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
     return
   }
   let changed = if slot.state == Dirty { self.eval_computed(id) } else { false }
-  if !self.is_signal_alive(id) {
+  if !self.is_signal_active(id) {
     // Disposed during eval_computed: dispose_signal already released wave_children.
     return
   }
@@ -912,12 +1089,12 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
   let children = slot.wave_children.copy()
   slot.wave_children.clear()
   self.release_wave_children(children, changed)
-  if changed && self.is_signal_alive(id) {
+  if changed && self.is_signal_active(id) {
     let subs = self.signals[id.index].subscribers
     for i = 0; i < subs.length(); i = i + 1 {
       match subs[i].to_effect_id() {
         Some(eid) =>
-          if self.is_effect_alive(eid) {
+          if self.is_effect_active(eid) {
             self.effect_dirty[eid.index] = true
             if !array_contains(self.active_wave_effects, eid) {
               self.active_wave_effects.push(eid)
@@ -931,9 +1108,11 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
 
 ///|
 /// Executes a scheduled `Computed` when its custom `Scheduler` flushes.
-/// Safely skips if disposed or already clean; propagates changes downstream.
+/// Safely skips if disposed or already clean; clears `state` BEFORE evaluation
+/// so upstream mutations during evaluation that re-dirty this node are never
+/// lost.
 fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
-  if !self.is_signal_alive(id) {
+  if !self.is_signal_active(id) {
     return
   }
   let slot = self.signals[id.index]
@@ -941,12 +1120,10 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
   if slot.state == Clean {
     return
   }
+  slot.state = Clean
   let changed = self.eval_computed(id)
-  if self.is_signal_alive(id) {
-    slot.state = Clean
-    if changed && slot.subscribers.length() > 0 {
-      self.notify_signal(id)
-    }
+  if self.is_signal_active(id) && changed && slot.subscribers.length() > 0 {
+    self.notify_signal(id)
   }
 }
 
@@ -1005,7 +1182,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
         let sub = subs[j]
         match sub.to_computed_id() {
           Some(cid) => {
-            if !self.is_signal_alive(cid) {
+            if !self.is_signal_active(cid) {
               continue
             }
             let cslot = self.signals[cid.index]
@@ -1026,7 +1203,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
           None =>
             match sub.to_effect_id() {
               Some(eid) =>
-                if self.is_effect_alive(eid) {
+                if self.is_effect_active(eid) {
                   self.effect_dirty[eid.index] = true
                   if !array_contains(self.active_wave_effects, eid) {
                     self.active_wave_effects.push(eid)
@@ -1049,7 +1226,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
         let sub = subs[j]
         match sub.to_computed_id() {
           Some(vid) => {
-            if !self.is_signal_alive(vid) {
+            if !self.is_signal_active(vid) {
               continue
             }
             let vslot = self.signals[vid.index]
@@ -1077,7 +1254,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
           None =>
             match sub.to_effect_id() {
               Some(eid) =>
-                if self.is_effect_alive(eid) &&
+                if self.is_effect_active(eid) &&
                   !array_contains(self.active_wave_effects, eid) {
                   self.active_wave_effects.push(eid)
                 }
@@ -1090,7 +1267,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
     // Phase 2: Kahn topological evaluation wave.
     for i = 0; i < wave_computeds.length(); i = i + 1 {
       let cid = wave_computeds[i]
-      if self.is_signal_alive(cid) &&
+      if self.is_signal_active(cid) &&
         self.signals[cid.index].dirty_in_degree == 0 {
         self.active_ready_queue.push(cid)
       }
@@ -1121,7 +1298,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
     self.active_scheduled_queue.clear()
     for i = 0; i < to_schedule.length(); i = i + 1 {
       let cid = to_schedule[i]
-      if !self.is_signal_alive(cid) {
+      if !self.is_signal_active(cid) {
         continue
       }
       match self.signals[cid.index].scheduler {
@@ -1134,7 +1311,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
     let dirty_effects : Array[EffectId] = []
     for i = 0; i < self.active_wave_effects.length(); i = i + 1 {
       let eid = self.active_wave_effects[i]
-      if self.is_effect_alive(eid) {
+      if self.is_effect_active(eid) {
         if self.effect_dirty[eid.index] {
           self.effect_dirty[eid.index] = false
           dirty_effects.push(eid)
@@ -1155,7 +1332,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
     }
     for i = 0; i < dirty_effects.length(); i = i + 1 {
       let eid = dirty_effects[i]
-      if self.is_effect_alive(eid) {
+      if self.is_effect_active(eid) {
         match self.effect_on_notify[eid.index] {
           Some(cb) => cb()
           None => ()
@@ -1177,6 +1354,7 @@ fn Runtime::dispose_effect_internal(self : Runtime, id : EffectId) -> Unit {
   self.effect_gen[idx] += 1
   self.effect_on_notify[idx] = None
   self.effect_dirty[idx] = false
+  self.effect_disposing[idx] = false
   self.active_effects -= 1
   match self.effect_owner[idx] {
     Some(scope_id) => {

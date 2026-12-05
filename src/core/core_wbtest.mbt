@@ -22,6 +22,7 @@ fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
       rt.effect_deps[idx].clear()
       rt.effect_on_notify[idx] = Some(on_notify)
       rt.effect_dirty[idx] = false
+      rt.effect_disposing[idx] = false
       { index: idx, gen: rt.effect_gen[idx], }
     }
     None => {
@@ -33,6 +34,7 @@ fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
       rt.effect_deps.push([])
       rt.effect_on_notify.push(Some(on_notify))
       rt.effect_dirty.push(false)
+      rt.effect_disposing.push(false)
       { index: idx, gen, }
     }
   }
@@ -73,15 +75,39 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     let sid : ScopeId = { index: i, gen: slot.gen, }
     if slot.alive {
       live_scopes += 1
-      // Parent symmetry & depth invariant
-      match slot.parent {
-        Some(pid) => {
-          assert_true(rt.is_scope_alive(pid))
-          let pslot = rt.scopes[pid.index]
-          assert_true(array_contains(pslot.children, sid))
-          assert_eq(slot.depth, pslot.depth + 1)
+      assert_false(slot.disposing)
+      // Structural single-ownership check: distinguish Computed internal
+      // eval_scopes (`owner_signal is Some`) from user OwnerScopes (`None`).
+      match slot.owner_signal {
+        Some(sig_id) => {
+          assert_eq(slot.parent, None)
+          assert_true(rt.is_signal_alive(sig_id))
+          assert_true(rt.signals[sig_id.index].kind == Computed)
+          assert_eq(rt.signals[sig_id.index].eval_scope, Some(sid))
+          match rt.signals[sig_id.index].owner {
+            Some(owner_sid) =>
+              if rt.is_scope_alive(owner_sid) {
+                assert_eq(slot.depth, rt.scopes[owner_sid.index].depth + 1)
+              }
+            None => assert_eq(slot.depth, 0)
+          }
+          for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+            if rt.scopes[s_idx].alive {
+              assert_false(array_contains(rt.scopes[s_idx].children, sid))
+            }
+          }
         }
-        None => assert_eq(slot.depth, 0)
+        None =>
+          // Parent symmetry & depth invariant for user OwnerScopes
+          match slot.parent {
+            Some(pid) => {
+              assert_true(rt.is_scope_alive(pid))
+              let pslot = rt.scopes[pid.index]
+              assert_true(array_contains(pslot.children, sid))
+              assert_eq(slot.depth, pslot.depth + 1)
+            }
+            None => assert_eq(slot.depth, 0)
+          }
       }
       // Children symmetry & uniqueness
       for j = 0; j < slot.children.length(); j = j + 1 {
@@ -107,6 +133,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     } else {
       dead_scopes += 1
       assert_eq(slot.parent, None)
+      assert_eq(slot.owner_signal, None)
+      assert_false(slot.disposing)
       assert_eq(slot.depth, 0)
       assert_eq(slot.children.length(), 0)
       assert_eq(slot.cleanups.length(), 0)
@@ -136,6 +164,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     let slot = rt.signals[i]
     let sig_id : SignalId = { index: i, gen: slot.gen, }
     if slot.alive {
+      assert_false(slot.disposing)
       match slot.kind {
         Atom => {
           live_atoms += 1
@@ -148,7 +177,19 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           live_computeds += 1
           assert_true(slot.eval_fn is Some(_))
           match slot.eval_scope {
-            Some(esid) => assert_true(rt.is_scope_alive(esid))
+            Some(esid) => {
+              assert_true(rt.is_scope_alive(esid))
+              // Structural single-ownership invariant (DEF-05): a Computed's
+              // internal eval_scope must NEVER be attached as a child of any
+              // OwnerScope (sole owner & disposal path is the Computed itself).
+              assert_eq(rt.scopes[esid.index].owner_signal, Some(sig_id))
+              assert_eq(rt.scopes[esid.index].parent, None)
+              for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+                if rt.scopes[s_idx].alive {
+                  assert_false(array_contains(rt.scopes[s_idx].children, esid))
+                }
+              }
+            }
             None => fail("live Computed missing eval_scope")
           }
           // Outside an active flush, wave state must be completely clean.
@@ -220,6 +261,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     } else {
       dead_signals += 1
       assert_eq(slot.owner, None)
+      assert_false(slot.disposing)
       assert_eq(slot.subscribers.length(), 0)
       assert_eq(slot.deps.length(), 0)
       assert_eq(slot.eval_scope, None)
@@ -256,6 +298,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     let sub_id = SubscriberId::from_effect(eff_id)
     if rt.effect_alive[i] {
       live_effects += 1
+      assert_false(rt.effect_disposing[i])
       assert_true(rt.effect_on_notify[i] is Some(_))
       if !rt.flushing {
         assert_false(rt.effect_dirty[i])
@@ -287,6 +330,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(rt.effect_deps[i].length(), 0)
       assert_true(rt.effect_on_notify[i] is None)
       assert_false(rt.effect_dirty[i])
+      assert_false(rt.effect_disposing[i])
     }
   }
   assert_eq(snap.active_effects, live_effects)
@@ -1369,6 +1413,229 @@ test "wb: DEF-03 acyclic dynamic direction reversal keeps eval_stack and diagnos
   })
 
   root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-04 scheduled computed re-dirtied during flush converges and stays consistent" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  rt.with_scope(root, () => {
+    // 1. Getter mutates own upstream Atom during QueueScheduler::flush()
+    let q = QueueScheduler::new()
+    let a = Atom::new(rt, 1)
+    let runs = Ref(0)
+    let c = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        runs.val += 1
+        let v = a.get()
+        if v == 2 {
+          a.set(3)
+        }
+        v * 10
+      },
+    )
+    assert_eq(c.get(), 10)
+    assert_eq(runs.val, 1)
+
+    a.set(2)
+    assert_eq(q.pending_count(), 1)
+    q.flush()
+    assert_eq(q.pending_count(), 0)
+    assert_eq(c.get(), 30)
+    assert_eq(runs.val, 3)
+    assert_diagnostics_consistent(rt)
+
+    // 2. clear() followed by same-callback rewrite of shared upstream during flush()
+    let q2 = QueueScheduler::new()
+    let s = Atom::new(rt, 1)
+    let c1_runs = Ref(0)
+    let c2_runs = Ref(0)
+    let c1 = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q2,
+      fn(_ctx) {
+        c1_runs.val += 1
+        let v = s.get()
+        if v == 2 {
+          q2.clear()
+          s.set(3)
+        }
+        v
+      },
+    )
+    let c2 = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q2,
+      fn(_ctx) {
+        c2_runs.val += 1
+        s.get() * 10
+      },
+    )
+    assert_eq(c1.get(), 1)
+    assert_eq(c2.get(), 10)
+
+    s.set(2)
+    q2.flush()
+    assert_eq(q2.pending_count(), 0)
+    assert_eq(c1.get(), 3)
+    assert_eq(c2.get(), 30)
+    assert_eq(c2_runs.val, 2)
+    assert_diagnostics_consistent(rt)
+
+    // 3. on_cleanup mutates own upstream Atom during flush()
+    let q3 = QueueScheduler::new()
+    let b = Atom::new(rt, 1)
+    let c3_runs = Ref(0)
+    let c3 = Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q3,
+      fn(ctx) {
+        c3_runs.val += 1
+        let v = b.get()
+        ctx.on_cleanup(fn() { if v == 1 { b.set(3) } })
+        v * 10
+      },
+    )
+    assert_eq(c3.get(), 10)
+    b.set(2)
+    q3.flush()
+    assert_eq(q3.pending_count(), 0)
+    assert_eq(c3.get(), 30)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-05 scope dispose never resurrects owned computeds across cleanups" {
+  let rt = Runtime::new()
+  let ext = Atom::new(rt, 1)
+
+  // 1. Single computed whose on_cleanup writes external Atom
+  let scope1 = rt.create_scope()
+  let runs1 = Ref(0)
+  let cleanups1 = Ref(0)
+  let c1 = scope1.with_scope(fn() {
+    Computed::new(rt, fn() {
+      runs1.val += 1
+      let v = ext.get()
+      rt.on_cleanup(fn() {
+        cleanups1.val += 1
+        ext.set(0)
+      })
+      v * 10
+    })
+  })
+  assert_eq(c1.get(), 10)
+  assert_diagnostics_consistent(rt)
+  scope1.dispose()
+  assert_false(c1.is_alive())
+  assert_eq(runs1.val, 1)
+  assert_eq(cleanups1.val, 1)
+  assert_eq(ext.get(), 0)
+  assert_diagnostics_consistent(rt)
+
+  // 2. Sibling computeds + parent scope.on_cleanup all writing ext during dispose
+  ext.set(10)
+  let scope2 = rt.create_scope()
+  let s_runs_a = Ref(0)
+  let s_cleanups_a = Ref(0)
+  let s_runs_b = Ref(0)
+  let s_cleanups_b = Ref(0)
+  let mut ca_opt : Computed[Int32]? = None
+  let mut cb_opt : Computed[Int32]? = None
+  scope2.with_scope(fn() {
+    scope2.on_cleanup(fn() { ext.set(300) })
+    ca_opt = Some(
+      Computed::new(rt, fn() {
+        s_runs_a.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() {
+          s_cleanups_a.val += 1
+          ext.set(100)
+        })
+        v + 1
+      }),
+    )
+    cb_opt = Some(
+      Computed::new(rt, fn() {
+        s_runs_b.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() {
+          s_cleanups_b.val += 1
+          ext.set(200)
+        })
+        v + 2
+      }),
+    )
+  })
+  assert_eq(ca_opt.unwrap().get(), 11)
+  assert_eq(cb_opt.unwrap().get(), 12)
+  assert_diagnostics_consistent(rt)
+  scope2.dispose()
+  assert_eq(s_runs_a.val, 1)
+  assert_eq(s_cleanups_a.val, 1)
+  assert_eq(s_runs_b.val, 1)
+  assert_eq(s_cleanups_b.val, 1)
+  assert_eq(ext.get(), 300)
+  assert_diagnostics_consistent(rt)
+
+  // 3. Nested scopes (outer -> inner) + nested computed inside computed
+  ext.set(5)
+  let outer_scope = rt.create_scope()
+  let outer_c_runs = Ref(0)
+  let inner_c_runs = Ref(0)
+  let nested_child_runs = Ref(0)
+  outer_scope.with_scope(fn() {
+    ignore(
+      Computed::new(rt, fn() {
+        outer_c_runs.val += 1
+        let v = ext.get()
+        // Nested computed inside outer computed
+        let nested = Computed::new(rt, fn() {
+          nested_child_runs.val += 1
+          let nv = ext.get()
+          rt.on_cleanup(fn() { ext.set(77) })
+          nv + 10
+        })
+        v + nested.get()
+      }),
+    )
+    let inner_scope = rt.create_scope()
+    inner_scope.with_scope(fn() {
+      ignore(
+        Computed::new(rt, fn() {
+          inner_c_runs.val += 1
+          let v = ext.get()
+          rt.on_cleanup(fn() { ext.set(88) })
+          v * 2
+        }),
+      )
+    })
+  })
+  assert_eq(outer_c_runs.val, 1)
+  assert_eq(inner_c_runs.val, 1)
+  assert_eq(nested_child_runs.val, 1)
+  assert_diagnostics_consistent(rt)
+  outer_scope.dispose()
+  assert_eq(outer_c_runs.val, 1)
+  assert_eq(inner_c_runs.val, 1)
+  assert_eq(nested_child_runs.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  ext.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }

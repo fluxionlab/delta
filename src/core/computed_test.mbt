@@ -1303,3 +1303,304 @@ test "computed acyclic dynamic direction reversal handles [x, b], [b, x], and di
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "QueueScheduler and custom Scheduler re-dirtying during flush converges to latest value (DEF-04)" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // 1. QueueScheduler getter writes own upstream Atom (without clear)
+    let q = @core.QueueScheduler::new()
+    let a = @core.Atom::new(rt, 1)
+    let a_runs = Ref(0)
+    let ca = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q,
+      fn(_ctx) {
+        a_runs.val += 1
+        let v = a.get()
+        if v == 2 {
+          a.set(3)
+        }
+        v * 10
+      },
+    )
+    assert_eq(ca.get(), 10)
+    assert_eq(a_runs.val, 1)
+
+    a.set(2)
+    assert_eq(q.pending_count(), 1)
+    q.flush()
+    assert_eq(q.pending_count(), 0)
+    assert_eq(ca.get(), 30)
+    assert_eq(a_runs.val, 3)
+
+    // 2. QueueScheduler flush callback calls clear() then re-triggers shared upstream
+    let q2 = @core.QueueScheduler::new()
+    let s = @core.Atom::new(rt, 1)
+    let c1_runs = Ref(0)
+    let c2_runs = Ref(0)
+    let c1 = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q2,
+      fn(_ctx) {
+        c1_runs.val += 1
+        let v = s.get()
+        if v == 2 {
+          q2.clear()
+          s.set(3)
+        }
+        v
+      },
+    )
+    let c2 = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q2,
+      fn(_ctx) {
+        c2_runs.val += 1
+        s.get() * 10
+      },
+    )
+    assert_eq(c1.get(), 1)
+    assert_eq(c2.get(), 10)
+
+    s.set(2)
+    q2.flush()
+    assert_eq(q2.pending_count(), 0)
+    assert_eq(c1.get(), 3)
+    assert_eq(c2.get(), 30)
+    assert_eq(c2_runs.val, 2)
+
+    // 3. QueueScheduler on_cleanup writes own upstream Atom during flush
+    let q3 = @core.QueueScheduler::new()
+    let b = @core.Atom::new(rt, 1)
+    let cb_runs = Ref(0)
+    let cb = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q3,
+      fn(ctx) {
+        cb_runs.val += 1
+        let v = b.get()
+        ctx.on_cleanup(fn() { if v == 1 { b.set(3) } })
+        v * 10
+      },
+    )
+    assert_eq(cb.get(), 10)
+    assert_eq(cb_runs.val, 1)
+    b.set(2)
+    q3.flush()
+    assert_eq(q3.pending_count(), 0)
+    assert_eq(cb.get(), 30)
+    // No redundant recompute beyond observing the updated value 3
+    assert_eq(cb_runs.val, 2)
+
+    // 4. External user-defined Scheduler implementation (RecordingScheduler)
+    let ext_sched : RecordingScheduler = { log: [], tasks: [], }
+    let e = @core.Atom::new(rt, 1)
+    let e_runs = Ref(0)
+    let ce = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=ext_sched,
+      fn(_ctx) {
+        e_runs.val += 1
+        let v = e.get()
+        if v == 2 {
+          e.set(3)
+        }
+        v * 100
+      },
+    )
+    assert_eq(ce.get(), 100)
+    e.set(2)
+    assert_eq(ext_sched.tasks.length(), 1)
+    // Drain external scheduler queue in FIFO order
+    let mut idx = 0
+    while idx < ext_sched.tasks.length() {
+      let task = ext_sched.tasks[idx]
+      idx += 1
+      task()
+    }
+    assert_eq(ce.get(), 300)
+    assert_eq(e_runs.val, 3)
+
+    // 5. Control: self-disposal during flush must NOT re-evaluate or propagate
+    let q5 = @core.QueueScheduler::new()
+    let d = @core.Atom::new(rt, 1)
+    let self_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+    let d_runs = Ref(0)
+    let downstream_runs = Ref(0)
+    let cd = @core.Computed::new_with_options(
+      rt,
+      eq=fn(x, y) { x == y },
+      scheduler=q5,
+      fn(_ctx) {
+        d_runs.val += 1
+        let v = d.get()
+        if v == 2 {
+          match self_ref.val {
+            Some(sc) => sc.dispose()
+            None => ()
+          }
+          d.set(3)
+        }
+        v * 10
+      },
+    )
+    self_ref.val = Some(cd)
+    let downstream = @core.Computed::new(rt, fn() {
+      downstream_runs.val += 1
+      cd.get() + 1
+    })
+    assert_eq(downstream.get(), 11)
+    assert_eq(downstream_runs.val, 1)
+    d.set(2)
+    q5.flush()
+    assert_false(cd.is_alive())
+    assert_eq(q5.pending_count(), 0)
+    assert_eq(d_runs.val, 2)
+    assert_eq(downstream_runs.val, 1)
+  })
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "OwnerScope dispose never resurrects Computed when cleanups mutate external Atom (DEF-05)" {
+  let rt = @core.Runtime::new()
+  let ext = @core.Atom::new(rt, 1)
+
+  // 1. Single Computed on_cleanup writes external Atom
+  let s1 = rt.create_scope()
+  let runs1 = Ref(0)
+  let cleanups1 = Ref(0)
+  let c1 = s1.with_scope(fn() {
+    @core.Computed::new(rt, fn() {
+      runs1.val += 1
+      let v = ext.get()
+      rt.on_cleanup(fn() {
+        cleanups1.val += 1
+        ext.set(0)
+      })
+      v + 1
+    })
+  })
+  assert_eq(c1.get(), 2)
+  s1.dispose()
+  assert_false(c1.is_alive())
+  assert_eq(runs1.val, 1)
+  assert_eq(cleanups1.val, 1)
+  assert_eq(ext.get(), 0)
+
+  // 2. Sibling Computeds + scope.on_cleanup cross-mutating external Atom
+  ext.set(10)
+  let s2 = rt.create_scope()
+  let r_a = Ref(0)
+  let cl_a = Ref(0)
+  let r_b = Ref(0)
+  let cl_b = Ref(0)
+  s2.with_scope(fn() {
+    s2.on_cleanup(fn() { ext.set(999) })
+    ignore(
+      @core.Computed::new(rt, fn() {
+        r_a.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() {
+          cl_a.val += 1
+          ext.set(111)
+        })
+        v * 2
+      }),
+    )
+    ignore(
+      @core.Computed::new(rt, fn() {
+        r_b.val += 1
+        let v = ext.get()
+        rt.on_cleanup(fn() {
+          cl_b.val += 1
+          ext.set(222)
+        })
+        v * 3
+      }),
+    )
+  })
+  s2.dispose()
+  assert_eq(r_a.val, 1)
+  assert_eq(cl_a.val, 1)
+  assert_eq(r_b.val, 1)
+  assert_eq(cl_b.val, 1)
+  assert_eq(ext.get(), 999)
+
+  // 3. Standalone (unowned) Computed dispose whose on_cleanup writes external Atom
+  ext.set(5)
+  let r_free = Ref(0)
+  let cl_free = Ref(0)
+  let c_free = @core.Computed::new(rt, fn() {
+    r_free.val += 1
+    let v = ext.get()
+    rt.on_cleanup(fn() {
+      cl_free.val += 1
+      ext.set(42)
+    })
+    v + 10
+  })
+  assert_eq(c_free.get(), 15)
+  c_free.dispose()
+  assert_false(c_free.is_alive())
+  assert_eq(r_free.val, 1)
+  assert_eq(cl_free.val, 1)
+  assert_eq(ext.get(), 42)
+
+  // 4. Nested scope outer -> inner + outer recompute cleanup mutating external Atom
+  let trigger = @core.Atom::new(rt, 1)
+  ext.set(7)
+  let s_outer = rt.create_scope()
+  let inner_runs = Ref(0)
+  let inner_cleanups = Ref(0)
+  let sibling_inner_runs = Ref(0)
+  s_outer.with_scope(fn() {
+    ignore(
+      @core.Computed::new(rt, fn() {
+        let t = trigger.get()
+        let child1 = @core.Computed::new(rt, fn() {
+          inner_runs.val += 1
+          let v = ext.get()
+          rt.on_cleanup(fn() {
+            inner_cleanups.val += 1
+            ext.set(100 + t)
+          })
+          v + t
+        })
+        let child2 = @core.Computed::new(rt, fn() {
+          sibling_inner_runs.val += 1
+          let v = ext.get()
+          rt.on_cleanup(fn() { ext.set(200 + t) })
+          v * t
+        })
+        child1.get() + child2.get()
+      }),
+    )
+  })
+  assert_eq(inner_runs.val, 1)
+  assert_eq(sibling_inner_runs.val, 1)
+  // Recomputing outer disposes old child1 & child2 without resurrecting either
+  trigger.set(2)
+  assert_eq(inner_runs.val, 2)
+  assert_eq(inner_cleanups.val, 1)
+  assert_eq(sibling_inner_runs.val, 2)
+  // Disposing outer scope disposes current child1 & child2 without resurrecting either
+  s_outer.dispose()
+  assert_eq(inner_runs.val, 2)
+  assert_eq(inner_cleanups.val, 2)
+  assert_eq(sibling_inner_runs.val, 2)
+
+  trigger.dispose()
+  ext.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
