@@ -1,0 +1,939 @@
+///|
+/// Reactive ordered list container (`RxList[T]`) supporting fine-grained
+/// per-index tracking, lazy scope-owned `length()`, structured `ListPatch[T]`
+/// emission on `PatchChannel`, and append/clear fast paths when no index
+/// slots are explicitly watched.
+///
+/// All reactive resources (`iterate_sig`, `patch_channel`, lazily allocated
+/// `index_sigs`, and `length_atom`) are owned by `own_scope`, ensuring
+/// deterministic, cycle-free teardown under Perceus reference counting.
+pub struct RxList[T] {
+  priv rt : @core.Runtime
+  priv own_scope : @core.OwnerScope
+  priv data : Array[T]
+  priv iterate_sig : @core.SignalId
+  priv patch_channel : @patch.PatchChannel[@patch.ListPatch[T]]
+  priv index_sigs : Map[Int32, @core.SignalId]
+  priv length_atom : Ref[@core.Atom[Int32]?]
+  priv read_only : Bool
+}
+
+///|
+/// Internal constructor shared by mutable constructors and (in M-02-S2)
+/// derived read-only list constructors.
+fn[T] RxList::new_internal(
+  rt : @core.Runtime,
+  initial : Array[T],
+  read_only : Bool,
+) -> RxList[T] {
+  let own_scope = rt.create_scope()
+  let data = initial.copy()
+  let (iterate_sig, patch_channel) = own_scope.with_scope(fn() {
+    let sig = rt.create_custom_signal()
+    let ch : @patch.PatchChannel[@patch.ListPatch[T]] = @patch.PatchChannel::new(
+      rt,
+    )
+    (sig, ch)
+  })
+  let index_sigs : Map[Int32, @core.SignalId] = Map([])
+  let length_atom : Ref[@core.Atom[Int32]?] = Ref(None)
+  own_scope.on_cleanup(fn() {
+    index_sigs.clear()
+    length_atom.val = None
+  })
+  {
+    rt,
+    own_scope,
+    data,
+    iterate_sig,
+    patch_channel,
+    index_sigs,
+    length_atom,
+    read_only,
+  }
+}
+
+///|
+/// Creates a mutable `RxList[T]` initialized with a defensive copy of
+/// `initial`, attached to the currently active non-paused `OwnerScope` (or
+/// detached under `without_owner` / `pause_collect_child`).
+pub fn[T] RxList::new(rt : @core.Runtime, initial : Array[T]) -> RxList[T] {
+  RxList::new_internal(rt, initial, false)
+}
+
+///|
+/// Creates an empty mutable `RxList[T]`.
+pub fn[T] RxList::empty(rt : @core.Runtime) -> RxList[T] {
+  RxList::new_internal(rt, [], false)
+}
+
+///|
+/// Returns the `@core.Runtime` owning this list.
+pub fn[T] RxList::runtime(self : RxList[T]) -> @core.Runtime {
+  self.rt
+}
+
+///|
+/// Returns the `OwnerScope` owning this list's reactive resources.
+pub fn[T] RxList::scope(self : RxList[T]) -> @core.OwnerScope {
+  self.own_scope
+}
+
+///|
+/// Returns the typed `PatchChannel[ListPatch[T]]` emitting structured patches
+/// for every effective mutation on this list.
+pub fn[T] RxList::patch_channel(
+  self : RxList[T],
+) -> @patch.PatchChannel[@patch.ListPatch[T]] {
+  self.patch_channel
+}
+
+///|
+/// Returns `true` if this list is a read-only derived list.
+pub fn[T] RxList::is_readonly(self : RxList[T]) -> Bool {
+  self.read_only
+}
+
+///|
+/// Returns `true` if this list has not been disposed.
+pub fn[T] RxList::is_alive(self : RxList[T]) -> Bool {
+  self.own_scope.is_alive() &&
+  self.rt.is_signal_alive(self.iterate_sig) &&
+  self.patch_channel.is_alive()
+}
+
+///|
+/// Idempotently disposes this list, releasing its `OwnerScope`, backing
+/// signals, `PatchChannel`, `length` atom, and all per-index signals.
+pub fn[T] RxList::dispose(self : RxList[T]) -> Unit {
+  self.own_scope.dispose()
+}
+
+///|
+fn[T] RxList::assert_mutable(self : RxList[T]) -> Unit {
+  if self.read_only {
+    abort("Cannot mutate read-only derived RxList")
+  }
+}
+
+///|
+fn[T] RxList::alloc_index_sig(
+  self : RxList[T],
+  index : Int32,
+) -> @core.SignalId? {
+  self.own_scope.with_scope(fn() {
+    match self.rt.current_scope() {
+      Some(_) => {
+        let sig = self.rt.create_custom_signal()
+        self.index_sigs.set(index, sig)
+        Some(sig)
+      }
+      None => None
+    }
+  })
+}
+
+///|
+fn[T] RxList::sync_length(self : RxList[T]) -> Unit {
+  match self.length_atom.val {
+    Some(atom) => atom.set(self.data.length())
+    None => ()
+  }
+}
+
+///|
+fn[T] RxList::notify_index_range(
+  self : RxList[T],
+  start : Int32,
+  end_exclusive : Int32,
+) -> Unit {
+  if self.index_sigs.is_empty() || start >= end_exclusive {
+    return
+  }
+  let span = end_exclusive - start
+  if self.index_sigs.length() < span {
+    self.index_sigs.each(fn(idx, sig) {
+      if idx >= start && idx < end_exclusive && self.rt.is_signal_alive(sig) {
+        self.rt.notify_signal(sig)
+      }
+    })
+  } else {
+    for i = start; i < end_exclusive; i = i + 1 {
+      match self.index_sigs.get(i) {
+        Some(sig) =>
+          if self.rt.is_signal_alive(sig) {
+            self.rt.notify_signal(sig)
+          }
+        None => ()
+      }
+    }
+  }
+}
+
+///|
+fn[T] RxList::notify_index(self : RxList[T], index : Int32) -> Unit {
+  match self.index_sigs.get(index) {
+    Some(sig) => if self.rt.is_signal_alive(sig) { self.rt.notify_signal(sig) }
+    None => ()
+  }
+}
+
+///|
+/// Reads the element at `index` with fine-grained per-index tracking.
+///
+/// Outside a tracking context (or when `index < 0` or disposed), no per-index
+/// signal slot is allocated. Inside a tracking context with `index >= 0`
+/// (including out-of-bounds indices `index >= len`), lazily allocates and
+/// tracks a dedicated signal owned by this list's `OwnerScope`.
+pub fn[T] RxList::at(self : RxList[T], index : Int32) -> T? {
+  if index >= 0 && self.rt.is_tracking() && self.is_alive() {
+    let sig = match self.index_sigs.get(index) {
+      Some(existing) =>
+        if self.rt.is_signal_alive(existing) {
+          Some(existing)
+        } else {
+          self.alloc_index_sig(index)
+        }
+      None => self.alloc_index_sig(index)
+    }
+    match sig {
+      Some(s) => self.rt.track_signal(s)
+      None => ()
+    }
+  }
+  self.peek_at(index)
+}
+
+///|
+/// Returns a reactive `@core.Atom[Int32]` reflecting this list's length.
+///
+/// Lazily created on first access inside this list's own `OwnerScope` (never
+/// owned by a caller's transient `autorun` or `Computed` evaluation scope).
+/// When called on a disposed list, returns a fixed atom without allocating any
+/// Arena slot.
+pub fn[T] RxList::length(self : RxList[T]) -> @core.Atom[Int32] {
+  match self.length_atom.val {
+    Some(atom) => return atom
+    None => ()
+  }
+  if !self.is_alive() {
+    return @core.Atom::fixed(self.data.length())
+  }
+  self.own_scope.with_scope(fn() {
+    match self.rt.current_scope() {
+      Some(_) => {
+        let atom = @core.Atom::new(self.rt, self.data.length())
+        self.length_atom.val = Some(atom)
+        atom
+      }
+      None => @core.Atom::fixed(self.data.length())
+    }
+  })
+}
+
+///|
+/// Returns a defensive array snapshot of all elements, tracking the list's
+/// coarse iteration signal (without allocating per-index signal slots).
+pub fn[T] RxList::to_array(self : RxList[T]) -> Array[T] {
+  if self.rt.is_tracking() && self.is_alive() {
+    self.rt.track_signal(self.iterate_sig)
+  }
+  self.data.copy()
+}
+
+///|
+/// Iterates over a defensive snapshot of all `(item, index)` pairs, tracking
+/// only the list's coarse iteration signal (without allocating per-index
+/// signal slots).
+pub fn[T] RxList::each(self : RxList[T], f : (T, Int32) -> Unit) -> Unit {
+  if self.rt.is_tracking() && self.is_alive() {
+    self.rt.track_signal(self.iterate_sig)
+  }
+  let snapshot = self.data.copy()
+  for i = 0; i < snapshot.length(); i = i + 1 {
+    f(snapshot[i], i)
+  }
+}
+
+///|
+/// Reads the element at `index` without tracking or allocating index signals.
+pub fn[T] RxList::peek_at(self : RxList[T], index : Int32) -> T? {
+  if index < 0 || index >= self.data.length() {
+    None
+  } else {
+    Some(self.data[index])
+  }
+}
+
+///|
+/// Returns the current list length without tracking or allocating `length()`.
+pub fn[T] RxList::peek_length(self : RxList[T]) -> Int32 {
+  self.data.length()
+}
+
+///|
+/// Returns a defensive snapshot of all elements without tracking.
+pub fn[T] RxList::peek_array(self : RxList[T]) -> Array[T] {
+  self.data.copy()
+}
+
+///|
+/// Subscribes `handler` to batched `ListPatch[T]` notifications emitted by
+/// this list. Attached to the caller's active `OwnerScope` and individually
+/// disposable via the returned `@patch.PatchSubscription`.
+pub fn[T] RxList::on_change(
+  self : RxList[T],
+  scheduler? : &@core.Scheduler,
+  handler : (Array[@patch.ListPatch[T]]) -> Unit,
+) -> @patch.PatchSubscription {
+  self.patch_channel.on_patch(scheduler?, handler)
+}
+
+///|
+fn[T] RxList::push_unchecked(self : RxList[T], item : T) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  self.rt.batch(fn() {
+    let start = self.data.length()
+    self.data.push(item)
+    self.sync_length()
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      self.notify_index(start)
+    }
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start~, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+  })
+}
+
+///|
+fn[T] RxList::push_all_unchecked(self : RxList[T], items : Array[T]) -> Unit {
+  if !self.is_alive() || items.is_empty() {
+    return
+  }
+  let ins = items.copy()
+  self.rt.batch(fn() {
+    let start = self.data.length()
+    for i = 0; i < ins.length(); i = i + 1 {
+      self.data.push(ins[i])
+    }
+    self.sync_length()
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      self.notify_index_range(start, self.data.length())
+    }
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start~, delete_count=0, deleted=[], inserted=ins),
+    )
+  })
+}
+
+///|
+fn[T] RxList::splice_unchecked(
+  self : RxList[T],
+  start : Int32,
+  delete_count : Int32,
+  inserted : Array[T],
+) -> Array[T] {
+  if !self.is_alive() {
+    return []
+  }
+  let origin_len = self.data.length()
+  let norm_start = if start < 0 {
+    let shifted = origin_len + start
+    if shifted < 0 {
+      0
+    } else {
+      shifted
+    }
+  } else if start > origin_len {
+    origin_len
+  } else {
+    start
+  }
+  let max_delete = origin_len - norm_start
+  let norm_delete = if delete_count <= 0 {
+    0
+  } else if delete_count > max_delete {
+    max_delete
+  } else {
+    delete_count
+  }
+  if norm_delete == 0 && inserted.is_empty() {
+    return []
+  }
+  let ins = inserted.copy()
+  let is_pure_append = norm_start == origin_len && norm_delete == 0
+  let is_pure_clear = norm_start == 0 &&
+    norm_delete == origin_len &&
+    ins.is_empty()
+  let deleted : Array[T] = if is_pure_append {
+    []
+  } else if is_pure_clear {
+    self.data.copy()
+  } else {
+    let buf : Array[T] = Array(capacity=norm_delete)
+    for i = 0; i < norm_delete; i = i + 1 {
+      buf.push(self.data[norm_start + i])
+    }
+    buf
+  }
+  self.rt.batch(fn() {
+    if is_pure_append {
+      for i = 0; i < ins.length(); i = i + 1 {
+        self.data.push(ins[i])
+      }
+    } else if is_pure_clear {
+      self.data.clear()
+    } else if norm_delete == ins.length() {
+      for i = 0; i < ins.length(); i = i + 1 {
+        self.data[norm_start + i] = ins[i]
+      }
+    } else {
+      let tail_start = norm_start + norm_delete
+      let tail_len = origin_len - tail_start
+      let new_len = origin_len - norm_delete + ins.length()
+      if new_len > origin_len {
+        let extra = new_len - origin_len
+        for _i = 0; _i < extra; _i = _i + 1 {
+          self.data.push(ins[0])
+        }
+        for i = tail_len - 1; i >= 0; i = i - 1 {
+          self.data[norm_start + ins.length() + i] = self.data[tail_start + i]
+        }
+        for i = 0; i < ins.length(); i = i + 1 {
+          self.data[norm_start + i] = ins[i]
+        }
+      } else {
+        for i = 0; i < ins.length(); i = i + 1 {
+          self.data[norm_start + i] = ins[i]
+        }
+        for i = 0; i < tail_len; i = i + 1 {
+          self.data[norm_start + ins.length() + i] = self.data[tail_start + i]
+        }
+        while self.data.length() > new_len {
+          ignore(self.data.pop())
+        }
+      }
+    }
+    let new_len = self.data.length()
+    if new_len != origin_len {
+      self.sync_length()
+    }
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      if new_len == origin_len {
+        self.notify_index_range(norm_start, norm_start + ins.length())
+      } else {
+        let end_idx = if origin_len > new_len { origin_len } else { new_len }
+        self.notify_index_range(norm_start, end_idx)
+      }
+    }
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(
+        start=norm_start,
+        delete_count=norm_delete,
+        deleted=deleted.copy(),
+        inserted=ins,
+      ),
+    )
+  })
+  deleted
+}
+
+///|
+fn[T] RxList::pop_unchecked(self : RxList[T]) -> T? {
+  if !self.is_alive() || self.data.is_empty() {
+    return None
+  }
+  let deleted = self.splice_unchecked(self.data.length() - 1, 1, [])
+  deleted.get(0)
+}
+
+///|
+fn[T] RxList::shift_unchecked(self : RxList[T]) -> T? {
+  if !self.is_alive() || self.data.is_empty() {
+    return None
+  }
+  let deleted = self.splice_unchecked(0, 1, [])
+  deleted.get(0)
+}
+
+///|
+fn[T] RxList::unshift_unchecked(self : RxList[T], item : T) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  ignore(self.splice_unchecked(0, 0, [item]))
+}
+
+///|
+fn[T] RxList::unshift_all_unchecked(self : RxList[T], items : Array[T]) -> Unit {
+  if !self.is_alive() || items.is_empty() {
+    return
+  }
+  ignore(self.splice_unchecked(0, 0, items))
+}
+
+///|
+fn[T] RxList::set_unchecked(self : RxList[T], index : Int32, value : T) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  if index < 0 || index >= self.data.length() {
+    abort("index out of range")
+  }
+  self.rt.batch(fn() {
+    let old_value = self.data[index]
+    self.data[index] = value
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      self.notify_index(index)
+    }
+    self.patch_channel.emit(
+      @patch.ListPatch::SetAt(index~, old_value~, new_value=value),
+    )
+  })
+}
+
+///|
+fn[T] RxList::replace_data_unchecked(
+  self : RxList[T],
+  items : Array[T],
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  if self.data.is_empty() && items.is_empty() {
+    return
+  }
+  let new_items = items.copy()
+  self.rt.batch(fn() {
+    let old_items = self.data.copy()
+    let old_len = old_items.length()
+    let new_len = new_items.length()
+    self.data.clear()
+    for i = 0; i < new_len; i = i + 1 {
+      self.data.push(new_items[i])
+    }
+    if new_len != old_len {
+      self.sync_length()
+    }
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      let max_len = if old_len > new_len { old_len } else { new_len }
+      self.notify_index_range(0, max_len)
+    }
+    self.patch_channel.emit(
+      @patch.ListPatch::ReplaceAll(old_items~, new_items=new_items.copy()),
+    )
+  })
+}
+
+///|
+fn[T] RxList::clear_unchecked(self : RxList[T]) -> Unit {
+  if !self.is_alive() || self.data.is_empty() {
+    return
+  }
+  self.rt.batch(fn() {
+    let origin_len = self.data.length()
+    let deleted = self.data.copy()
+    self.data.clear()
+    self.sync_length()
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      self.notify_index_range(0, origin_len)
+    }
+    self.patch_channel.emit(@patch.ListPatch::Clear(deleted~))
+  })
+}
+
+///|
+fn validate_reorder_moves(moves : Array[(Int32, Int32)], len : Int32) -> Unit {
+  let seen_old : Map[Int32, Bool] = Map([])
+  let seen_new : Map[Int32, Bool] = Map([])
+  for i = 0; i < moves.length(); i = i + 1 {
+    let (old_idx, new_idx) = moves[i]
+    if old_idx < 0 || old_idx >= len || new_idx < 0 || new_idx >= len {
+      abort("reorder index out of range")
+    }
+    if seen_old.contains(old_idx) || seen_new.contains(new_idx) {
+      abort("duplicate reorder index")
+    }
+    seen_old.set(old_idx, true)
+    seen_new.set(new_idx, true)
+  }
+  for i = 0; i < moves.length(); i = i + 1 {
+    let (_, new_idx) = moves[i]
+    if !seen_old.contains(new_idx) {
+      abort("reorder moves must form a permutation")
+    }
+  }
+}
+
+///|
+fn[T] RxList::reorder_with_info_unchecked(
+  self : RxList[T],
+  info : @patch.ReorderInfo,
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  validate_reorder_moves(info.moves, self.data.length())
+  if info.moved_count == 0 {
+    return
+  }
+  self.rt.batch(fn() {
+    let moves = info.moves
+    let snapshot : Array[T] = Array(capacity=moves.length())
+    for i = 0; i < moves.length(); i = i + 1 {
+      let (old_idx, _) = moves[i]
+      snapshot.push(self.data[old_idx])
+    }
+    for i = 0; i < moves.length(); i = i + 1 {
+      let (_, new_idx) = moves[i]
+      self.data[new_idx] = snapshot[i]
+    }
+    self.rt.notify_signal(self.iterate_sig)
+    if !self.index_sigs.is_empty() {
+      for i = 0; i < moves.length(); i = i + 1 {
+        let (old_idx, new_idx) = moves[i]
+        if old_idx != new_idx {
+          self.notify_index(new_idx)
+        }
+      }
+    }
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+  })
+}
+
+///|
+fn[T] RxList::reorder_unchecked(
+  self : RxList[T],
+  moves : Array[(Int32, Int32)],
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  validate_reorder_moves(moves, self.data.length())
+  let info = @patch.ReorderInfo::from_moves(Reorder, moves)
+  if info.moved_count == 0 {
+    return
+  }
+  self.reorder_with_info_unchecked(info)
+}
+
+///|
+fn[T] RxList::reposition_unchecked(
+  self : RxList[T],
+  start : Int32,
+  new_start : Int32,
+  limit : Int32,
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  let len = self.data.length()
+  if start < 0 || limit <= 0 || start + limit > len {
+    abort("start index out of range")
+  }
+  if new_start < 0 || new_start + limit > len {
+    abort("newStart index out of range")
+  }
+  if start == new_start {
+    return
+  }
+  let moves : Array[(Int32, Int32)] = []
+  for i = 0; i < limit; i = i + 1 {
+    moves.push((start + i, new_start + i))
+  }
+  if new_start < start {
+    for i = new_start; i < start; i = i + 1 {
+      moves.push((i, i + limit))
+    }
+  } else {
+    for i = start + limit; i < new_start + limit; i = i + 1 {
+      moves.push((i, i - limit))
+    }
+  }
+  let info = @patch.ReorderInfo::from_moves(
+    Reposition,
+    moves,
+    start~,
+    new_start~,
+    limit~,
+  )
+  self.reorder_with_info_unchecked(info)
+}
+
+///|
+fn[T] RxList::swap_unchecked(
+  self : RxList[T],
+  start : Int32,
+  new_start : Int32,
+  limit : Int32,
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  let len = self.data.length()
+  if start < 0 || limit <= 0 || start + limit > len {
+    abort("start index out of range")
+  }
+  if new_start < 0 || new_start + limit > len {
+    abort("newStart index out of range")
+  }
+  if start == new_start {
+    return
+  }
+  let dist = if start > new_start {
+    start - new_start
+  } else {
+    new_start - start
+  }
+  if limit > 1 && dist < limit {
+    abort("swap ranges overlap")
+  }
+  let moves : Array[(Int32, Int32)] = Array(capacity=limit * 2)
+  for i = 0; i < limit; i = i + 1 {
+    moves.push((start + i, new_start + i))
+    moves.push((new_start + i, start + i))
+  }
+  let info = @patch.ReorderInfo::from_moves(
+    Swap,
+    moves,
+    start~,
+    new_start~,
+    limit~,
+  )
+  self.reorder_with_info_unchecked(info)
+}
+
+///|
+/// Deterministic bottom-up stable merge sort over element indices `0 ..< len`.
+/// Always compares `(left, right)` in original order so equal elements keep
+/// their relative order identically across `native`, `js`, and `wasm-gc`.
+fn[T] stable_sort_indices(
+  data : Array[T],
+  compare : (T, T) -> Int32,
+) -> Array[Int32] {
+  let len = data.length()
+  let mut src : Array[Int32] = Array(capacity=len)
+  let mut dst : Array[Int32] = Array(capacity=len)
+  for i = 0; i < len; i = i + 1 {
+    src.push(i)
+    dst.push(i)
+  }
+  let mut width = 1
+  while width < len {
+    let mut left = 0
+    while left < len {
+      let mid = if left + width < len { left + width } else { len }
+      let right = if left + width * 2 < len { left + width * 2 } else { len }
+      let mut i = left
+      let mut j = mid
+      let mut k = left
+      while i < mid && j < right {
+        if compare(data[src[i]], data[src[j]]) <= 0 {
+          dst[k] = src[i]
+          i += 1
+        } else {
+          dst[k] = src[j]
+          j += 1
+        }
+        k += 1
+      }
+      while i < mid {
+        dst[k] = src[i]
+        i += 1
+        k += 1
+      }
+      while j < right {
+        dst[k] = src[j]
+        j += 1
+        k += 1
+      }
+      left += width * 2
+    }
+    let tmp = src
+    src = dst
+    dst = tmp
+    width = width * 2
+  }
+  src
+}
+
+///|
+fn[T] RxList::sort_self_unchecked(
+  self : RxList[T],
+  compare : (T, T) -> Int32,
+) -> Unit {
+  if !self.is_alive() || self.data.length() <= 1 {
+    return
+  }
+  let sorted_old = stable_sort_indices(self.data, compare)
+  let moves : Array[(Int32, Int32)] = Array(capacity=sorted_old.length())
+  for new_idx = 0; new_idx < sorted_old.length(); new_idx = new_idx + 1 {
+    moves.push((sorted_old[new_idx], new_idx))
+  }
+  let info = @patch.ReorderInfo::from_moves(Sort, moves)
+  if info.moved_count == 0 {
+    return
+  }
+  self.reorder_with_info_unchecked(info)
+}
+
+///|
+/// Appends a single `item` to the end of the list, emitting
+/// `ListPatch::Splice`. Uses the zero-index-loop fast path when no per-index
+/// signal is active.
+pub fn[T] RxList::push(self : RxList[T], item : T) -> Unit {
+  self.assert_mutable()
+  self.push_unchecked(item)
+}
+
+///|
+/// Appends all elements of `items` to the end of the list in one `batch`,
+/// emitting a single `ListPatch::Splice`. No-op when `items` is empty.
+pub fn[T] RxList::push_all(self : RxList[T], items : Array[T]) -> Unit {
+  self.assert_mutable()
+  self.push_all_unchecked(items)
+}
+
+///|
+/// Removes and returns the last element, or `None` if empty.
+pub fn[T] RxList::pop(self : RxList[T]) -> T? {
+  self.assert_mutable()
+  self.pop_unchecked()
+}
+
+///|
+/// Removes and returns the first element, or `None` if empty.
+pub fn[T] RxList::shift(self : RxList[T]) -> T? {
+  self.assert_mutable()
+  self.shift_unchecked()
+}
+
+///|
+/// Prepends a single `item` to the beginning of the list.
+pub fn[T] RxList::unshift(self : RxList[T], item : T) -> Unit {
+  self.assert_mutable()
+  self.unshift_unchecked(item)
+}
+
+///|
+/// Prepends all elements of `items` (preserving their order) to the beginning
+/// of the list in one `batch`. No-op when `items` is empty.
+pub fn[T] RxList::unshift_all(self : RxList[T], items : Array[T]) -> Unit {
+  self.assert_mutable()
+  self.unshift_all_unchecked(items)
+}
+
+///|
+/// Removes `delete_count` elements starting at `start` (normalizing negative
+/// and out-of-range indices) and inserts `inserted`, returning the removed
+/// elements. No-op when normalized `delete_count == 0` and `inserted` is empty.
+pub fn[T] RxList::splice(
+  self : RxList[T],
+  start : Int32,
+  delete_count : Int32,
+  inserted~ : Array[T] = [],
+) -> Array[T] {
+  self.assert_mutable()
+  self.splice_unchecked(start, delete_count, inserted)
+}
+
+///|
+/// Replaces the element at `index` with `value`, notifying only `iterate_sig`,
+/// `index_sigs[index]` (if watched), and emitting `ListPatch::SetAt`. Aborts
+/// with `"index out of range"` if `index` is out of bounds.
+pub fn[T] RxList::set(self : RxList[T], index : Int32, value : T) -> Unit {
+  self.assert_mutable()
+  self.set_unchecked(index, value)
+}
+
+///|
+/// Replaces the entire list contents with a defensive copy of `items`,
+/// emitting `ListPatch::ReplaceAll(old_items~, new_items~)`. No-op when both
+/// current list and `items` are empty.
+pub fn[T] RxList::replace_data(self : RxList[T], items : Array[T]) -> Unit {
+  self.assert_mutable()
+  self.replace_data_unchecked(items)
+}
+
+///|
+/// Removes all elements from the list, emitting `ListPatch::Clear(deleted~)`.
+/// Uses the fast path skipping index notifications when no per-index signal is
+/// active. No-op when already empty.
+pub fn[T] RxList::clear(self : RxList[T]) -> Unit {
+  self.assert_mutable()
+  self.clear_unchecked()
+}
+
+///|
+/// Applies an in-place permutation described by `(old_index, new_index)` pairs.
+/// Validates bounds, uniqueness, and bijection. Short-circuits as a no-op when
+/// no element actually changes position (`moved_count == 0`).
+pub fn[T] RxList::reorder(
+  self : RxList[T],
+  moves : Array[(Int32, Int32)],
+) -> Unit {
+  self.assert_mutable()
+  self.reorder_unchecked(moves)
+}
+
+///|
+/// Applies an in-place permutation using a prebuilt `@patch.ReorderInfo`,
+/// preserving its `kind`, `start`, `new_start`, `limit`, and `affected_range`
+/// metadata in the emitted `ListPatch::Reorder(info)`.
+pub fn[T] RxList::reorder_with_info(
+  self : RxList[T],
+  info : @patch.ReorderInfo,
+) -> Unit {
+  self.assert_mutable()
+  self.reorder_with_info_unchecked(info)
+}
+
+///|
+/// Moves a contiguous block `[start, start + limit)` to start at `new_start`,
+/// shifting intervening elements accordingly and emitting
+/// `ListPatch::Reorder` with `ReorderKind::Reposition`.
+pub fn[T] RxList::reposition(
+  self : RxList[T],
+  start : Int32,
+  new_start : Int32,
+  limit~ : Int32 = 1,
+) -> Unit {
+  self.assert_mutable()
+  self.reposition_unchecked(start, new_start, limit)
+}
+
+///|
+/// Swaps two non-overlapping contiguous blocks `[start, start + limit)` and
+/// `[new_start, new_start + limit)`, emitting `ListPatch::Reorder` with
+/// `ReorderKind::Swap`.
+pub fn[T] RxList::swap(
+  self : RxList[T],
+  start : Int32,
+  new_start : Int32,
+  limit~ : Int32 = 1,
+) -> Unit {
+  self.assert_mutable()
+  self.swap_unchecked(start, new_start, limit)
+}
+
+///|
+/// Sorts the list in place using a deterministic stable sort, emitting
+/// `ListPatch::Reorder` with `ReorderKind::Sort`. Short-circuits as a no-op
+/// when the list is already sorted (`moved_count == 0`).
+pub fn[T] RxList::sort_self(
+  self : RxList[T],
+  compare : (T, T) -> Int32,
+) -> Unit {
+  self.assert_mutable()
+  self.sort_self_unchecked(compare)
+}

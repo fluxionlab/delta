@@ -1,0 +1,51 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/list"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct RxList[T] {
+  // private fields
+}
+pub fn[T] RxList::at(Self[T], Int32) -> T?
+pub fn[T] RxList::clear(Self[T]) -> Unit
+pub fn[T] RxList::dispose(Self[T]) -> Unit
+pub fn[T] RxList::each(Self[T], (T, Int32) -> Unit) -> Unit
+pub fn[T] RxList::empty(@core.Runtime) -> Self[T]
+pub fn[T] RxList::is_alive(Self[T]) -> Bool
+pub fn[T] RxList::is_readonly(Self[T]) -> Bool
+pub fn[T] RxList::length(Self[T]) -> @core.Atom[Int32]
+pub fn[T] RxList::new(@core.Runtime, Array[T]) -> Self[T]
+pub fn[T] RxList::on_change(Self[T], scheduler? : &@core.Scheduler, (Array[@patch.ListPatch[T]]) -> Unit) -> @patch.PatchSubscription
+pub fn[T] RxList::patch_channel(Self[T]) -> @patch.PatchChannel[@patch.ListPatch[T]]
+pub fn[T] RxList::peek_array(Self[T]) -> Array[T]
+pub fn[T] RxList::peek_at(Self[T], Int32) -> T?
+pub fn[T] RxList::peek_length(Self[T]) -> Int32
+pub fn[T] RxList::pop(Self[T]) -> T?
+pub fn[T] RxList::push(Self[T], T) -> Unit
+pub fn[T] RxList::push_all(Self[T], Array[T]) -> Unit
+pub fn[T] RxList::reorder(Self[T], Array[(Int32, Int32)]) -> Unit
+pub fn[T] RxList::reorder_with_info(Self[T], @patch.ReorderInfo) -> Unit
+pub fn[T] RxList::replace_data(Self[T], Array[T]) -> Unit
+pub fn[T] RxList::reposition(Self[T], Int32, Int32, limit? : Int32) -> Unit
+pub fn[T] RxList::runtime(Self[T]) -> @core.Runtime
+pub fn[T] RxList::scope(Self[T]) -> @core.OwnerScope
+pub fn[T] RxList::set(Self[T], Int32, T) -> Unit
+pub fn[T] RxList::shift(Self[T]) -> T?
+pub fn[T] RxList::sort_self(Self[T], (T, T) -> Int32) -> Unit
+pub fn[T] RxList::splice(Self[T], Int32, Int32, inserted? : Array[T]) -> Array[T]
+pub fn[T] RxList::swap(Self[T], Int32, Int32, limit? : Int32) -> Unit
+pub fn[T] RxList::to_array(Self[T]) -> Array[T]
+pub fn[T] RxList::unshift(Self[T], T) -> Unit
+pub fn[T] RxList::unshift_all(Self[T], Array[T]) -> Unit
+
+// Type aliases
+
+// Traits
