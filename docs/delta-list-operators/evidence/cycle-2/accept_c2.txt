@@ -1,0 +1,49 @@
+=== c=2 Independent Verification Evidence (M-02 / 6de2176) ===
+
+[1] Clean clone checkout & full CI gate (bash scripts/ci.sh)
+- Clone path: /tmp/delta_c2_verify (cloned from /Users/camus/Work/fluxionlab/delta-list-operators, checked out 6de2176, cleaned up after run)
+- [1/6] moon fmt --check: PASSED (0 diffs)
+- [2/6] moon info + git diff --exit-code -- '*.mbti': PASSED (0 drift; pkg.generated.mbti cleanly exports to_sorted, slice, concat, concat_all with zero private type leaks)
+- [3/6] moon check --deny-warn (native/js/wasm-gc): PASSED (0 warnings, 0 errors)
+- [4/6] moon test --target native: Total tests: 225, passed: 225, failed: 0
+- [5/6] moon test --target js: Total tests: 225, passed: 225, failed: 0
+- [6/6] moon test --target wasm-gc: Total tests: 225, passed: 225, failed: 0
+
+[2] Directory boundary & read-only reference check
+- git diff --name-only origin/main...HEAD -- src/:
+  src/list_ops/concat.mbt
+  src/list_ops/concat_test.mbt
+  src/list_ops/filter.mbt
+  src/list_ops/filter_test.mbt
+  src/list_ops/helpers.mbt
+  src/list_ops/list_ops_wbtest.mbt
+  src/list_ops/map.mbt
+  src/list_ops/map_test.mbt
+  src/list_ops/moon.pkg
+  src/list_ops/pkg.generated.mbti
+  src/list_ops/slice.mbt
+  src/list_ops/slice_test.mbt
+  src/list_ops/to_sorted.mbt
+  src/list_ops/to_sorted_test.mbt
+- Non-src diff strictly limited to docs/delta-list-operators/ (0 root shared file modifications).
+- src/list_ops/moon.pkg imports strictly limited to: fluxionlab/delta/core, fluxionlab/delta/patch, fluxionlab/delta/list.
+- /Users/camus/Work/axii/data0: zero tracked modifications (baseline untracked .cursor/ and prompt/ only).
+- Remote sync: HEAD (9d37a02) == origin/delta-list-operators (9d37a02), including code checkpoint 6de2176.
+
+[3] Independent adversarial tests (in clean clone /tmp/delta_c2_verify, 6 additional tests across 3 targets)
+- c2-adv-1: to_sorted 120-op deterministic fuzzing (4 distinct keys, heavy equal-key collisions, all 5 ListPatch variants, block swap/reposition limit=2, sort_self, batched multi-patch, force_recompute) verified against reference stable insertion sort + downstream map_with_index patch integrity: PASSED
+- c2-adv-2: slice 120-op deterministic fuzzing across 12 window shapes (positive, negative, omitted, empty, reversed, mixed-sign, Int32::min/max) verified against reference JS slice + downstream map_with_index on 3 windows: PASSED
+- c2-adv-3: concat_all 80-op deterministic fuzzing with 6 slots ([a, b, a, empty, to_sorted(a), slice(b)]) + cross-scope depth order (shallow concat over deeper derived source) + downstream map_with_index: PASSED
+- c2-adv-4: outer autorun creation zero-dep-leak, already-disposed source safety, QueueScheduler pre-flush dispose, and mid-patch self-dispose on slice H+T and duplicate concat(a, [a]): PASSED
+- c2-adv-5: 100-item strict complexity invariants (to_sorted min/mid/max/equal-key push <= 8 compares & swap <= 4 compares; slice positive & negative windows out-of-window 0 writes across push/pop/set/swap/reposition/unshift/shift/splice; concat(100, [100]) + map single push triggers 1 map call): PASSED
+- c2-adv-6: slice Clear-on-empty-window 0 writes, mixed cross-boundary + internal Reorder, concat(a, [a]) sort_self with fixed points + downstream map_with_index, to_sorted comparator returning Int32::min / Int32::max: PASSED
+- Result: Total tests: 42, passed: 42, failed: 0 on native, js, and wasm-gc (0 warnings; all RetainedDiagnostics::is_clean() == true).
+
+[4] Worker mutation self-check audit
+- Verified docs/delta-list-operators/evidence/cycle-2/mutation_self_check.txt: 5 real code mutations (to_sorted linear scan -> failed; to_sorted skip equal-key Reorder repair -> 2 failed; slice naive Int32::min negate overflow -> SIGABRT; slice SetAt redundant outside write -> 2 failed; concat live peek_length offset skew -> 2 failed) all rejected by test suite and restored green (36/36).
+
+[5] Verdict
+- M-02: 已完成 (R-04: 已退休)
+- Blocking defects: 0
+- Verification gaps: 0
+- Next step: M-03-S1 (progress appended 0, then redefined to "M-03 算子族剩余数(down): 2")
