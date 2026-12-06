@@ -333,3 +333,67 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `8 分钟`。
 - **下一步**：交由主 agent 派发 `c=4` 验收者在 `origin/main` 干净克隆上独立核验 `M-04` 及最终完成状态。
+
+### c4 · 主 agent（派发 `c=4` 验收者）
+- **核对**：`M-04-S1` 工作者已完成全部 4 项收口清单（规格对照 46/46、≥100 项级联压测、3 组变异自查、合并 `origin/main` 零冲突、本地 `bash scripts/ci.sh` 三后端 `387/387 passed`、PR #3 已合入 `origin/main` `ea8b563`），留下检查点提交 `6051746` 并已推送至 `origin delta-list-operators`（分支领先 `origin/main` 仅含 `docs/delta-list-operators/` 4 个记录文件），验收记录含完整「工作者提案」，`M-04` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=4`，新起独立会话，含 `M-04` 待审及 `origin/main` 干净克隆终态全量核验）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+---
+
+## c4 · 验收者（`M-04` 独立复验、`origin/main` 干净克隆核验与终态验收）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（圈 `c=4`，新起独立会话）
+- **结论**：**已完成**——`M-04` 标为 `已完成`，`R-06` 标为 `已退休`（`milestones: 4/4`、`risks: 6/6`）；进度量 `M-04 清单项剩余数(down)` 记录实测终值 `0`；`cycle` 推进至 `4/6`，`next-step` 置为 `无（全部里程碑已完成）`，最终核验（全部里程碑命令、契约 `C-01`/`C-02`/`C-03`、核心目标 1–3、编号要求 `R-01`–`R-08` 与 `origin/main` 干净克隆全量门禁）100% 通过，`status` 已更新为 **`已完成`**。
+- **上一轮预期核对**（核对 `c=3` 验收记录写下的 `M-04-S1` 预期）：
+  - **预期 1（PR 通过 `gh pr merge --merge` 合入 `origin/main`，在 `origin/main` 干净克隆独立运行 `bash scripts/ci.sh` 六段门禁 100% 通过，测试总数较 `c=3`（`244`）增加且零残留）**：**命中**——核实 PR #3（`https://github.com/fluxionlab/delta/pull/3`）已 `MERGED` 至 `origin/main`（`ea8b5631a0e256ef328d34bceb60c87caa5dd560`）；在干净克隆 `/tmp/delta_c4_origin_main_verify` 独立执行 `bash scripts/ci.sh` 六段全绿，全仓三后端均 `387/387 passed`（其中 `src/list_ops/` 为 `62/62 passed`，较 `c=3` `55` 项增加 `+7` 项，含 120 项 11 算子 80 步级联压测、严格复杂度界与 46/46 规格对齐测试），零警告、`.mbti` 零漂移且 `RetainedDiagnostics::is_clean() == true`（证据：`docs/delta-list-operators/evidence/cycle-4/accept_c4.txt`）。
+  - **预期 2（合入的 `src/` 变更仅包含 `src/list_ops/` 下文件，`/Users/camus/Work/axii/data0` 零修改）**：**命中**——`git diff --name-only ea8b563^1..ea8b563 -- src/` 严格仅含 `src/list_ops/` 下 `20` 个文件，`ea8b563^1..ea8b563` 全部变动仅含 `src/list_ops/` 与 `docs/delta-list-operators/`，`origin/main..HEAD` 仅含 `docs/delta-list-operators/` 4 个记录文件，`src/list_ops/moon.pkg` 仅导入 `core`/`patch`/`list`，`pkg.generated.mbti` 导出 14 项公开函数与 `MapContext` 无私有类型泄漏；`/Users/camus/Work/axii/data0` `git diff --stat` 为空、零跟踪修改。
+  - **预期 3（`docs/delta-list-operators/evidence/cycle-4/` 含 `rxList.spec.ts` 逐项对照表、CI/边界/PR 合入与变异自查证据，验收记录含完整「工作者提案」且 `M-04` 已标 `待审`）**：**命中**——独立核查 `/Users/camus/Work/axii/data0/__tests__/rxList.spec.ts` 实际共 `65` 条 `test(...)`，与 `rxlist_spec_alignment.md` 65 行逐行一致（46 条归属 `list_ops` 100% 对齐、19 条范围外分类准确），3 组真实代码变异自查（`mutation_self_check.txt`）、`ci_and_boundary.txt`、`pr_merge.txt` 与「工作者提案」完整齐全。
+- **独立对抗审查与终态核验**：
+  - 在 `origin/main`（`ea8b563`）干净克隆上独立编写并执行 4 项跨算子对抗测试（`QueueScheduler` 驱动完整 11 算子流水线延迟 flush 与 flush 前销毁、`outer autorun` 内构建 11 算子流水线零依赖泄漏、子作用域中段提前销毁与持续上游变更、`concat(a, [a])` 级联全算子链路与线性参考模型核对），三后端均 `66/66 passed` 零警告且 `RetainedDiagnostics::is_clean() == true`，无实现缺陷与验证缺口（证据：`docs/delta-list-operators/evidence/cycle-4/accept_c4.txt`）。
+  - 终态核验：4/4 里程碑 `已完成`、6/6 风险 `已退休`、核心目标 1–3 与契约 `C-01`–`C-03` 及编号要求 `R-01`–`R-08` 全部成立，硬预算已用量 `0 美元`。
+- **本轮预期与预计投入**：无（任务已达终态 `已完成`，移交主 agent 补充终态总结、同步 `docs/delta-list-operators/` 至 `main`、向用户报告并启动队列接力）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 独立复验、规格抽审与跨算子对抗测试证据：`docs/delta-list-operators/evidence/cycle-4/accept_c4.txt`
+  - 状态头与里程碑/风险终态更新：`docs/delta-list-operators/delta-list-operators.md`（`status: 已完成`、`cycle: 4/6`、`milestones: 4/4`、`risks: 6/6`）
+  - 终态验收记录：`docs/delta-list-operators/delta-list-operators-acceptance.md`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `4 分钟`。
+- **下一步**：交由主 agent 按终态流程补充总结、同步终态文档提交至 `main`、向用户报告并执行队列接力。
+
+
+---
+
+## 终态总结（主 agent）
+
+- **终止状态与原因**：`已完成`。全部里程碑（`M-01`、`M-02`、`M-03`、`M-04`）均为 `已完成`（`4/4`），全部风险（`R-01`–`R-06`）均已退休（`6/6`），核心目标 1–3、验收契约 `C-01`–`C-03`、编号要求 `R-01`–`R-08` 全部达成；产品代码已通过 **PR #3**（`https://github.com/fluxionlab/delta/pull/3`，`mergeCommit: ea8b5631a0e256ef328d34bceb60c87caa5dd560`）零冲突合入 `origin/main`，并在 `c=4` 独立验收的 `origin/main` 干净克隆上通过 `bash scripts/ci.sh` 六段全绿（`native`、`js`、`wasm-gc` 全仓均 `387/387 passed`，其中 `src/list_ops/` 为 `62/62 passed`，另加 4 项独立跨算子对抗测试三后端 `66/66 passed` 零警告、`.mbti` 零漂移、`RetainedDiagnostics::is_clean() == true`，`src/` 改动严格限于 `src/list_ops/` 20 文件，`/Users/camus/Work/axii/data0` 零修改）。
+- **立项轮数、圈数与各里程碑最终状态**：
+  - 立项轮数：`design-round: 1/3`（`d0` 发现阻塞项 `B-01` 修订，`d1` 一次通过）。
+  - 圈数：`cycle: 4/6`（低于预计上限 `C = 6`，4 个计划实现步全部首圈一次验收通过，0 次运行期复评）。
+  - 里程碑最终状态：`M-01` `已完成`（`c1`）、`M-02` `已完成`（`c2`）、`M-03` `已完成`（`c3`）、`M-04` `已完成`（`c4`）。
+- **预期核对的命中情况**：
+  - 立项阶段：`d0` 1/1 命中、`d1` 1/1 命中（`d0`/`d1` 主 agent 预期均命中）。
+  - 实现与验收阶段（`c1`–`c4` 共 12 条二元预期）：**12/12（100% 命中）**（门禁、边界与交付类预期 `8/8` 命中，功能与复杂度契约类预期 `4/4` 命中）。
+- **评审账本统计**：阻塞问题（`blocking`）`1` 条（`B-01`，`d0` 提出、`d1` 采纳修订 `D-06` 并以三后端实验闭合）；注意事项（`note`）`2` 条（`N-01`、`N-02`）；范围外（`out-of-scope`）`0` 条；驳回（`rebutted`）`0` 条；转换为风险 `0` 条。
+- **再入次数与原因**：`reentries: 0`（运行期 `D-01`–`D-06` 全程有效，无架构再设计）。
+- **实现缺陷与验证缺口统计**：
+  - 验收阶段阻塞实现缺陷：`0` 张卡片；验证缺口：`0`。
+  - 逃逸类别分布：`A（验证体系缺陷）` 0 张、`B（用例不足）` 0 张、`C（其他）` 0 张。
+  - 各「机制 · 模块」与结构性修改：无运行期缺陷卡片（立项期 `B-01` 已在 `d1` 通过统一 `find_engine[T, R]` 结构性消除跨 Phase 闪烁风险）。
+- **进度量完整序列**：`M-04 清单项剩余数(down): 4, 3 || 3, 0 || 2, 0 || 4, 0`。
+- **主干既有缺陷及登记**：`0`（基线 `b53a8fd` 与合并后 `origin/main` `ea8b563` 六段门禁全绿，无主干既有缺陷）。
+- **对编号要求的全部取舍、理由与证据位置**：无任何目标放宽或裁剪；`R-01`–`R-08` 与 Task 价值判断 100% 达成（按 Task 降级分支与 `D-01` 拆分为 `map`/`map_with_index`、`concat`/`concat_all`、`reduce_to_atom`/`reduce_to_atom_with_eq`、`find`/`find_with_eq` 具名函数以适配 MoonBit 静态类型并避免 `T : Eq` 限制；按 `D-03` `filter` 维持严格源序以支持重复元素、非 `Eq` 元素与 `Reorder` 诱导重排，证据见 `docs/delta-list-operators/delta-list-operators.md` 与 `evidence/cycle-4/rxlist_spec_alignment.md`）。
+- **各角色用量合计与实测单位成本（供下一任务估算引用）**：
+  - Token / 费用：宿主环境未报告 token，付费验证已用量 `0 美元`（硬预算上限 `0 美元`）。
+  - 工作者实测活动墙钟（4 个完成会话：`c1` 5m（另 429 中断前在途约 10m）、`c2` 12m、`c3` 15m、`c4` 8m）：完成会话合计约 `40 分钟`（含中断在途约 `50 分钟`），功能实现步均值 `10.0 分钟/步`（含中断在途 `12.5 分钟/步`），缺陷修复步 `0` 次。
+  - 验收者实测活动墙钟（4 圈：`c1` 5m、`c2` 6m、`c3` 7m、`c4` 4m）：合计约 `22 分钟`，均值 `5.5 分钟/圈`。
+  - 独立评审实测活动墙钟（2 次立项评审：`d0` 6m、`d1` 3m）：合计约 `9 分钟`，均值 `4.5 分钟/次`；运行期复评次数与总圈数之比：`0 / 4 = 0%`。
+  - 主 agent 活动墙钟：约 `18 分钟`（`d0` 立项 11m + `d1` 再设计 3m + 全程派发、429 恢复与终态收尾同步 4m）。
+- **人工介入次数**：`1 次`（仅在 `c1` 因平台 HTTP 429 限额暂停后，用户在限额重置时输入 `continue` 恢复执行；无需求、设计或判定人工干预）。
+- **对协议的改进建议（附证据）**：
+  1. **立项期对跨 Phase 调度组合强制执行闪烁探针实验**：本次 `d0` 独立评审精准拦截 `B-01`（`delta-list-operators-review.md`），在 `d1` 通过三后端实验（`evidence/d1/d1_find_glitch_probe.txt`）确立统一 `find_engine[T, R]` 架构，使后续 4 个实现圈零缺陷一次收敛。
+  2. **保持“工作者多组真实代码变异自查 + 验收者随机差分模糊测试”双防线**：本任务工作者累计运行 `16` 组真实变异自查均有效拒绝（`evidence/cycle-{1..4}/mutation_self_check.txt`），验收者累计执行 `21` 项独立对抗与 120 步随机差分测试全部零缺陷零残留（`evidence/cycle-{1..4}/accept_c*.txt`），值得在后续 Q-06/Q-07 延续。
+  3. **并行 worktree 强隔离目录边界与 PR 合入闭环经受并发实测验证**：在 `origin/main` 并发合入 Q-04/Q-05 的情况下，`delta-list-operators` 凭借仅增 `src/list_ops/` 的目录隔离策略实现 `git merge origin/main` 零冲突合入并通过 PR #3 与 `origin/main` 干净克隆全绿核验（`evidence/cycle-4/pr_merge.txt`、`accept_c4.txt`）。

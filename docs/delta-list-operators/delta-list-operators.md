@@ -1,13 +1,13 @@
 ```text
-status: 实现中
+status: 已完成
 design-round: 1/3
-cycle: 3/6
+cycle: 4/6
 current-milestone: M-04
-milestones: 3/4
-risks: 5/6
-progress: M-04 清单项剩余数(down): 4, 3 || 3, 0 || 2, 0 || 4
+milestones: 4/4
+risks: 6/6
+progress: M-04 清单项剩余数(down): 4, 3 || 3, 0 || 2, 0 || 4, 0
 reentries: 0
-next-step: M-04-S1
+next-step: 无（全部里程碑已完成）
 ```
 
 # 设计文档：`delta-list-operators`（RxList 增量高阶与标量派生算子 `src/list_ops`）
@@ -136,7 +136,7 @@ next-step: M-04-S1
 | **R-03** | `map`/`map_with_index` 与 `filter` 在单批复合 `Splice`+`Reorder`+外部/元素内部 `Atom` 并发更新、`pause_collect_child` 脱离、`QueueScheduler` 及销毁时，是否存在项重算索引错位、重复 `on_cleanup` 或 Arena 残留 | D-02, D-03 | **M-01 消除**：在 `src/list_ops/` 建立覆盖 5 类 `ListPatch`、同批复合变更、100 项 `push` 计数 +1、`skip_item_effect` 零 Effect 白盒断言、`ReorderInfo` 级联透传、动态谓词翻转及 `RetainedDiagnostics::is_clean()` 的白盒与黑盒对抗测试（`c=1` 干净克隆三后端全绿与 6 项独立对抗测试验证退休，证据：`evidence/cycle-1/accept_c1.txt`） | `已退休` |
 | **R-04** | `to_sorted`/`slice`/`concat` 在 `Int32` 极端起止索引（`Int32::min`/`Int32::max`）、负索引滑窗、相等键 `Reorder`、多源同批变更及同源重复拼接 `concat(a, [a])` 下是否存在索引回绕、错位或伪全量重建 | D-04, D-05 | **M-02 消除**：在 `src/list_ops/` 建立覆盖全部极端索引、100 项 `to_sorted` 二分查找比较次数 $\le 8$、`slice` 窗口外 0 写与窗口内重排透传、`concat(a, [a])` 与销毁零残留的契约测试（`c=2` 干净克隆三后端全绿与 6 项独立对抗/模糊测试验证退休，证据：`evidence/cycle-2/accept_c2.txt`） | `已退休` |
 | **R-05** | `reduce_to_atom` 与 `find_index`/`find`/`some`/`every` 在单批混合 `Splice`+`SetAt`+`Reorder`+候选脏信号、`SetAt` 替换同索引命中项、`Clear` 后再追加及提前销毁输出 `Atom` 下是否存在错位或候选 Effect 泄漏 | D-06 | **M-03 消除**：在 `src/list_ops/` 建立覆盖全部 5 类 `ListPatch` 与候选并发组合、100 项 `reduce_to_atom` 追加 +1 调用、`find_index` 逐条调用次数对齐及销毁零残留的白盒与黑盒测试（`c=3` 干净克隆三后端全绿与 5 项独立对抗/随机差分测试验证退休，证据：`evidence/cycle-3/accept_c3.txt`） | `已退休` |
-| **R-06** | 并行分支合入最新 `origin/main` 时是否存在潜在冲突、全算子级联 ≥100 项动态流水线压测是否零残留以及 `origin/main` 干净克隆全量门禁是否一次全绿 | D-01..D-06 | **M-04 消除**：完成 `rxList.spec.ts` 逐条对照与 ≥100 项全算子级联压测，执行 `git merge origin/main`、本地 `bash scripts/ci.sh` 全绿、`gh pr create --fill` + `gh pr merge --merge`，并由验收者在 `origin/main` 干净克隆独立运行 `bash scripts/ci.sh` 核验 | `开放` |
+| **R-06** | 并行分支合入最新 `origin/main` 时是否存在潜在冲突、全算子级联 ≥100 项动态流水线压测是否零残留以及 `origin/main` 干净克隆全量门禁是否一次全绿 | D-01..D-06 | **M-04 消除**：完成 `rxList.spec.ts` 逐条对照（46/46）与 120 项 11 算子级联压测，零冲突合并 `origin/main` 并经 PR #3 合入 `origin/main`（`ea8b563`），`c=4` 验收者在 `origin/main` 干净克隆独立运行 `bash scripts/ci.sh` 三后端 `387/387 passed` 且 4 项跨算子对抗测试三后端 `66/66 passed` 零残留（证据：`evidence/cycle-4/accept_c4.txt`） | `已退休` |
 
 ## 5. 验收契约
 
@@ -176,7 +176,7 @@ next-step: M-04-S1
 | **M-01**（竖切：`src/list_ops/` 包建立 + `map`、`map_with_index`、`filter`） | `已完成` | 无 | R-01, R-02, R-07(部分), R-08(边界) | R-03 | `未完成里程碑数(down)`（初值 4） | 1–2 圈 |
 | **M-02**（`to_sorted`、`slice`、`concat`、`concat_all`） | `已完成` | M-01 | R-03, R-04, R-07(部分), R-08(边界) | R-04 | `M-02 算子剩余数(down)`（初值 3） | 1–2 圈 |
 | **M-03**（标量 `Atom` 算子：`reduce_to_atom`、`find_index`、`find`、`some`、`every`） | `已完成` | M-02 | R-05, R-06, R-07(部分), R-08(边界) | R-05 | `M-03 算子族剩余数(down)`（初值 2） | 1–2 圈 |
-| **M-04**（`rxList.spec.ts` 全量对齐、≥100 项级联压测与 PR 合入 `main` 核验） | `待审` | M-03 | R-07(全量), R-08(合入 `main`) | R-06 | `M-04 清单项剩余数(down)`（初值 4） | 1 圈 |
+| **M-04**（`rxList.spec.ts` 全量对齐、≥100 项级联压测与 PR 合入 `main` 核验） | `已完成` | M-03 | R-07(全量), R-08(合入 `main`) | R-06 | `M-04 清单项剩余数(down)`（初值 4） | 1 圈 |
 
 ### 里程碑细则与初始步划分
 

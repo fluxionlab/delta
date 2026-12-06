@@ -1,0 +1,101 @@
+=== c=4 Independent Acceptance Verification (origin/main Clean Clone) ===
+Date: 2026-12-06
+Verified Commit (origin/main): ea8b5631a0e256ef328d34bceb60c87caa5dd560 (PR #3 MERGED)
+Branch HEAD: 60517467e8678cab630e9204ecfac7c44926a960 (origin/delta-list-operators == HEAD)
+Clean Clone Dir: /tmp/delta_c4_origin_main_verify (deleted after verification)
+
+--- 1. PR #3 & Git Ancestor / Diff Boundary Verification ---
+gh pr view 3:
+  number: 3
+  state: MERGED
+  url: https://github.com/fluxionlab/delta/pull/3
+  baseRefName: main
+  headRefName: delta-list-operators
+  mergeCommit.oid: ea8b5631a0e256ef328d34bceb60c87caa5dd560
+  mergedAt: 2026-12-06T13:47:21Z
+
+git diff --name-only ea8b5631a0e256ef328d34bceb60c87caa5dd560^1..ea8b5631a0e256ef328d34bceb60c87caa5dd560 -- src/:
+  20 files, STRICTLY under src/list_ops/:
+    src/list_ops/concat.mbt
+    src/list_ops/concat_test.mbt
+    src/list_ops/filter.mbt
+    src/list_ops/filter_test.mbt
+    src/list_ops/find.mbt
+    src/list_ops/find_test.mbt
+    src/list_ops/helpers.mbt
+    src/list_ops/list_ops_wbtest.mbt
+    src/list_ops/map.mbt
+    src/list_ops/map_test.mbt
+    src/list_ops/moon.pkg
+    src/list_ops/pipeline_stress_test.mbt
+    src/list_ops/pkg.generated.mbti
+    src/list_ops/reduce.mbt
+    src/list_ops/reduce_test.mbt
+    src/list_ops/slice.mbt
+    src/list_ops/slice_test.mbt
+    src/list_ops/spec_alignment_test.mbt
+    src/list_ops/to_sorted.mbt
+    src/list_ops/to_sorted_test.mbt
+
+git diff --name-only ea8b5631^1..ea8b5631 (all files):
+  STRICTLY src/list_ops/ (20 files) + docs/delta-list-operators/ (22 files).
+  Zero changes to src/core/, src/patch/, src/list/, src/moon.pkg, scripts/, or prompt/delta.md.
+
+git diff --name-only origin/main..HEAD (branch delta-list-operators ahead of origin/main):
+  STRICTLY 4 docs/delta-list-operators/ files:
+    docs/delta-list-operators/delta-list-operators-acceptance.md
+    docs/delta-list-operators/delta-list-operators.md
+    docs/delta-list-operators/evidence/cycle-4/pr_merge.txt
+    docs/delta-list-operators/retro.md
+
+src/list_ops/moon.pkg imports:
+  ONLY fluxionlab/delta/core, fluxionlab/delta/patch, fluxionlab/delta/list.
+
+src/list_ops/pkg.generated.mbti exports:
+  EXACTLY 14 public functions (concat, concat_all, every, filter, find, find_index,
+  find_with_eq, map, map_with_index, reduce_to_atom, reduce_to_atom_with_eq, slice,
+  some, to_sorted) + MapContext (on_cleanup, scope); zero private type leaks.
+
+Read-only external reference /Users/camus/Work/axii/data0:
+  git diff --stat: empty (zero tracked modifications).
+
+--- 2. Full CI Gate on origin/main Clean Clone (ea8b5631) ---
+Command: bash scripts/ci.sh
+==> [1/6] Checking formatting (moon fmt --check)... OK
+==> [2/6] Updating & verifying package interfaces (.mbti)... OK (zero drift)
+==> [3/6] Typechecking across targets (moon check --deny-warn)... OK (native/js/wasm-gc, 0 warnings)
+==> [4/6] Running test suite on native backend... Total tests: 387, passed: 387, failed: 0.
+==> [5/6] Running test suite on js backend... Total tests: 387, passed: 387, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend... Total tests: 387, passed: 387, failed: 0.
+==> All delta CI gates passed.
+
+Package-level fluxionlab/delta/list_ops test counts (all 3 targets):
+  native:  Total tests: 62, passed: 62, failed: 0.
+  js:      Total tests: 62, passed: 62, failed: 0.
+  wasm-gc: Total tests: 62, passed: 62, failed: 0.
+
+--- 3. Independent rxList.spec.ts Line-by-Line Audit ---
+Source: /Users/camus/Work/axii/data0/__tests__/rxList.spec.ts
+grep -nE "^\s*(test|it)\(" count: 65 (matches rxlist_spec_alignment.md 65/65 rows exactly).
+In-scope list_ops synchronous tests: 46/46 aligned and verified (spot-checked subtle tests:
+  chained computed, find, some, filter, slice overlap/replace sequences).
+Out-of-scope classification: 19/19 accurate (Q-02 src/list: 8, Q-06 relational/selection: 9, async non-goal: 2).
+
+--- 4. Independent c=4 Adversarial Cross-Operator Tests (Clean Clone, 3 Targets) ---
+Added 4 adversarial tests on /tmp/delta_c4_origin_main_verify (ephemeral, cleaned after run):
+  1. c4 adv 1: Full 11-operator pipeline under QueueScheduler + deferred flush oracle + mid-queue dispose zero residue.
+  2. c4 adv 2: Constructing full 11-operator pipeline inside outer autorun leaks zero upstream dependencies (outer_runs == 1).
+  3. c4 adv 3: Early mid-stage child OwnerScope disposal during active upstream mutations + root.dispose() zero residue.
+  4. c4 adv 4: Duplicate-source concat(a, [a]) into full downstream cascade (filter -> to_sorted -> slice -> reduce/find_index) matches oracle across push/sort_self/reposition/splice/set/clear/replace_data + zero residue.
+
+Results (all 3 targets, --deny-warn 0 warnings):
+  native:  Total tests: 66, passed: 66, failed: 0.
+  js:      Total tests: 66, passed: 66, failed: 0.
+  wasm-gc: Total tests: 66, passed: 66, failed: 0.
+
+--- 5. Final Completion Verification ---
+Core Goals 1, 2, 3 & Contracts C-01, C-02, C-03: ALL PASSED
+Requirements R-01..R-08: ALL SATISFIED
+Risks R-01..R-06: ALL RETIRED (6/6)
+Milestones M-01..M-04: ALL COMPLETED (4/4)
+Verdict: 已完成
