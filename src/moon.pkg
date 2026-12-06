@@ -9,3 +9,7 @@ import {
   "fluxionlab/delta/relational",
   "fluxionlab/delta/selection",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"
