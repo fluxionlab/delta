@@ -1,0 +1,82 @@
+# c3 Independent Acceptance Verification Evidence (M-02-S1)
+
+Checkpoint verified: `2ce5e730c8f7c32f77d1e36f07e5ea4b0cfe7cc6` (`2ce5e73`)
+Clean clone path: `/tmp/delta-accept-c3` (removed after verification)
+
+## 1. Directory boundary check
+Command: `git diff --name-only origin/main..2ce5e730c8f7c32f77d1e36f07e5ea4b0cfe7cc6`
+Output (12 files, strictly within `src/core/`):
+```text
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+```
+
+## 2. Clean-clone CI gate run on `2ce5e73`
+Command: `bash scripts/ci.sh`
+Exit code: 0
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 15 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 33, passed: 33, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 33, passed: 33, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 33, passed: 33, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 3. Clean-clone adversarial testing (4 cases added in `/tmp/delta-accept-c3/src/core/c3_adversarial_test.mbt`)
+
+### Run A: DEF-01 (2 cases) + DEF-02 (1 case)
+Command: `moon test --target native -p fluxionlab/delta/core`
+Exit code: 2 (`Total tests: 35, passed: 32, failed: 3`)
+```text
+[fluxionlab/delta] test core/c3_adversarial_test.mbt:2 ("adversarial: mid-wave disposal of sibling Computed must not starve live downstream") failed: src/core/c3_adversarial_test.mbt:40:5-40:32@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+[fluxionlab/delta] test core/c3_adversarial_test.mbt:49 ("adversarial: self-disposal in on_cleanup must not starve live downstream") failed: src/core/c3_adversarial_test.mbt:84:5-84:32@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+[fluxionlab/delta] test core/c3_adversarial_test.mbt:93 ("adversarial: QueueScheduler::clear must not permanently wedge scheduled Computed") failed: src/core/c3_adversarial_test.mbt:124:5-124:36@fluxionlab/delta FAILED: `0 != 1`
+diff:
+-0 +1
+Total tests: 35, passed: 32, failed: 3.
+```
+
+### Run B: DEF-03 (acyclic dynamic direction reversal with dirty sibling dep)
+Command: `moon test --target native -p fluxionlab/delta/core`
+Exit code: 255 (SIGABRT)
+```text
+Cyclic dependency detected in Computed
+PanicError
+    at @fluxionlab/delta/core.Computed::get[Int] (/private/tmp/delta-accept-c3/src/core/computed.mbt:127)
+    at @fluxionlab/delta/core_blackbox_test.__test_63335f616476657273617269616c5f746573742e6d6274_3.anon(l155) (/private/tmp/delta-accept-c3/src/core/c3_adversarial_test.mbt:157)
+    ...
+    at @fluxionlab/delta/core.Runtime::eval_computed (/private/tmp/delta-accept-c3/src/core/runtime.mbt:741)
+    at @fluxionlab/delta/core.Runtime::process_wave_computed (/private/tmp/delta-accept-c3/src/core/runtime.mbt:817)
+    at @fluxionlab/delta/core.Runtime::flush (/private/tmp/delta-accept-c3/src/core/runtime.mbt:1043)
+    at @fluxionlab/delta/core.Runtime::notify_signal (/private/tmp/delta-accept-c3/src/core/runtime.mbt:554)
+    at @fluxionlab/delta/core.Atom::set[Bool] (/private/tmp/delta-accept-c3/src/core/atom.mbt:97)
+Active test at executable exit:
+  - /private/tmp/delta-accept-c3/src/core/c3_adversarial_test.mbt:135 "adversarial: dynamic direction reversal with dirty sibling dep must not raise false cycle"
+```
+
+## 4. Cleanup
+Removed `/tmp/delta-accept-c3` after verification.

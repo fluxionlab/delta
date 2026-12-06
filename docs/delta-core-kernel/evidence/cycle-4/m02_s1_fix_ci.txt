@@ -1,0 +1,55 @@
+# M-02-S1 Defect-Fix Verification Evidence (cycle-4)
+
+Checkpoint commit: 4162a0b9c58925c794dd2a3f0ead811e8af5a3cf (4162a0b)
+
+## 1. Red-first reproduction (before fixing `runtime.mbt` / `scheduler.mbt`)
+Command: `moon test --target js` (after adding the 6 new DEF-01 / DEF-02 / DEF-03 whitebox & blackbox tests)
+Exit code: 2 (`Total tests: 39, passed: 33, failed: 6`)
+```text
+[fluxionlab/delta] test core/computed_test.mbt:916 ("computed mid-wave intermediate disposal never starves live downstream (DEF-01)") failed: src/core/computed_test.mbt:954:5-954:32@fluxionlab/delta FAILED: `1 != 2`
+[fluxionlab/delta] test core/computed_test.mbt:1031 ("QueueScheduler clear allows re-scheduling single, shared, and flush-cleared computeds (DEF-02)") failed: src/core/computed_test.mbt:1080:5-1080:36@fluxionlab/delta FAILED: `0 != 2`
+[fluxionlab/delta] test core/computed_test.mbt:1172 ("computed acyclic dynamic direction reversal handles [x, b], [b, x], and dirty old deps (DEF-03)") failed: Error: Cyclic dependency detected in Computed
+[fluxionlab/delta] test core/core_wbtest.mbt:1102 ("wb: DEF-01 mid-wave intermediate computed disposal preserves downstream and invariants") failed: src/core/core_wbtest.mbt:1146:5-1146:32@fluxionlab/delta FAILED: `1 != 2`
+[fluxionlab/delta] test core/core_wbtest.mbt:1256 ("wb: DEF-02 QueueScheduler clear resets scheduling state across slot reuse") failed: src/core/core_wbtest.mbt:1289:5-1289:36@fluxionlab/delta FAILED: `0 != 1`
+[fluxionlab/delta] test core/core_wbtest.mbt:1330 ("wb: DEF-03 acyclic dynamic direction reversal keeps eval_stack and diagnostics clean") failed: Error: Cyclic dependency detected in Computed
+Total tests: 39, passed: 33, failed: 6.
+```
+(Native backend also reproduced DEF-03 with SIGABRT `Cyclic dependency detected in Computed`.)
+
+## 2. Directory boundary check
+Command: `git diff --name-only origin/main -- src/`
+```text
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+```
+
+## 3. Full CI gate run (post-commit)
+Command: `bash scripts/ci.sh`
+Exit code: 0
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 15 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 1 task, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 39, passed: 39, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 39, passed: 39, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 39, passed: 39, failed: 0.
+==> All delta CI gates passed.
+```

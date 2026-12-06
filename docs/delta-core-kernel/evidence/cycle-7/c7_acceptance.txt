@@ -1,0 +1,71 @@
+# Cycle 7 Independent Acceptance Evidence (c=7)
+
+- Checkpoint commit verified: `6c0666ebd5d4f37d49efbc3fec08711fd922fec3` (`6c0666e`)
+- Clean clone path: `/tmp/delta-accept-c7` (cloned with `git clone --shared`, checked out `6c0666e`, removed after verification)
+- Scope boundary check (`git diff --name-only origin/main..6c0666ebd5d4f37d49efbc3fec08711fd922fec3`):
+  - `src/core/atom.mbt`
+  - `src/core/computed.mbt`
+  - `src/core/computed_test.mbt`
+  - `src/core/core_test.mbt`
+  - `src/core/core_wbtest.mbt`
+  - `src/core/diagnostics.mbt`
+  - `src/core/effect.mbt`
+  - `src/core/effect_test.mbt`
+  - `src/core/ids.mbt`
+  - `src/core/moon.pkg`
+  - `src/core/pkg.generated.mbti`
+  - `src/core/runtime.mbt`
+  - `src/core/scheduler.mbt`
+  - `src/core/scope.mbt`
+  (14 files, strictly inside `src/core/`; diff vs `b3faedf` touches only `runtime.mbt`, `core_wbtest.mbt`, `effect_test.mbt`, zero `.mbti` drift)
+
+## 1. Clean Clone `bash scripts/ci.sh` Gate Output
+
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 17 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 62, passed: 62, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 62, passed: 62, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 62, passed: 62, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 2. Independent Adversarial Verification on Clean Clone (`moon test --target native -p fluxionlab/delta/core`)
+
+### Part A: Additional DEF-07 Cross-Context Isolation Probes (3/3 PASSED)
+- `wb: adv c7 DEF07-1 - once immediate self-dispose cleanup inside outer autorun is isolated`: PASSED
+- `wb: adv c7 DEF07-2 - Computed::dispose and EffectHandle::dispose inside autorun isolate cleanups`: PASSED
+- `wb: adv c7 DEF07-3 - pause_collect_child preserved across sync flush and dispose`: PASSED
+
+### Part B: Re-Entrant Evaluation & QueueScheduler Flush Probes — DEF-08 (6/6 FAILED)
+
+Initial diagnostic run (hitting `assert_diagnostics_consistent(rt)` on C & D, double-eval on A & B, clobbered deps/values on E & F):
+```text
+[fluxionlab/delta] test core/core_wbtest.mbt:2530 ("wb: adv c7 A - Computed on_cleanup calling self.get() must not re-enter eval_computed or leak eval_scope") failed: src/core/core_wbtest.mbt:2562:3-2562:27@fluxionlab/delta FAILED: `3 != 2`
+[fluxionlab/delta] test core/core_wbtest.mbt:2574 ("wb: adv c7 B - Computed on_cleanup reading downstream Computed must not double-eval or leak eval_scope") failed: src/core/core_wbtest.mbt:2609:3-2609:27@fluxionlab/delta FAILED: `3 != 2`
+[fluxionlab/delta] test core/core_wbtest.mbt:2621 ("wb: adv c7 C - QueueScheduler Computed on_cleanup calling q.flush() after mutating upstream must not leak eval_scope") failed: src/core/core_wbtest.mbt:61:15-61:72@fluxionlab/delta FAILED: `Some({ index: 0, gen: 2 }) != Some({ index: 1, gen: 1 })`
+[fluxionlab/delta] test core/core_wbtest.mbt:2657 ("wb: adv c7 D - QueueScheduler autorun on_cleanup calling q.flush() after mutating upstream must not leak eval_scope") failed: src/core/core_wbtest.mbt:74:19-74:76@fluxionlab/delta FAILED: `Some({ index: 0, gen: 2 }) != Some({ index: 1, gen: 1 })`
+[fluxionlab/delta] test core/core_wbtest.mbt:2687 ("wb: adv c7 E - QueueScheduler autorun body calling q.flush() after mutating upstream must not clobber eval_scope or deps") failed: src/core/core_wbtest.mbt:2712:3-2712:42@fluxionlab/delta FAILED: `2 != 203`
+[fluxionlab/delta] test core/core_wbtest.mbt:2723 ("wb: adv c7 F - QueueScheduler Computed getter calling q.flush() after mutating upstream must not clobber value or deps") failed: src/core/core_wbtest.mbt:2748:3-2748:26@fluxionlab/delta FAILED: `2 != 103`
+Total tests: 67, passed: 61, failed: 6.
+```
+
+Follow-up post-dispose Arena leak confirmation run (verifying permanent `active_scopes == 1` leak even after disposing every created node on A, B, C, D):
+```text
+[fluxionlab/delta] test core/core_wbtest.mbt:2634 ("wb: adv c7 DEF08-A - sync Computed on_cleanup reading self.try_get leaks eval_scope and double-evals") failed: src/core/core_wbtest.mbt:2661:3-2661:66@fluxionlab/delta FAILED: `(3, 1) != (2, 0)`
+[fluxionlab/delta] test core/core_wbtest.mbt:2665 ("wb: adv c7 DEF08-B - sync Computed on_cleanup reading downstream Computed leaks eval_scope and double-evals") failed: src/core/core_wbtest.mbt:2693:3-2693:66@fluxionlab/delta FAILED: `(3, 1) != (2, 0)`
+[fluxionlab/delta] test core/core_wbtest.mbt:2697 ("wb: adv c7 DEF08-C - QueueScheduler Computed on_cleanup mutating upstream + q.flush() leaks eval_scope") failed: src/core/core_wbtest.mbt:2722:3-2722:47@fluxionlab/delta FAILED: `1 != 0`
+[fluxionlab/delta] test core/core_wbtest.mbt:2726 ("wb: adv c7 DEF08-D - QueueScheduler autorun on_cleanup mutating upstream + q.flush() leaks eval_scope") failed: src/core/core_wbtest.mbt:2745:3-2745:47@fluxionlab/delta FAILED: `1 != 0`
+[fluxionlab/delta] test core/core_wbtest.mbt:2749 ("wb: adv c7 DEF08-E - QueueScheduler autorun body mutating upstream + q.flush() clobbers deps") failed: src/core/core_wbtest.mbt:2775:3-2775:62@fluxionlab/delta FAILED: `(2, 0) != (203, 0)`
+[fluxionlab/delta] test core/core_wbtest.mbt:2779 ("wb: adv c7 DEF08-F - QueueScheduler Computed getter mutating upstream + q.flush() clobbers value and deps") failed: src/core/core_wbtest.mbt:2810:3-2810:81@fluxionlab/delta FAILED: `(2, 2, 0) != (103, 203, 0)`
+Total tests: 70, passed: 64, failed: 6.
+```

@@ -1,0 +1,49 @@
+# c=2 Independent Acceptance Evidence (M-01-S1)
+
+- Checkpoint commit verified: `4a95d7cae578df8851f406217bfab632948b9d6f` (`4a95d7c`)
+- Clean clone location: `/tmp/delta-accept-c2` (removed after verification)
+
+## 1. Directory boundary check
+Command: `git diff --name-only origin/main..4a95d7cae578df8851f406217bfab632948b9d6f`
+```text
+src/core/atom.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scope.mbt
+```
+Result: PASS (all 9 files strictly under `src/core/`; root `src/delta.mbt` untouched).
+
+## 2. Clean clone full CI gate run
+Command: `cd /tmp/delta-accept-c2 && bash scripts/ci.sh`
+Exit code: `0`
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 12 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 16, passed: 16, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 16, passed: 16, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 16, passed: 16, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 3. Adversarial whitebox probe (in clean clone before cleanup)
+Appended 1 adversarial whitebox test covering:
+1. Calling `rt.with_scope(stale_scope, ...)` after `stale_scope`'s slot index was recycled by a new live scope `s2` -> verified `current_scope() == None`, stale `on_cleanup` ignored, newly created atom detached from `s2`, and `s2.dispose()` leaves the detached atom intact.
+2. Reading a disposed `Atom` via `get()` and calling `track_signal` inside an active tracking frame -> verified 0 edges created.
+3. Child `on_cleanup` triggering `parent.dispose()`, while `parent`'s `on_cleanup` early-disposes one of `parent`'s owned atoms -> verified LIFO/cascade ordering, idempotency, `assert_diagnostics_consistent(rt)`, and `rt.diagnostics().is_clean()`.
+
+Command: `cd /tmp/delta-accept-c2 && moon test --target native -p fluxionlab/delta/core`
+Exit code: `0` (`Total tests: 16, passed: 16, failed: 0.`)

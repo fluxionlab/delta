@@ -1,0 +1,91 @@
+=== Red-Phase Reproduction (Before Fix @ 6c0666e) ===
+--- *DEF-08-A* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2598 ("wb: DEF-08-A - sync Computed on_cleanup self.try_get raises CyclicDependency without double-eval or eval_scope leak") failed: src/core/core_wbtest.mbt:2639:3-2639:36@fluxionlab/delta FAILED: `[] != [{ index: 3, gen: 1 }]`
+diff:
+-[] +[{ index: 3, gen: 1 }]
+Total tests: 1, passed: 0, failed: 1.
+--- *DEF-08-B* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2655 ("wb: DEF-08-B - sync Computed on_cleanup reading downstream Computed raises CyclicDependency without double-eval or leak") failed: src/core/core_wbtest.mbt:2708:3-2708:37@fluxionlab/delta FAILED: `[] != [{ index: 1, gen: 1 }]`
+diff:
+-[] +[{ index: 1, gen: 1 }]
+Total tests: 1, passed: 0, failed: 1.
+--- *DEF-08-C* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2727 ("wb: DEF-08-C - QueueScheduler Computed on_cleanup mutating upstream + q.flush() never leaks eval_scope") failed: src/core/core_wbtest.mbt:2755:3-2755:27@fluxionlab/delta FAILED: `3 != 2`
+diff:
+-3 +2
+Total tests: 1, passed: 0, failed: 1.
+--- *DEF-08-D* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2765 ("wb: DEF-08-D - QueueScheduler autorun on_cleanup mutating upstream + q.flush() never leaks eval_scope") failed: src/core/core_wbtest.mbt:2785:3-2785:26@fluxionlab/delta FAILED: `[1, 3, 3] != [1, 3]`
+diff:
+[1, 3, -3]
+Total tests: 1, passed: 0, failed: 1.
+--- *DEF-08-E* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2795 ("wb: DEF-08-E - QueueScheduler autorun body mutating upstream + q.flush() never clobbers deps or eval_scope") failed: src/core/core_wbtest.mbt:2824:3-2824:27@fluxionlab/delta FAILED: `103 != 203`
+diff:
+-103 +203
+Total tests: 1, passed: 0, failed: 1.
+--- *DEF-08-F* (native) ---
+Cyclic dependency detected in Computed
+PanicError
+    at @fluxionlab/delta/core.Computed::get[Int] (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:127)
+    at @fluxionlab/delta/core.__test_636f72655f7762746573742e6d6274_34.anon(l2858) (/Users/camus/Work/fluxionlab/delta/src/core/core_wbtest.mbt:2858)
+    at @fluxionlab/delta/core.Computed::new[Int].anon(l53) (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:53)
+    at @fluxionlab/delta/core.Computed::new_with_options[Int].anon(l82) (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:87)
+    at @fluxionlab/delta/core.Runtime::eval_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1094)
+    at @fluxionlab/delta/core.Runtime::process_wave_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1235)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1479)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1348) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1348)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:299)
+    at @fluxionlab/delta/core.Runtime::flush (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1348)
+    at @fluxionlab/delta/core.Runtime::notify_signal (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:873)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed.anon(l1269) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1281)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:299)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1269)
+    at @fluxionlab/delta/core.Runtime::flush_isolated.anon(l1505) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1505)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /Users/camus/Work/fluxionlab/delta/_build/native/debug/test/core/core.whitebox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /Users/camus/Work/fluxionlab/delta/src/core/core_wbtest.mbt:2835 "wb: DEF-08-F - QueueScheduler Computed getter mutating upstream + q.flush() never clobbers value or deps"
+--- *DEF-08-G* (native) ---
+Cyclic dependency detected in Computed
+PanicError
+    at @fluxionlab/delta/core.Computed::get[Int] (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:127)
+    at @fluxionlab/delta/core.__test_636f72655f7762746573742e6d6274_35.anon(l2922) (/Users/camus/Work/fluxionlab/delta/src/core/core_wbtest.mbt:2922)
+    at @fluxionlab/delta/core.Computed::new[Int].anon(l53) (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:53)
+    at @fluxionlab/delta/core.Computed::new_with_options[Int].anon(l82) (/Users/camus/Work/fluxionlab/delta/src/core/computed.mbt:87)
+    at @fluxionlab/delta/core.Runtime::eval_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1094)
+    at @fluxionlab/delta/core.Runtime::process_wave_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1235)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1479)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1348) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1348)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:299)
+    at @fluxionlab/delta/core.Runtime::flush (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1348)
+    at @fluxionlab/delta/core.Runtime::notify_signal (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:873)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed.anon(l1269) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1281)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:299)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1269)
+    at @fluxionlab/delta/core.Runtime::flush_isolated.anon(l1505) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1505)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /Users/camus/Work/fluxionlab/delta/_build/native/debug/test/core/core.whitebox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /Users/camus/Work/fluxionlab/delta/src/core/core_wbtest.mbt:2883 "wb: DEF-08-G - unguarded external Scheduler re-entering Computed in on_cleanup and getter"
+--- *DEF-08-H* (native) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2996 ("wb: DEF-08-H - unguarded external Scheduler re-entering autorun, once, and manual_effect") failed: src/core/core_wbtest.mbt:3035:3-3035:30@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 1, passed: 0, failed: 1.
+--- *QueueScheduler::flush re-entrant* (native) ---
+[fluxionlab/delta] test core/effect_test.mbt:944 ("QueueScheduler::flush re-entrant call and clear() generation skip") failed: src/core/effect_test.mbt:985:3-985:30@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 1, passed: 0, failed: 1.
+--- *on_cleanup calling self.get* (js) ---
+[fluxionlab/delta] test core/computed_test.mbt:1609 ("panic computed on_cleanup calling self.get() aborts on cycle") failed: panic is expected
+Total tests: 1, passed: 0, failed: 1.

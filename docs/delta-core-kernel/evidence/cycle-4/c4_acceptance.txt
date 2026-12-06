@@ -1,0 +1,76 @@
+# c4 Independent Acceptance Evidence (`M-02-S1` fix checkpoint `4162a0b`)
+
+## 1. Checkpoint & Directory Boundary Check
+
+Repository: /Users/camus/Work/fluxionlab/delta
+Checkpoint commit: 4162a0b9c58925c794dd2a3f0ead811e8af5a3cf
+Clean clone: /tmp/delta-accept-c4 (removed after verification)
+
+`git diff --name-only origin/main..4162a0b`:
+- src/core/atom.mbt
+- src/core/computed.mbt
+- src/core/computed_test.mbt
+- src/core/core_test.mbt
+- src/core/core_wbtest.mbt
+- src/core/diagnostics.mbt
+- src/core/ids.mbt
+- src/core/moon.pkg
+- src/core/pkg.generated.mbti
+- src/core/runtime.mbt
+- src/core/scheduler.mbt
+- src/core/scope.mbt
+
+`git diff --name-only 2ce5e73..4162a0b`:
+- src/core/computed_test.mbt
+- src/core/core_wbtest.mbt
+- src/core/pkg.generated.mbti
+- src/core/runtime.mbt
+- src/core/scheduler.mbt
+
+Directory boundary: PASS (only `src/core/` files modified in git history; zero edits outside `src/core/`).
+
+## 2. Clean-Clone Full CI Gate (`bash scripts/ci.sh`)
+
+Command:
+`export PATH="$HOME/.moon/bin:/Users/camus/.nvm/versions/node/v26.11.1/bin:$PATH" && cd /tmp/delta-accept-c4 && bash scripts/ci.sh`
+
+Output (exit code 0):
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 15 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 39, passed: 39, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 39, passed: 39, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 39, passed: 39, failed: 0.
+==> All delta CI gates passed.
+
+## 3. Clean-Clone Adversarial Verification (`adversarial_c4_test.mbt`)
+
+Added 5 adversarial tests in `/tmp/delta-accept-c4/src/core/adversarial_c4_test.mbt`:
+1. `adv c4: DEF-01 disposal during on-demand pull and already wave_done disposal` -> PASS
+2. `adv c4: DEF-03 multi-hop acyclic dynamic direction reversal [d -> b, y -> x]` -> PASS
+3. `adv c4: DEF-02 clear inside flush followed by same-callback re-enqueue` -> FAIL (`c1.get()`: `2 != 3`; `c2` passed at `30`)
+4. `adv c4: QueueScheduler cascading write to own upstream during flush` -> FAIL (`c.get()`: `20 != 30`; `q.pending_count() == 0` while `a.get() == 3`)
+5. `adv c4: scope.dispose must not let computed on_cleanup resurrect computed` -> FAIL (`runs.val`: `2 != 1`, cleanup executed twice when `on_cleanup` mutated external `Atom` during `scope.dispose()`)
+
+Command:
+`moon test --target native --package fluxionlab/delta/core` (exit code 2):
+[fluxionlab/delta] test core/adversarial_c4_test.mbt:90 ("adv c4: DEF-02 clear inside flush followed by same-callback re-enqueue") failed: src/core/adversarial_c4_test.mbt:133:5-133:27@fluxionlab/delta FAILED: `2 != 3`
+diff:
+-2 +3
+[fluxionlab/delta] test core/adversarial_c4_test.mbt:187 ("adv c4: QueueScheduler cascading write to own upstream during flush") failed: src/core/adversarial_c4_test.mbt:216:5-216:27@fluxionlab/delta FAILED: `20 != 30`
+diff:
+-20 +30
+[fluxionlab/delta] test core/adversarial_c4_test.mbt:225 ("adv c4: scope.dispose must not let computed on_cleanup resurrect computed") failed: src/core/adversarial_c4_test.mbt:251:3-251:25@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 43, passed: 40, failed: 3.
+
+Cleanup: `rm -rf /tmp/delta-accept-c4` verified complete.

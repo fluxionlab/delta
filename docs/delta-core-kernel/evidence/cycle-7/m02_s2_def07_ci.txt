@@ -1,0 +1,71 @@
+=== M-02-S2 Worker DEF-07 Fix & Verification Evidence (cycle-7) ===
+Checkpoint commit: 6c0666ebd5d4f37d49efbc3fec08711fd922fec3 (6c0666e)
+Previous commit:   b3faedf47380a8f95bb6ade039020445e2cb7a1e (b3faedf)
+
+--- 1. Red-Before-Green Reproduction of All 5 DEF-07 Paths (on b3faedf prior to fix) ---
+Added 5 DEF-07 regression tests to src/core/core_wbtest.mbt on b3faedf before modifying src/core/runtime.mbt:
+$ moon test --target native -p fluxionlab/delta/core
+[fluxionlab/delta] test core/core_wbtest.mbt:2148 ("wb: DEF-07 path 1 - sync flush inside autorun/Computed/batch isolates tracking and scope") failed: src/core/core_wbtest.mbt:2211:3-2211:31@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test core/core_wbtest.mbt:2252 ("wb: DEF-07 path 2 - sync flush inside unrelated OwnerScope never hijacks downstream nodes or cleanups") failed: src/core/core_wbtest.mbt:2297:3-2297:41@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test core/core_wbtest.mbt:2310 ("wb: DEF-07 path 3 - dispose inside autorun/Computed/OwnerScope isolates cleanup reads and ownership") failed: src/core/core_wbtest.mbt:2352:3-2352:25@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test core/core_wbtest.mbt:2368 ("wb: DEF-07 path 4 - QueueScheduler::flush inside autorun/OwnerScope isolates scheduled callbacks") failed: src/core/core_wbtest.mbt:2428:3-2428:31@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test core/core_wbtest.mbt:2449 ("wb: DEF-07 path 5 - on-demand pull upstream Computed cleanup never leaks into caller Computed") failed: src/core/core_wbtest.mbt:2495:3-2495:27@fluxionlab/delta FAILED: `3 != 2`
+diff:
+-3 +2
+Total tests: 60, passed: 55, failed: 5.
+Result: ALL 5 DEF-07 PATHS STABLY REPRODUCED RED BEFORE FIX.
+
+--- 2. Structural Fix Applied in src/core/runtime.mbt ---
+Introduced unified cross-context isolation boundary helper `Runtime::with_isolated_context`:
+  - Pushes `TrackingEntry::Untracked` onto `tracking_stack` (popped via `defer`)
+  - Pushes `{ scope: None, paused: 0 }` onto `scope_stack` (popped via `defer`)
+  - Error-polymorphic (`raise?`) so both stacks restore cleanly on `raise`
+Applied uniformly to all 5 cross-context boundary entries:
+  1. `Runtime::dispose_scope` (`dispose_scope_isolated`)
+  2. `Runtime::ensure_computed_fresh`
+  3. `Runtime::run_scheduled_computed`
+  4. `Runtime::run_scheduled_effect`
+  5. `Runtime::flush` (`flush_isolated`)
+Also extended `assert_diagnostics_consistent(rt)` to assert `rt.tracking_stack.length() == 0` when `!rt.flushing`, and added combined blackbox contract test in `src/core/effect_test.mbt` covering active OwnerScope + autorun tracking frame + nested throwing batch + QueueScheduler + external Scheduler + explicit `with_scope` inside `on_change` + `dispose()`.
+
+--- 3. Full Six-Stage CI Gate on Committed Checkpoint (6c0666e) ---
+$ bash scripts/ci.sh
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 62, passed: 62, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 62, passed: 62, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 62, passed: 62, failed: 0.
+==> All delta CI gates passed.
+
+--- 4. Directory Boundary Check ---
+$ git diff --name-only origin/main -- src/
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/effect.mbt
+src/core/effect_test.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+Result: PASS (all source modifications strictly contained within src/core/; .mbti zero drift).

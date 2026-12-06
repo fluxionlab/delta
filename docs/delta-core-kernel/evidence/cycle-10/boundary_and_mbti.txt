@@ -1,0 +1,21 @@
+=== HEAD ===
+569620f43bc96dafa6fba1c572bf30f006284a37
+=== git diff --name-only origin/main -- src/ ===
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/effect.mbt
+src/core/effect_test.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+src/core/spec_alignment_test.mbt
+src/core/stress_test.mbt
+=== git status -s src/ ===
+=== git diff -- src/core/pkg.generated.mbti ===

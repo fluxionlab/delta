@@ -1,0 +1,59 @@
+=== c=9 Independent Acceptance Verification ===
+Checkpoint: e97744932cad0297230fe983c0bb4e40b5239668 (e977449)
+Clean clone: /tmp/delta-accept-c9 (and /tmp/delta-accept-c9-neg for ablations), both deleted after verification.
+
+--- 1. Directory Boundary Check ---
+git diff --name-only origin/main..e977449 -- src/:
+  src/core/atom.mbt
+  src/core/computed.mbt
+  src/core/computed_test.mbt
+  src/core/core_test.mbt
+  src/core/core_wbtest.mbt
+  src/core/diagnostics.mbt
+  src/core/effect.mbt
+  src/core/effect_test.mbt
+  src/core/ids.mbt
+  src/core/moon.pkg
+  src/core/pkg.generated.mbti
+  src/core/runtime.mbt
+  src/core/scheduler.mbt
+  src/core/scope.mbt
+(Strict boundary PASS: 14 files, 100% under src/core/; 0 non-src/core/ changes; 0 .mbti drift in e977449)
+
+--- 2. Clean Clone CI Gate (bash scripts/ci.sh @ e977449) ---
+==> [1/6] Checking formatting (moon fmt --check)... PASS
+==> [2/6] Updating & verifying package interfaces (.mbti)... PASS (zero diff)
+==> [3/6] Typechecking across targets (moon check --deny-warn)... PASS (native, js, wasm-gc, 0 warnings)
+==> [4/6] Running test suite on native backend... Total tests: 72, passed: 72, failed: 0.
+==> [5/6] Running test suite on js backend... Total tests: 72, passed: 72, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend... Total tests: 72, passed: 72, failed: 0.
+==> All delta CI gates passed.
+
+--- 3. Independent Adversarial Tests (6 new tests added in /tmp/delta-accept-c9 only) ---
+- adv c9 1: sync Computed cleanup upstream mutation (single eval, no double-run) + diamond downstream pull when branch switches away from c2 -> PASS
+- adv c9 2: unguarded external scheduler re-entry followed by self-dispose in on_cleanup (Computed & autorun) -> PASS
+- adv c9 3: SyncScheduler re-entry on Computed, autorun, and once -> PASS
+- adv c9 4: QueueScheduler multi-subscriber cleanup flush + once self-dispose -> PASS
+- adv c9 5: unguarded external scheduler mixed re-entrant + trailing mutation -> PASS
+- adv c9 6: M-02 combined R-04/R-05/R-06 integration (deep diamond + dynamic branch + nested autorun + on_change + throwing nested batch + QueueScheduler once & manual_effect + clear_effect_deps + root dispose zero-residue) -> PASS
+Results:
+  native:  Total tests: 78, passed: 78, failed: 0.
+  js:      Total tests: 78, passed: 78, failed: 0.
+  wasm-gc: Total tests: 78, passed: 78, failed: 0.
+
+--- 4. Independent Structural Negative Ablations (/tmp/delta-accept-c9-neg @ e977449) ---
+- Ablation 1 (move eval_stack.push back after dispose_scope(old_eval_scope) in eval_computed):
+  RED (3 failed / 72):
+    - core/computed_test.mbt:1609 ("panic computed on_cleanup calling self.get() aborts on cycle")
+    - core/core_wbtest.mbt:2608 ("wb: DEF-08-A ...")
+    - core/core_wbtest.mbt:2663 ("wb: DEF-08-B ...")
+- Ablation 2 (disable QueueScheduler::flushing re-entry guard):
+  RED (1 failed / 72):
+    - core/effect_test.mbt:944 ("QueueScheduler::flush re-entrant call and clear() generation skip"): ["h3:start", "h4:20", "h3:end"] != ["h3:start", "h3:end", "h4:20"]
+- Ablation 3 (disable Runtime per-node evaluating/running re-entry guards):
+  RED (2 failed / 72):
+    - core/core_wbtest.mbt:2881 ("wb: DEF-08-G ..."): PanicError Cyclic dependency detected in Computed
+    - core/core_wbtest.mbt:2990 ("wb: DEF-08-H ..."): 2 != 1
+
+--- 5. Cleanup ---
+rm -rf /tmp/delta-accept-c9 /tmp/delta-accept-c9-neg -> verified removed.

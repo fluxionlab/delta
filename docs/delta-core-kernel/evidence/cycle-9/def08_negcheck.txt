@@ -1,0 +1,47 @@
+=== Structural Negative Verification (3 Independent Ablations) ===
+--- Neg-1: Disable eval_stack push before dispose_scope(old_eval_scope) ---
+[fluxionlab/delta] test core/core_wbtest.mbt:2608 ("wb: DEF-08-A - sync Computed on_cleanup self.try_get raises CyclicDependency without double-eval or eval_scope leak") failed: src/core/core_wbtest.mbt:2647:3-2647:36@fluxionlab/delta FAILED: `[] != [{ index: 3, gen: 1 }]`
+diff:
+-[] +[{ index: 3, gen: 1 }]
+Total tests: 1, passed: 0, failed: 1.
+[fluxionlab/delta] test core/core_wbtest.mbt:2663 ("wb: DEF-08-B - sync Computed on_cleanup reading downstream Computed raises CyclicDependency without double-eval or leak") failed: src/core/core_wbtest.mbt:2712:3-2712:37@fluxionlab/delta FAILED: `[] != [{ index: 1, gen: 1 }]`
+diff:
+-[] +[{ index: 1, gen: 1 }]
+Total tests: 1, passed: 0, failed: 1.
+[fluxionlab/delta] test core/computed_test.mbt:1609 ("panic computed on_cleanup calling self.get() aborts on cycle") failed: panic is expected
+Total tests: 1, passed: 0, failed: 1.
+--- Neg-2: Disable QueueScheduler::flushing guard ---
+[fluxionlab/delta] test core/effect_test.mbt:944 ("QueueScheduler::flush re-entrant call and clear() generation skip") failed: src/core/effect_test.mbt:1014:3-1014:56@fluxionlab/delta FAILED: `["h3:start", "h4:20", "h3:end"] != ["h3:start", "h3:end", "h4:20"]`
+diff:
+["h3:start", -"h4:20" +"h3:end", -"h3:end" +"h4:20"]
+Total tests: 1, passed: 0, failed: 1.
+--- Neg-3: Disable Runtime per-node evaluating/running re-entry guard ---
+Cyclic dependency detected in Computed
+PanicError
+    at @fluxionlab/delta/core.Computed::get[Int] (/private/tmp/delta-negcheck-c9/src/core/computed.mbt:127)
+    at @fluxionlab/delta/core.__test_636f72655f7762746573742e6d6274_35.anon(l2920) (/private/tmp/delta-negcheck-c9/src/core/core_wbtest.mbt:2920)
+    at @fluxionlab/delta/core.Computed::new[Int].anon(l53) (/private/tmp/delta-negcheck-c9/src/core/computed.mbt:53)
+    at @fluxionlab/delta/core.Computed::new_with_options[Int].anon(l82) (/private/tmp/delta-negcheck-c9/src/core/computed.mbt:87)
+    at @fluxionlab/delta/core.Runtime::eval_computed (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1122)
+    at @fluxionlab/delta/core.Runtime::process_wave_computed (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1263)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1582)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1451) (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1451)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:303)
+    at @fluxionlab/delta/core.Runtime::flush (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1451)
+    at @fluxionlab/delta/core.Runtime::notify_signal (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:883)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed.anon(l1297) (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1339)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:303)
+    at @fluxionlab/delta/core.Runtime::run_scheduled_computed (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1297)
+    at @fluxionlab/delta/core.Runtime::flush_isolated.anon(l1608) (/private/tmp/delta-negcheck-c9/src/core/runtime.mbt:1608)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /private/tmp/delta-negcheck-c9/_build/native/debug/test/core/core.whitebox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /private/tmp/delta-negcheck-c9/src/core/core_wbtest.mbt:2881 "wb: DEF-08-G - unguarded external Scheduler re-entering Computed in on_cleanup and getter"
+[fluxionlab/delta] test core/core_wbtest.mbt:2990 ("wb: DEF-08-H - unguarded external Scheduler re-entering autorun, once, and manual_effect") failed: src/core/core_wbtest.mbt:3029:3-3029:30@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 1, passed: 0, failed: 1.

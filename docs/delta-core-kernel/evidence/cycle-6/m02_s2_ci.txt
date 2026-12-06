@@ -1,0 +1,79 @@
+=== M-02-S2 Worker Verification & Self-Check Evidence (cycle-6) ===
+Checkpoint commit: b3faedf47380a8f95bb6ade039020445e2cb7a1e (b3faedf)
+Baseline commit:   68ff34ef93ed0ddb67d9c2a6bded715f5133ed51 (68ff34e)
+
+--- 1. Baseline CI Check (on 68ff34e before edits) ---
+$ bash scripts/ci.sh
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 43, passed: 43, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 43, passed: 43, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 43, passed: 43, failed: 0.
+==> All delta CI gates passed.
+
+--- 2. Red-Before-Green Reproduction of DEF-06 (prior to is_scope_active fix) ---
+Added "wb: DEF-06 disposing scope on stack rejects new nodes and cleanups" to src/core/core_wbtest.mbt on 68ff34e:
+$ moon test --target native -p fluxionlab/delta/core
+Runtime::flush exceeded maximum propagation wave limit
+PanicError
+    at @fluxionlab/delta/core.Runtime::flush (src/core/runtime.mbt:1163)
+    at @fluxionlab/delta/core.Runtime::notify_signal (src/core/runtime.mbt:750)
+    at @fluxionlab/delta/core.Atom::set[Int] (src/core/atom.mbt:97)
+    ...
+    Active test at executable exit:
+      - src/core/core_wbtest.mbt:1644 "wb: DEF-06 disposing scope on stack rejects new nodes and cleanups"
+Result: RED CONFIRMED (disposing child1 accepted sneaky1/sneaky2 and triggered infinite resurrection during child1 teardown).
+
+--- 3. Structural Negative Self-Check (Effect eval_scope single-ownership machine check) ---
+Temporary mutation in src/core/runtime.mbt (`Runtime::alloc_eval_scope`):
+  Appended `id` into `owner_scope.children` when `eval_owner.to_effect_id() is Some(_)` while keeping `slot.parent = None` and `slot.eval_owner = Some(eval_owner)`.
+$ moon test --target native -p fluxionlab/delta/core
+[fluxionlab/delta] test core/core_wbtest.mbt:1811 ("wb: autorun single-owner eval_scope, dispose disarm, and scheduled re-dirty") failed: src/core/core_wbtest.mbt:106:9-106:58@fluxionlab/delta FAILED: `None != Some({ index: 0, gen: 1 })`
+[fluxionlab/delta] test core/core_wbtest.mbt:1953 ("wb: R-04 dynamic reconnect diamond, nested autorun, once self-dispose, and batch rewrite") failed: src/core/core_wbtest.mbt:106:9-106:58@fluxionlab/delta FAILED: `None != Some({ index: 4, gen: 1 })`
+Total tests: 55, passed: 53, failed: 2.
+Result: NEGATIVE CHECK PASSED (assert_diagnostics_consistent immediately rejected stealth second ownership path on Effect eval_scope; mutation reverted before commit).
+
+--- 4. Full Six-Stage CI Gate on Committed Checkpoint (b3faedf) ---
+$ bash scripts/ci.sh
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 17 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 56, passed: 56, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 56, passed: 56, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 56, passed: 56, failed: 0.
+==> All delta CI gates passed.
+
+--- 5. Directory Boundary Check ---
+$ git diff --name-only origin/main -- src/
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/effect.mbt
+src/core/effect_test.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+Result: PASS (all source modifications strictly contained within src/core/).

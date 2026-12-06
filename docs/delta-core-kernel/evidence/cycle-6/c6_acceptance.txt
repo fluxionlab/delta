@@ -1,0 +1,79 @@
+# Cycle 6 Independent Acceptance Evidence (M-02 / M-02-S2, checkpoint b3faedf47380a8f95bb6ade039020445e2cb7a1e)
+
+## 1. Boundary Check (git diff --name-only origin/main..b3faedf)
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/effect.mbt
+src/core/effect_test.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+(14 files, strictly inside src/core/)
+
+## 2. Clean Clone CI Gate (/tmp/delta-accept-c6 @ b3faedf47380a8f95bb6ade039020445e2cb7a1e)
+Command: bash scripts/ci.sh
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 17 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 56, passed: 56, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 56, passed: 56, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 56, passed: 56, failed: 0.
+==> All delta CI gates passed.
+Exit code: 0
+
+## 3. Independent Negative Mutation Check (Effect.eval_scope single-ownership check)
+Mutation in /tmp/delta-accept-c6/src/core/runtime.mbt (alloc_eval_scope):
+  Secretly appended Effect's eval_scope to owner_scope.children while keeping slot.parent = None.
+Command: moon test --target native -p fluxionlab/delta/core
+Output:
+[fluxionlab/delta] test core/core_wbtest.mbt:1811 ("wb: autorun single-owner eval_scope, dispose disarm, and scheduled re-dirty") failed: src/core/core_wbtest.mbt:106:9-106:58@fluxionlab/delta FAILED: `None != Some({ index: 0, gen: 1 })`
+[fluxionlab/delta] test core/core_wbtest.mbt:1953 ("wb: R-04 dynamic reconnect diamond, nested autorun, once self-dispose, and batch rewrite") failed: src/core/core_wbtest.mbt:106:9-106:58@fluxionlab/delta FAILED: `None != Some({ index: 4, gen: 1 })`
+Total tests: 55, passed: 53, failed: 2.
+(Restored src/core/runtime.mbt cleanly after verification.)
+
+## 4. Independent Adversarial Tests on Clean Clone (/tmp/delta-accept-c6/src/core/adv_c6_wbtest.mbt)
+Command: moon test --target native -p fluxionlab/delta/core
+Result: Total tests: 63, passed: 58, failed: 5 (3 adversarial suites E/F/G passed; 5 suites A/B/C/D/H failed on unified root cause DEF-07).
+
+Passed adversarial suites:
+- adv c6 E: once edge cases (nested in autorun, immediate true with child scopes/computeds/autoruns, self-dispose before returning true, batch transient true reverted to false) -> PASSED
+- adv c6 F: on_change sibling disposal during callback, batch creation after earlier write vs subsequent write, scope teardown disarm -> PASSED
+- adv c6 G: late autorun in batch reading stale Computed converges, interleaved errors across batch+untrack+with_scope restore all stacks, Q-02 manual effect + QueueScheduler::clear() re-enqueues -> PASSED
+
+Failed adversarial suites (reproducing DEF-07):
+1. adv c6 A: flush triggered during autorun/Computed initial run must not leak tracking into outer frame
+   FAILED: src/core/adv_c6_wbtest.mbt:48:5-48:33@fluxionlab/delta FAILED: `2 != 1`
+   (Outer autorun reading only `a` calls `b.set(20)` on initial run while `flushing == false`; downstream `on_change(b)` reads `c.get()` and `Computed(b)::on_cleanup` reads `d.get()`, both leaking as ghost dependencies onto outer autorun so `c.set(200)` / `d.set(2000)` spuriously re-run outer.)
+
+2. adv c6 B: flush triggered inside unrelated OwnerScope must not capture downstream nodes or cleanups
+   FAILED: src/core/adv_c6_wbtest.mbt:80:3-80:39@fluxionlab/delta FAILED: `true` is not false
+   (Triggering `trigger.set(2)` inside short-lived unrelated `scope_b.with_scope(...)` invokes downstream `on_change` registered in `scope_a`; nodes and `rt.on_cleanup` created inside `on_change` are hijacked by `scope_b` and prematurely disposed/fired when `scope_b.dispose()` runs.)
+
+3. adv c6 C: disposing another scope inside autorun must not leak cleanup reads or on_cleanup into caller
+   FAILED: src/core/adv_c6_wbtest.mbt:117:3-117:25@fluxionlab/delta FAILED: `2 != 1`
+   (Calling `other.dispose()` inside an autorun runs `other.on_cleanup` without isolating `tracking_stack`/`scope_stack`; `c.get()` inside `other.on_cleanup` leaks as a ghost dependency onto caller autorun, and `rt.on_cleanup` attaches to caller's `eval_scope`.)
+
+4. adv c6 D: QueueScheduler::flush called inside autorun or OwnerScope must not leak tracking or ownership
+   FAILED: src/core/adv_c6_wbtest.mbt:158:3-158:31@fluxionlab/delta FAILED: `2 != 1`
+   (Calling `q.flush()` inside an autorun invokes `run_scheduled_effect` for a scheduled manual effect reading `c.get()` and creating an Atom/`on_cleanup`, leaking `c` as a ghost dependency onto outer autorun and hijacking ownership.)
+
+5. adv c6 H: dynamic pull of upstream Computed whose on_cleanup reads unrelated atom must not leak into caller
+   FAILED: src/core/adv_c6_wbtest.mbt:442:5-442:29@fluxionlab/delta FAILED: `3 != 2`
+   (Computed `c` dynamically pulls dirty upstream Computed `b` mid-wave; `eval_computed(b)` runs `dispose_scope(b.old_eval_scope)` while `c` is still top of `tracking_stack`/`scope_stack`, leaking `unrelated.get()` read inside `b`'s `on_cleanup` as a ghost dependency onto `c`.)
+
+Temporary clone /tmp/delta-accept-c6 removed after evidence capture.

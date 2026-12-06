@@ -1,0 +1,55 @@
+=== c=10 Independent Acceptance & Final Verification Evidence ===
+Checkpoint commit: 569620f43bc96dafa6fba1c572bf30f006284a37 (569620f)
+Clean clone path: /tmp/delta-accept-c10 (removed after verification)
+
+1. Directory Boundary Check (git diff --name-only origin/main..569620f):
+- src/core/atom.mbt
+- src/core/computed.mbt
+- src/core/computed_test.mbt
+- src/core/core_test.mbt
+- src/core/core_wbtest.mbt
+- src/core/diagnostics.mbt
+- src/core/effect.mbt
+- src/core/effect_test.mbt
+- src/core/ids.mbt
+- src/core/moon.pkg
+- src/core/pkg.generated.mbti
+- src/core/runtime.mbt
+- src/core/scheduler.mbt
+- src/core/scope.mbt
+- src/core/spec_alignment_test.mbt
+- src/core/stress_test.mbt
+Result: PASS (16 files, strictly within src/core/; 0 edits outside src/core/; /Users/camus/Work/axii/data0 strictly untouched).
+
+2. Clean Clone Six-Stage CI Gate (bash scripts/ci.sh at 569620f):
+- [1/6] moon fmt --check: PASS
+- [2/6] moon info & git diff --exit-code -- '*.mbti': PASS (zero drift)
+- [3/6] moon check --deny-warn (native, js, wasm-gc): PASS (zero warnings)
+- [4/6] moon test --target native:  Total tests: 86, passed: 86, failed: 0.
+- [5/6] moon test --target js:      Total tests: 86, passed: 86, failed: 0.
+- [6/6] moon test --target wasm-gc: Total tests: 86, passed: 86, failed: 0.
+Result: PASS (72 existing tests zero-regression + 14 new M-03 tests green across all 3 targets).
+
+3. Independent Adversarial Verification on Clean Clone (6 new whitebox tests adv c10 1..6):
+- adv c10 1: Run-1 self-mutation with branch pruning reconciles edges -> PASS
+- adv c10 2: Run-1 self-mutation followed by owner dispose aborts pending rerun cleanly -> PASS
+- adv c10 3: autorun inside batch with Run-1 self-mutation + QueueScheduler cleanup+body dual writes -> PASS
+- adv c10 4: Run-1 self-mutation with downstream Computed and mutating sibling autorun -> PASS
+- adv c10 5: Run-1 nested autorun + self-mutation disposes old inner cleanly with zero zombie on subsequent writes -> PASS
+- adv c10 6: 200+ live dynamic nested nodes stress (120 Computeds + 80 Effects) + full Arena reconciliation -> PASS
+Three-backend run with adversarial tests:
+- native:  Total tests: 92, passed: 92, failed: 0.
+- js:      Total tests: 92, passed: 92, failed: 0.
+- wasm-gc: Total tests: 92, passed: 92, failed: 0.
+Temporary test file and /tmp/delta-accept-c10 removed after verification.
+
+4. Read-Only Spec Alignment Audit (/Users/camus/Work/axii/data0/__tests__/):
+- atom.spec.ts: 11 total (8 sync core covered in core_test.mbt / core_wbtest.mbt / spec_alignment_test.mbt; 3 JS Proxy/Symbol.toPrimitive out-of-scope per D-03 & Task value judgment).
+- computed.spec.ts: 12 total (all 12 covered in computed_test.mbt / effect_test.mbt / spec_alignment_test.mbt / core_wbtest.mbt).
+- common.spec.ts: 10 total (6 sync core covered; 4 out-of-scope: oncePromise async, onChange on RxList/RxMap/RxSet for Q-02/Q-03).
+
+5. Final Contract & Requirements Sign-off (C-01, C-02, R-01..R-07, R-03 risk retirement):
+- C-01 & R-01/R-02/R-03(risk): #valtype generational handles, cycle-free Arena SlotMap, single-owner eval_scope, 25-round SlotMap recycling with stale-handle rejection, >=100 (144 blackbox / 120 whitebox / 200 adversarial) dynamic nested nodes zero-residue after root.dispose() -> PASS.
+- C-02 & R-03/R-04/R-05/R-06: Full sync reactive primitives (with c1-approved Atom::from_lazy) + Q-02 low-level hooks -> PASS.
+- R-07 & .mbti hygiene: pkg.generated.mbti (176 lines) exposes only designed public APIs with zero internal slot/state leaks; src/ diff strictly limited to src/core/ -> PASS.
+- Conclusion: 已完成 (M-01..M-03 all 已完成, R-01..R-05 all 已退休).

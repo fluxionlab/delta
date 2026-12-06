@@ -1,0 +1,64 @@
+# M-02-S1 Verification Evidence (cycle-3)
+
+Checkpoint commit: 2ce5e730c8f7c32f77d1e36f07e5ea4b0cfe7cc6 (2ce5e73)
+
+## 1. Directory boundary check
+Command: `git diff --name-only origin/main -- src/`
+```text
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+```
+
+## 2. Full CI gate run (post-commit)
+Command: `bash scripts/ci.sh`
+Exit code: 0
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 15 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 33, passed: 33, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 33, passed: 33, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 33, passed: 33, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 3. Negative self-checks (mutation tests before final commit)
+
+### Mutation 1: Disable early cutoff in `Runtime::process_wave_computed`
+Changed `if changed` to `if true || changed` when propagating `Dirty` to sync wave children (`src/core/runtime.mbt`).
+Command: `moon test --target native`
+Result: Exit code 2 (`Total tests: 33, passed: 31, failed: 2`):
+```text
+[fluxionlab/delta] test core/computed_test.mbt:368 ("computed early cutoff with default Eq, custom eq, and diamond skip") failed: src/core/computed_test.mbt:410:5-410:34@fluxionlab/delta FAILED: `2 != 1`
+[fluxionlab/delta] test core/core_wbtest.mbt:994 ("wb: mid-wave downstream disposal and dynamic pull with early cutoff") failed: src/core/core_wbtest.mbt:1031:5-1031:29@fluxionlab/delta FAILED: `2 != 1`
+```
+Restored immediately.
+
+### Mutation 2: Disable dynamic stale-edge pruning in `Runtime::commit_computed_deps`
+Disabled `remove_edge` call for stale deps no longer in `new_deps` (`src/core/runtime.mbt`).
+Command: `moon test --target native`
+Result: Exit code 2 (`Total tests: 33, passed: 30, failed: 3`):
+```text
+[fluxionlab/delta] test core/computed_test.mbt:90 ("computed dynamic branch pruning drops active_edges and stops old dep triggers") failed: src/core/computed_test.mbt:123:5-123:48@fluxionlab/delta FAILED: `4 != 2`
+[fluxionlab/delta] test core/computed_test.mbt:261 ("computed dynamic rewiring diamond pulls dirty/check upstream glitch-free") failed: src/core/computed_test.mbt:359:5-359:31@fluxionlab/delta FAILED: `43 != 10`
+[fluxionlab/delta] test core/core_wbtest.mbt:804 ("wb: computed dynamic branch pruning and diagnostics reconciliation") failed: src/core/core_wbtest.mbt:837:5-837:48@fluxionlab/delta FAILED: `3 != 2`
+```
+Restored immediately and re-ran full `bash scripts/ci.sh` (33/33 passed on all 3 targets).

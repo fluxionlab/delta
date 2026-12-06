@@ -1,0 +1,47 @@
+# M-01-S1 Verification Evidence (cycle-2)
+
+Checkpoint commit: 4a95d7cae578df8851f406217bfab632948b9d6f (4a95d7c)
+
+## 1. Directory boundary check
+Command: `git diff --name-only origin/main -- src/`
+```text
+src/core/atom.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scope.mbt
+```
+
+## 2. Full CI gate run (post-commit)
+Command: `bash scripts/ci.sh`
+Exit code: 0
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 16, passed: 16, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 16, passed: 16, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 16, passed: 16, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 3. Negative self-check (mutation test before final commit)
+Temporarily commented out `self.active_edges -= 1` inside `Runtime::dispose_signal` (`src/core/runtime.mbt:387`) and ran `moon test --target native`.
+Result: Exit code 2 (`Total tests: 16, passed: 14, failed: 2`):
+```text
+[fluxionlab/delta] test core/core_wbtest.mbt:426 ("wb: signal dispose detaches subscriber and effect dispose detaches signal") failed: src/core/core_wbtest.mbt:442:3-442:46@fluxionlab/delta FAILED: `2 != 1`
+[fluxionlab/delta] test core/core_wbtest.mbt:646 ("wb: atom self-disposal inside update and from_lazy inner tracking") failed: src/core/core_wbtest.mbt:669:3-669:46@fluxionlab/delta FAILED: `1 != 0`
+```
+Restored line immediately and re-ran full `bash scripts/ci.sh` (all 16/16 passed on all 3 targets).

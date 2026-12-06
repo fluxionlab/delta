@@ -1,0 +1,78 @@
+=== c=5 Independent Verification Report ===
+Checkpoint: 68ff34ef93ed0ddb67d9c2a6bded715f5133ed51 (68ff34e)
+Clean clone: /tmp/delta-accept-c5 (created via git clone --shared, detached at 68ff34e, removed after verification)
+
+--- 1. Directory Boundary Check ---
+$ git diff --name-only origin/main..68ff34ef93ed0ddb67d9c2a6bded715f5133ed51 -- src/
+src/core/atom.mbt
+src/core/computed.mbt
+src/core/computed_test.mbt
+src/core/core_test.mbt
+src/core/core_wbtest.mbt
+src/core/diagnostics.mbt
+src/core/ids.mbt
+src/core/moon.pkg
+src/core/pkg.generated.mbti
+src/core/runtime.mbt
+src/core/scheduler.mbt
+src/core/scope.mbt
+Result: PASS (only src/core/ modified under src/)
+
+--- 2. Full CI Gate on Clean Clone (bash scripts/ci.sh) ---
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 15 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 4 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+Finished. moon: ran 5 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 43, passed: 43, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 43, passed: 43, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 43, passed: 43, failed: 0.
+==> All delta CI gates passed.
+Result: PASS (exit 0)
+
+--- 3. Independent Structural Negative Check (DEF-05 eval_scope single-ownership) ---
+Mutation in /tmp/delta-accept-c5/src/core/runtime.mbt:
+  In Runtime::alloc_eval_scope, appended `id` to `owner_scope.children` (stealth second ownership path while preserving `slot.parent = None` and `slot.owner_signal = Some(owner_signal)`).
+$ moon test --target native
+Failed 9 whitebox tests inside assert_diagnostics_consistent(rt) (src/core/core_wbtest.mbt:115-116):
+  - wb: computed dynamic branch pruning and diagnostics reconciliation
+  - wb: computed wave propagation with early cutoff and whitebox effect subscribers
+  - wb: cycle detection error leaves runtime stacks and wave state clean
+  - wb: mid-wave downstream disposal and dynamic pull with early cutoff
+  - wb: DEF-01 mid-wave intermediate computed disposal preserves downstream and invariants
+  - wb: DEF-02 QueueScheduler clear resets scheduling state across slot reuse
+  - wb: DEF-03 acyclic dynamic direction reversal keeps eval_stack and diagnostics clean
+  - wb: DEF-04 scheduled computed re-dirtied during flush converges and stays consistent
+  - wb: DEF-05 scope dispose never resurrects owned computeds across cleanups
+Total tests: 43, passed: 34, failed: 9.
+Result: PASS (machine-checked structural invariant rejects stealth second ownership path)
+
+--- 4. Independent Adversarial Tests on Clean Clone (68ff34e) ---
+Added temporary src/core/c5_adv_wbtest.mbt (3 compound test suites covering 9 extra scenarios):
+1) "adv c5: DEF-04 combined on_cleanup + getter upstream writes, SyncScheduler, clear in cleanup"
+   - 3a: QueueScheduler on_cleanup writes a=3 AND getter writes a=4 in same flush -> PASS (c=40)
+   - 3b: Chain c1(q) -> c2(q) -> sync_down, c1 getter writes shared upstream -> PASS (c1=6, c2=9, sync_down=90)
+   - 3c: SyncScheduler getter writes own upstream with sync downstream -> PASS (sc=30, sd=31)
+   - 3d: QueueScheduler on_cleanup calls q.clear() and writes upstream -> PASS (cd1=30, cd2=103)
+   - 3e: Custom Scheduler (default epoch) with on_cleanup + getter writes -> PASS (ce=400)
+   - 3f: QueueScheduler getter disposes owner scope and writes upstream -> PASS (cf dead, runs=2)
+   Result: PASS
+2) "adv c5: DEF-05 QueueScheduler dispose, external reader during teardown, and child_scope cleanup"
+   - 2b: QueueScheduler computed in disposing scope whose on_cleanup writes ext -> PASS (runs=1, cleanups=1)
+   - 2c+2d: External live Computed reads ext & disposing Computed while child_scope cleanup writes ext -> PASS (in_runs=1, in_cleanups=1, ext_c=50, diagnostics clean)
+   Result: PASS
+3) "adv c5: DEF-05 sibling cleanup creating computed while another disposing child is on scope_stack"
+   - Setup: parent -> {child1, child2}; execute `child1.with_scope(fn() { parent.dispose() })`;
+     child2.on_cleanup creates two Computeds (`sneaky1`, `sneaky2`) depending on `ext` whose cleanups write `ext`.
+   - Observed failure:
+     [fluxionlab/delta] test core/c5_adv_wbtest.mbt:278 failed: src/core/c5_adv_wbtest.mbt:317 FAILED: `3 != 1`
+   - Root cause (DEF-06): Runtime added `is_signal_active` and `is_effect_active` (`alive && !disposing`) but omitted the symmetric `is_scope_active` (`is_scope_alive(id) && !scopes[id.index].disposing`) guard in `current_scope`, `active_owner_scope`, `alloc_scope`, `OwnerScope::on_cleanup`, and `TrackContext::on_cleanup`. Thus `child2.on_cleanup` attached newly created nodes onto `child1` (which was already `disposing = true`), and `dispose_scope(child1)` skipped `mark_subtree_disposing(child1)`, causing `sneaky1` to resurrect during `child1` teardown (`runs = 3`).
+   - Disposition: Logged as DEF-06 (blocking for milestone M-02); merged into adjacent step M-02-S2 (same open milestone M-02) per「步的大小」and Concept 8 since rework cost (~5 lines) << fixed acceptance cycle cost and M-02-S2 touches the same scope/effect disposal paths for `autorun`.
+
+Clean clone /tmp/delta-accept-c5 deleted after verification.
