@@ -1,0 +1,42 @@
+=== c=1 Independent Verification Evidence (M-01 / ce50d8b) ===
+
+[1] Clean clone checkout & full CI gate (bash scripts/ci.sh)
+- Clone path: /tmp/delta_c1_verify (cloned from /Users/camus/Work/fluxionlab/delta-list-operators, checked out ce50d8b, cleaned up after run)
+- [1/6] moon fmt --check: PASSED (0 diffs)
+- [2/6] moon info + git diff --exit-code -- '*.mbti': PASSED (0 drift)
+- [3/6] moon check --deny-warn (native/js/wasm-gc): PASSED (0 warnings, 0 errors)
+- [4/6] moon test --target native: Total tests: 208, passed: 208, failed: 0
+- [5/6] moon test --target js: Total tests: 208, passed: 208, failed: 0
+- [6/6] moon test --target wasm-gc: Total tests: 208, passed: 208, failed: 0
+
+[2] Directory boundary & read-only reference check
+- git diff --name-only origin/main...HEAD -- src/:
+  src/list_ops/filter.mbt
+  src/list_ops/filter_test.mbt
+  src/list_ops/helpers.mbt
+  src/list_ops/list_ops_wbtest.mbt
+  src/list_ops/map.mbt
+  src/list_ops/map_test.mbt
+  src/list_ops/moon.pkg
+  src/list_ops/pkg.generated.mbti
+- src/list_ops/moon.pkg imports strictly limited to: fluxionlab/delta/core, fluxionlab/delta/patch, fluxionlab/delta/list.
+- /Users/camus/Work/axii/data0: zero tracked modifications (baseline untracked .cursor/ and prompt/ only).
+- Remote sync: HEAD (da22a0c) == origin/delta-list-operators (da22a0c), including code checkpoint ce50d8b.
+
+[3] Independent adversarial tests (in clean clone /tmp/delta_c1_verify, 6 additional tests across 3 targets)
+- Block swap/reposition (limit=2) on map_with_index (moved-only index count +4/+5) & filter (0 pred calls, exact induced reorder): PASSED
+- Filter out-of-order creation_seq parity flip after unshift_all: PASSED
+- QueueScheduler Order B atom flipping deleted slot (both inside rt.batch and outside rt.batch) in filter & map: PASSED
+- Creating map / map(skip_item_effect=true) / map_with_index / filter inside outer autorun (zero outer dep leak): PASSED
+- map re-evaluation disposing old child Computed + empty/already-disposed source handling: PASSED
+- map & filter in_initial_compute re-entrant atom mutation: PASSED
+- Result: Total tests: 25, passed: 25, failed: 0 on native, js, and wasm-gc (all RetainedDiagnostics::is_clean() == true).
+
+[4] Worker mutation self-check audit
+- Verified docs/delta-list-operators/evidence/cycle-1/mutation_self_check.txt: 3 real code mutations (map Splice fallback -> 8/19 failed, filter skip item_scope.dispose -> 3/19 failed, map_with_index Reorder skip index_atom.set -> 5/19 failed) all rejected by test suite and restored green.
+
+[5] Verdict
+- M-01: 已完成 (R-03: 已退休)
+- Blocking defects: 0
+- Verification gaps: 0
+- Next step: M-02-S1 (progress redefined to "M-02 算子剩余数(down): 3")

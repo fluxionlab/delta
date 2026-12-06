@@ -1,0 +1,33 @@
+=== Code Checkpoint ===
+6de21768b48785a2f1076e47233752c4e27ec7db
+
+=== bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+==> [4/6] Running test suite on native backend...
+Total tests: 225, passed: 225, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 225, passed: 225, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 225, passed: 225, failed: 0.
+==> All delta CI gates passed.
+
+=== git diff --name-only origin/main...HEAD -- src/ ===
+src/list_ops/concat.mbt
+src/list_ops/concat_test.mbt
+src/list_ops/filter.mbt
+src/list_ops/filter_test.mbt
+src/list_ops/helpers.mbt
+src/list_ops/list_ops_wbtest.mbt
+src/list_ops/map.mbt
+src/list_ops/map_test.mbt
+src/list_ops/moon.pkg
+src/list_ops/pkg.generated.mbti
+src/list_ops/slice.mbt
+src/list_ops/slice_test.mbt
+src/list_ops/to_sorted.mbt
+src/list_ops/to_sorted_test.mbt
+
+=== data0 tracked diff (git -C /Users/camus/Work/axii/data0 diff --stat) ===
+(empty means 0 tracked changes)

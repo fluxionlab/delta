@@ -139,3 +139,67 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `5 分钟`（续接审计加固、补测、变异自查、全量 CI 与提交推送）。
 - **下一步**：交由主 agent 派发 `c=1` 验收者独立核验 `M-01`。
+
+### c1 · 主 agent（派发 `c=1` 验收者）
+- **核对**：`M-01-S1` 工作者已留下检查点提交 `ce50d8b` 与文档证据提交 `da22a0c`（均已推送至 `origin delta-list-operators`，工作树干净，`src/` 改动仅含 `src/list_ops/` 下 8 个文件），并在验收记录写明完整「工作者提案」，`M-01` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+---
+
+## c1 · 验收者（`M-01` 独立复验与对抗审查）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（圈 `c=1`，新起独立会话）
+- **结论**：**接受**——`M-01` 标为 `已完成`，`R-03` 标为 `已退休`（`milestones: 1/4`、`risks: 3/6`）；进度量先记录 `未完成里程碑数(down)` 实测值 `3` 后切换至 `M-02 算子剩余数(down): 3`；`cycle` 推进至 `1/6`，`next-step` 设为 `M-02-S1`。
+- **上一轮预期核对**（核对 `d1` 独立评审写下的 `M-01-S1` 预期）：
+  - **预期 1（三后端 `bash scripts/ci.sh` 在干净克隆零警告全绿且测试总数较基线 `189` 显著增加，覆盖 5 类 `ListPatch`、100 项 `push` +1 计数与 `RetainedDiagnostics::is_clean()`）**：**命中**——在 `/tmp/delta_c1_verify` 检出代码检查点 `ce50d8b` 运行 `bash scripts/ci.sh` 六段全绿，三后端均 `208/208 passed`（+19 项），零警告，`.mbti` 零漂移（证据：`docs/delta-list-operators/evidence/cycle-1/accept_c1.txt`）。
+  - **预期 2（`git diff --name-only origin/main...HEAD -- src/` 仅含 `src/list_ops/` 且 `/Users/camus/Work/axii/data0` 零修改）**：**命中**——`src/` 仅 8 个 `src/list_ops/*` 文件，`moon.pkg` 仅导入 `core`/`patch`/`list`；`/Users/camus/Work/axii/data0` 零跟踪修改。
+  - **预期 3（检查点推送至 `origin delta-list-operators`、验收记录含完整「工作者提案」、`M-01` 标 `待审`）**：**命中**——`HEAD` (`da22a0c`) 与 `origin/delta-list-operators` 一致（含代码检查点 `ce50d8b`），提案与 3 组变异自查证据齐全。
+- **独立对抗审查与估算核对**：
+  - 在干净克隆上补充 6 项独立对抗测试（块级 `swap`/`reposition` `limit=2` 移动计数与 `filter` 诱导重排、`unshift_all` 后乱序 `creation_seq` 奇偶批量翻转、`QueueScheduler` Order B 在 `batch` 内外翻转被删槽位、外层 `autorun` 内创建 4 类算子零依赖泄漏、`map` 重算自动销毁旧子 `Computed` 及已销毁源、`in_initial_compute` 重入变更），三后端均 `25/25 passed` 且 `RetainedDiagnostics::is_clean() == true`，无实现缺陷与验证缺口。
+  - **估算复核**（对照设计第 7 节 `M-01` 核对点）：`M-01` 首圈一次收敛、零缺陷（验收约 `5 分钟`），当前进度与 `C = 6` 估算完全吻合，维持 `C = 6`。
+  - **进度换量理由**：`M-01` 已完成，按设计第 6 节将进度量由 `未完成里程碑数(down)`（实测 `4 -> 3`）换量为 `M-02 算子剩余数(down)`（实测初值 `3`：`to_sorted`、`slice`、`concat`/`concat_all` 均未建立），以直接反映 `M-02` 剩余工作。
+- **本轮预期与预计投入**：
+  - 预期 1：`M-02-S1` 交付后，`bash scripts/ci.sh` 在代码检查点干净克隆上三后端零警告全绿，测试数较 `208` 显著增加且覆盖 `to_sorted`（100 项 `push` `compare` $\le 8$、相等键 `Reorder` 稳定性）、`slice`（正负/省略/越界/`Int32` 极值、窗口外 0 写、窗口内 `Reorder` 透传、单批多 Patch）与 `concat`/`concat_all`（多源、空源、同源重复 `concat(a, [a])`、5 类 `ListPatch`）及零残留。
+  - 预期 2：`git diff --name-only origin/main...HEAD -- src/` 仅含 `src/list_ops/` 且 `/Users/camus/Work/axii/data0` 零修改。
+  - 预期 3：检查点推送至 `origin delta-list-operators`，`evidence/cycle-2/` 含测试与变异自查证据，验收记录含完整「工作者提案」且 `M-02` 标 `待审`。
+  - 预计投入：工作者 `M-02-S1` 约 `10–15 分钟` + 验收者 `c=2` 约 `5–7 分钟`（费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 独立复验与对抗测试证据：`docs/delta-list-operators/evidence/cycle-1/accept_c1.txt`
+  - 状态头与里程碑/风险更新：`docs/delta-list-operators/delta-list-operators.md`
+  - 下一圈验收交接：`docs/delta-list-operators/delta-list-operators-acceptance.md`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `5 分钟`。
+- **下一步**：交由主 agent 派发新工作者执行 `M-02-S1`。
+
+### c1 -> c2 · 主 agent（处理 `c=1` 验收结论并派发 `M-02-S1` 工作者）
+- **验收结论摘要**：`接受`（3/3 预期命中，6 项独立对抗测试三后端 `25/25 passed` 零缺陷零残留；`M-01` 标为 `已完成`，`milestones: 1/4`，`R-03` 退休，`risks: 3/6`，`cycle: 1/6`，`current-milestone: M-02`，`progress: M-02 算子剩余数(down): 4, 3 || 3`，`next-step: M-02-S1`）。
+- **状态核对**：状态头 `next-step: M-02-S1` 与验收记录「下一步要达成的结果」一致。
+- **派发对象**：工作者（`M-02-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+---
+
+## c2 · 工作者（`M-02-S1`：`to_sorted`、`slice`、`concat`、`concat_all` 实现与自查）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（步 `M-02-S1`，新起独立会话）
+- **结论**：完成 `M-02-S1` 实现、白盒/黑盒契约测试、5 组真实代码变异自查与全量六段 CI 门禁，提交代码检查点 `6de2176` 与文档证据并推送至 `origin delta-list-operators`，将 `M-02` 标为 `待审`（正式完成与 `R-04` 退休待 `c=2` 验收者独立判定）。
+- **上一轮预期核对**（自查对照 `c=1` 验收记录写下的 `M-02-S1` 预期）：
+  - 预期 1（三后端 `bash scripts/ci.sh` 全绿、覆盖 `to_sorted`/`slice`/`concat`/`concat_all` 不变量与零残留）：自查命中——三后端均 `225/225 passed`（+17 项），零警告，`.mbti` 零漂移（证据：`docs/delta-list-operators/evidence/cycle-2/ci_and_boundary.txt`）。
+  - 预期 2（`src/` 仅改 `src/list_ops/`、`data0` 零修改）：自查命中（证据：`docs/delta-list-operators/evidence/cycle-2/ci_and_boundary.txt`）。
+  - 预期 3（推送检查点、证据齐全、提案完整、`M-02` 标 `待审`）：自查命中。
+- **本轮预期与预计投入**：由 `c=2` 验收者复核并写下一圈预期；本步无新增决定。
+- **做法偏离**：无。
+- **证据位置**：
+  - 代码检查点：`6de2176`（`src/list_ops/{to_sorted,slice,concat}.mbt`、`*_test.mbt`、`list_ops_wbtest.mbt`、`pkg.generated.mbti`）
+  - CI 与目录边界证据：`docs/delta-list-operators/evidence/cycle-2/ci_and_boundary.txt`
+  - 5 组真实代码变异自查证据：`docs/delta-list-operators/evidence/cycle-2/mutation_self_check.txt`
+  - 工作者提案：`docs/delta-list-operators/delta-list-operators-acceptance.md`（「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `12 分钟`。
+- **下一步**：交由主 agent 派发 `c=2` 验收者独立核验 `M-02`。

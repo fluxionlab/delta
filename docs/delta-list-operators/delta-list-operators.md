@@ -1,13 +1,13 @@
 ```text
 status: 实现中
 design-round: 1/3
-cycle: 0/6
-current-milestone: M-01
-milestones: 0/4
-risks: 2/6
-progress: 未完成里程碑数(down): 4
+cycle: 1/6
+current-milestone: M-02
+milestones: 1/4
+risks: 3/6
+progress: M-02 算子剩余数(down): 4, 3 || 3
 reentries: 0
-next-step: M-01-S1
+next-step: M-02-S1
 ```
 
 # 设计文档：`delta-list-operators`（RxList 增量高阶与标量派生算子 `src/list_ops`）
@@ -133,7 +133,7 @@ next-step: M-01-S1
 |---|---|---|---|---|
 | **R-01** | MoonBit 1.0 下 `src/list_ops/` 全部 14 项规划公开符号与参数标签在三后端 `moon check --deny-warn` 是否存在保留字或告警冲突 | D-01 | **立项期义务**：在干净临时克隆运行全符号三后端 `--deny-warn` 编译探针（已证实 0 warnings / 0 errors，证据：`evidence/d0/d0_experiments.txt`） | `已退休` |
 | **R-02** | `find_index` 候选 `autorun` 直接挂靠 `eval_scope`（深度 `d+3`）能否在同步写入及同批 `list.push + atom.set` 并发写入下保证全部候选先于 `main_effect`（深度 `d+4`）触发并按升序短路、销毁零残留 | D-06 | **立项期义务**：在真实 `src/core` + `src/patch` + `src/list` 三后端运行合批短路探针（已证实 `runs == 6`、`apply_calls == 2`、`is_clean() == true`；若失败的分支为在 `eval_scope` 之上引入独立调度缓冲层；证据：`evidence/d0/d0_experiments.txt`） | `已退休` |
-| **R-03** | `map`/`map_with_index` 与 `filter` 在单批复合 `Splice`+`Reorder`+外部/元素内部 `Atom` 并发更新、`pause_collect_child` 脱离、`QueueScheduler` 及销毁时，是否存在项重算索引错位、重复 `on_cleanup` 或 Arena 残留 | D-02, D-03 | **M-01 消除**：在 `src/list_ops/` 建立覆盖 5 类 `ListPatch`、同批复合变更、100 项 `push` 计数 +1、`skip_item_effect` 零 Effect 白盒断言、`ReorderInfo` 级联透传、动态谓词翻转及 `RetainedDiagnostics::is_clean()` 的白盒与黑盒对抗测试 | `开放` |
+| **R-03** | `map`/`map_with_index` 与 `filter` 在单批复合 `Splice`+`Reorder`+外部/元素内部 `Atom` 并发更新、`pause_collect_child` 脱离、`QueueScheduler` 及销毁时，是否存在项重算索引错位、重复 `on_cleanup` 或 Arena 残留 | D-02, D-03 | **M-01 消除**：在 `src/list_ops/` 建立覆盖 5 类 `ListPatch`、同批复合变更、100 项 `push` 计数 +1、`skip_item_effect` 零 Effect 白盒断言、`ReorderInfo` 级联透传、动态谓词翻转及 `RetainedDiagnostics::is_clean()` 的白盒与黑盒对抗测试（`c=1` 干净克隆三后端全绿与 6 项独立对抗测试验证退休，证据：`evidence/cycle-1/accept_c1.txt`） | `已退休` |
 | **R-04** | `to_sorted`/`slice`/`concat` 在 `Int32` 极端起止索引（`Int32::min`/`Int32::max`）、负索引滑窗、相等键 `Reorder`、多源同批变更及同源重复拼接 `concat(a, [a])` 下是否存在索引回绕、错位或伪全量重建 | D-04, D-05 | **M-02 消除**：在 `src/list_ops/` 建立覆盖全部极端索引、100 项 `to_sorted` 二分查找比较次数 $\le 8$、`slice` 窗口外 0 写与窗口内重排透传、`concat(a, [a])` 与销毁零残留的契约测试 | `开放` |
 | **R-05** | `reduce_to_atom` 与 `find_index`/`find`/`some`/`every` 在单批混合 `Splice`+`SetAt`+`Reorder`+候选脏信号、`SetAt` 替换同索引命中项、`Clear` 后再追加及提前销毁输出 `Atom` 下是否存在错位或候选 Effect 泄漏 | D-06 | **M-03 消除**：在 `src/list_ops/` 建立覆盖全部 5 类 `ListPatch` 与候选并发组合、100 项 `reduce_to_atom` 追加 +1 调用、`find_index` 逐条调用次数对齐及销毁零残留的白盒与黑盒测试 | `开放` |
 | **R-06** | 并行分支合入最新 `origin/main` 时是否存在潜在冲突、全算子级联 ≥100 项动态流水线压测是否零残留以及 `origin/main` 干净克隆全量门禁是否一次全绿 | D-01..D-06 | **M-04 消除**：完成 `rxList.spec.ts` 逐条对照与 ≥100 项全算子级联压测，执行 `git merge origin/main`、本地 `bash scripts/ci.sh` 全绿、`gh pr create --fill` + `gh pr merge --merge`，并由验收者在 `origin/main` 干净克隆独立运行 `bash scripts/ci.sh` 核验 | `开放` |
@@ -173,8 +173,8 @@ next-step: M-01-S1
 
 | 里程碑 | 状态 | 前置 | 覆盖要求 | 退休风险 | 进度量 | 估算圈数 |
 |---|---|---|---|---|---|---|
-| **M-01**（竖切：`src/list_ops/` 包建立 + `map`、`map_with_index`、`filter`） | `待审` | 无 | R-01, R-02, R-07(部分), R-08(边界) | R-03 | `未完成里程碑数(down)`（初值 4） | 1–2 圈 |
-| **M-02**（`to_sorted`、`slice`、`concat`、`concat_all`） | `开放` | M-01 | R-03, R-04, R-07(部分), R-08(边界) | R-04 | `M-02 算子剩余数(down)`（初值 3） | 1–2 圈 |
+| **M-01**（竖切：`src/list_ops/` 包建立 + `map`、`map_with_index`、`filter`） | `已完成` | 无 | R-01, R-02, R-07(部分), R-08(边界) | R-03 | `未完成里程碑数(down)`（初值 4） | 1–2 圈 |
+| **M-02**（`to_sorted`、`slice`、`concat`、`concat_all`） | `待审` | M-01 | R-03, R-04, R-07(部分), R-08(边界) | R-04 | `M-02 算子剩余数(down)`（初值 3） | 1–2 圈 |
 | **M-03**（标量 `Atom` 算子：`reduce_to_atom`、`find_index`、`find`、`some`、`every`） | `开放` | M-02 | R-05, R-06, R-07(部分), R-08(边界) | R-05 | `M-03 算子族剩余数(down)`（初值 2） | 1–2 圈 |
 | **M-04**（`rxList.spec.ts` 全量对齐、≥100 项级联压测与 PR 合入 `main` 核验） | `开放` | M-03 | R-07(全量), R-08(合入 `main`) | R-06 | `M-04 清单项剩余数(down)`（初值 4） | 1 圈 |
 
