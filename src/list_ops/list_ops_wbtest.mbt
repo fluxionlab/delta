@@ -1,0 +1,135 @@
+///|
+test "wb: splice_array handles empty, append, grow, shrink, equal replace, and clear" {
+  let arr : Array[Int32] = [1, 2, 3]
+  splice_array(arr, 1, 0, [])
+  assert_eq(arr, [1, 2, 3])
+
+  // Pure tail append fast path
+  splice_array(arr, 3, 0, [4, 5])
+  assert_eq(arr, [1, 2, 3, 4, 5])
+
+  // Grow in middle
+  splice_array(arr, 2, 1, [30, 31, 32])
+  assert_eq(arr, [1, 2, 30, 31, 32, 4, 5])
+
+  // Equal-size replace
+  splice_array(arr, 1, 2, [20, 21])
+  assert_eq(arr, [1, 20, 21, 31, 32, 4, 5])
+
+  // Shrink at head
+  splice_array(arr, 0, 3, [9])
+  assert_eq(arr, [9, 31, 32, 4, 5])
+
+  // Shrink to empty
+  splice_array(arr, 0, 5, [])
+  assert_eq(arr, [])
+}
+
+///|
+test "wb: map skip_item_effect=true allocates zero per-item effects while retaining item_scope cleanup" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let cleanups : Array[Int32] = []
+  let items : Array[Int32] = []
+  for i = 0; i < 50; i = i + 1 {
+    items.push(i)
+  }
+  let src = root.with_scope(fn() { @list.RxList::new(rt, items) })
+  let base_effects = rt.diagnostics().active_effects
+  assert_eq(base_effects, 0)
+
+  let mapped = root.with_scope(fn() {
+    map(src, skip_item_effect=true, fn(item) {
+      rt.on_cleanup(fn() { cleanups.push(item) })
+      item * 2
+    })
+  })
+  assert_eq(mapped.peek_length(), 50)
+  // Only the single PatchableComputed driver effect of RxList::derived exists (zero per-item effects)
+  assert_eq(rt.diagnostics().active_effects, 1)
+
+  // Mutate via push, splice, set, reorder, replace_data: active_effects stays 1
+  src.push(50)
+  assert_eq(rt.diagnostics().active_effects, 1)
+  ignore(src.splice(10, 5, inserted=[100, 101]))
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(cleanups, [10, 11, 12, 13, 14])
+
+  src.set(0, 999)
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(cleanups, [10, 11, 12, 13, 14, 0])
+
+  src.swap(0, 1)
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(cleanups.length(), 6)
+
+  src.clear()
+  assert_eq(mapped.peek_length(), 0)
+  assert_eq(rt.diagnostics().active_effects, 1)
+  // All 48 remaining items cleaned up
+  assert_eq(cleanups.length(), 54)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: map default vs skip_item_effect active effect counts drop strictly on removal" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let factor = root.with_scope(fn() { @core.Atom::new(rt, 2) })
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [1, 2, 3, 4]) })
+
+  let reactive_mapped = root.with_scope(fn() {
+    map(src, fn(item) { item * factor.get() })
+  })
+  // 1 driver effect + 4 per-item autorun effects
+  assert_eq(rt.diagnostics().active_effects, 5)
+  assert_eq(reactive_mapped.peek_array(), [2, 4, 6, 8])
+
+  ignore(src.splice(1, 2))
+  assert_eq(reactive_mapped.peek_array(), [2, 8])
+  // 1 driver effect + 2 remaining item effects
+  assert_eq(rt.diagnostics().active_effects, 3)
+
+  src.push(5)
+  assert_eq(reactive_mapped.peek_array(), [2, 8, 10])
+  assert_eq(rt.diagnostics().active_effects, 4)
+
+  src.clear()
+  assert_eq(reactive_mapped.peek_array(), [])
+  assert_eq(rt.diagnostics().active_effects, 1)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: filter active effect and scope counts release strictly on splice, set, clear, and dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let threshold = root.with_scope(fn() { @core.Atom::new(rt, 2) })
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [1, 2, 3, 4, 5]) })
+
+  let filtered = root.with_scope(fn() {
+    filter(src, fn(x) { x > threshold.get() })
+  })
+  // 1 driver effect + 5 per-item filter autorun effects
+  assert_eq(rt.diagnostics().active_effects, 6)
+  assert_eq(filtered.peek_array(), [3, 4, 5])
+
+  ignore(src.splice(0, 2))
+  assert_eq(rt.diagnostics().active_effects, 4)
+  assert_eq(filtered.peek_array(), [3, 4, 5])
+
+  src.set(0, 10)
+  assert_eq(rt.diagnostics().active_effects, 4)
+  assert_eq(filtered.peek_array(), [10, 4, 5])
+
+  src.clear()
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(filtered.peek_array(), [])
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

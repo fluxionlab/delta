@@ -1,0 +1,28 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/list_ops"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/patch",
+}
+
+// Values
+pub fn[T] filter(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @list.RxList[T]
+
+pub fn[T, U] map(@list.RxList[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> @list.RxList[U]
+
+pub fn[T, U] map_with_index(@list.RxList[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], MapContext) -> U) -> @list.RxList[U]
+
+// Errors
+
+// Types and methods
+pub struct MapContext {
+  // private fields
+}
+pub fn MapContext::on_cleanup(Self, () -> Unit) -> Unit
+pub fn MapContext::scope(Self) -> @core.OwnerScope
+
+// Type aliases
+
+// Traits
