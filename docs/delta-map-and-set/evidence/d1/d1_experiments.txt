@@ -1,0 +1,25 @@
+=== d1 Probe (B-01 / Revised D-05): moon check --deny-warn & moon test -v across native, js, wasm-gc ===
+--- target: native ---
+Finished. moon: ran 14 tasks, now up to date
+./_build/native/debug/test/d1_probe/d1_probe.whitebox_test.exe probe_wbtest.mbt:0-4
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:2 ("d1_exp1: B-01 exact diamond glitch eliminated for is_subset_of / is_superset_of / is_disjoint_from") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:54 ("d1_exp2: negative control proves old without_owner design reproduces B-01 glitch [true, false, true]") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:78 ("d1_exp3: symmetric derived diamond (u1.is_subset_of(u2)) & detached/paused pred on root-scoped derived u") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:129 ("d1_exp4: all 4 lifecycle modes zero-residue (early pred.dispose in OwnerScope, OwnerScope::dispose, without_owner, pause_collect_child)") ok
+Total tests: 4, passed: 4, failed: 0.
+--- target: js ---
+Finished. moon: ran 14 tasks, now up to date
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/d1_probe/d1_probe.whitebox_test.js probe_wbtest.mbt:0-4
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:2 ("d1_exp1: B-01 exact diamond glitch eliminated for is_subset_of / is_superset_of / is_disjoint_from") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:54 ("d1_exp2: negative control proves old without_owner design reproduces B-01 glitch [true, false, true]") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:78 ("d1_exp3: symmetric derived diamond (u1.is_subset_of(u2)) & detached/paused pred on root-scoped derived u") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:129 ("d1_exp4: all 4 lifecycle modes zero-residue (early pred.dispose in OwnerScope, OwnerScope::dispose, without_owner, pause_collect_child)") ok
+Total tests: 4, passed: 4, failed: 0.
+--- target: wasm-gc ---
+Finished. moon: ran 14 tasks, now up to date
+moonrun '--test-args=probe_wbtest.mbt:0-4' ./_build/wasm-gc/debug/test/d1_probe/d1_probe.whitebox_test.wasm --
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:2 ("d1_exp1: B-01 exact diamond glitch eliminated for is_subset_of / is_superset_of / is_disjoint_from") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:54 ("d1_exp2: negative control proves old without_owner design reproduces B-01 glitch [true, false, true]") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:78 ("d1_exp3: symmetric derived diamond (u1.is_subset_of(u2)) & detached/paused pred on root-scoped derived u") ok
+[fluxionlab/delta] test d1_probe/probe_wbtest.mbt:129 ("d1_exp4: all 4 lifecycle modes zero-residue (early pred.dispose in OwnerScope, OwnerScope::dispose, without_owner, pause_collect_child)") ok
+Total tests: 4, passed: 4, failed: 0.

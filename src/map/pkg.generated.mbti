@@ -1,0 +1,68 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/map"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/patch",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct RxMap[K, V] {
+  // private fields
+}
+pub fn[K : Hash + Eq, V] RxMap::clear(Self[K, V]) -> Unit
+pub fn[K : Hash + Eq, V] RxMap::delete(Self[K, V], K) -> Unit
+pub fn[K : Hash + Eq, V : Eq, P] RxMap::derived(@core.Runtime, compute~ : (@patch.PatchTrackContext[P], RxMapWriter[K, V]) -> Array[(K, V)], apply_patch~ : (@patch.PatchTrackContext[P], RxMapWriter[K, V], Array[P]) -> @patch.PatchApplyResult, scheduler? : &@core.Scheduler) -> Self[K, V]
+pub fn[K : Hash + Eq, V, P] RxMap::derived_with_eq(@core.Runtime, eq~ : (V, V) -> Bool, compute~ : (@patch.PatchTrackContext[P], RxMapWriter[K, V]) -> Array[(K, V)], apply_patch~ : (@patch.PatchTrackContext[P], RxMapWriter[K, V], Array[P]) -> @patch.PatchApplyResult, scheduler? : &@core.Scheduler) -> Self[K, V]
+pub fn[K, V] RxMap::dispose(Self[K, V]) -> Unit
+pub fn[K, V] RxMap::each(Self[K, V], (K, V) -> Unit) -> Unit
+pub fn[K : Hash + Eq, V : Eq] RxMap::empty(@core.Runtime) -> Self[K, V]
+pub fn[K : Hash + Eq, V] RxMap::empty_with_eq(@core.Runtime, (V, V) -> Bool) -> Self[K, V]
+pub fn[K : Hash + Eq, V] RxMap::entries(Self[K, V]) -> @list.RxList[(K, V)]
+pub fn[K, V] RxMap::force_recompute(Self[K, V]) -> Unit
+pub fn[K : Hash + Eq, V] RxMap::get(Self[K, V], K) -> V?
+pub fn[K : Hash + Eq, V] RxMap::has(Self[K, V], K) -> Bool
+pub fn[K, V] RxMap::is_alive(Self[K, V]) -> Bool
+pub fn[K, V] RxMap::is_readonly(Self[K, V]) -> Bool
+pub fn[K : Hash + Eq, V] RxMap::keys(Self[K, V]) -> @list.RxList[K]
+pub fn[K : Hash + Eq, V : Eq] RxMap::new(@core.Runtime, Array[(K, V)]) -> Self[K, V]
+pub fn[K : Hash + Eq, V] RxMap::new_with_eq(@core.Runtime, Array[(K, V)], (V, V) -> Bool) -> Self[K, V]
+pub fn[K, V] RxMap::on_change(Self[K, V], scheduler? : &@core.Scheduler, (Array[@patch.MapPatch[K, V]]) -> Unit) -> @patch.PatchSubscription
+pub fn[K, V] RxMap::patch_channel(Self[K, V]) -> @patch.PatchChannel[@patch.MapPatch[K, V]]
+pub fn[K, V] RxMap::peek_entries(Self[K, V]) -> Array[(K, V)]
+pub fn[K : Hash + Eq, V] RxMap::peek_get(Self[K, V], K) -> V?
+pub fn[K : Hash + Eq, V] RxMap::peek_has(Self[K, V], K) -> Bool
+pub fn[K, V] RxMap::peek_keys(Self[K, V]) -> Array[K]
+pub fn[K, V] RxMap::peek_size(Self[K, V]) -> Int32
+pub fn[K, V] RxMap::peek_values(Self[K, V]) -> Array[V]
+pub fn[K : Hash + Eq, V] RxMap::replace(Self[K, V], Array[(K, V)]) -> Unit
+pub fn[K, V] RxMap::runtime(Self[K, V]) -> @core.Runtime
+pub fn[K, V] RxMap::scope(Self[K, V]) -> @core.OwnerScope
+pub fn[K : Hash + Eq, V] RxMap::set(Self[K, V], K, V) -> Unit
+pub fn[K, V] RxMap::size(Self[K, V]) -> @core.Atom[Int32]
+pub fn[K, V] RxMap::to_array(Self[K, V]) -> Array[(K, V)]
+pub fn[K : Hash + Eq, V] RxMap::values(Self[K, V]) -> @list.RxList[V]
+
+pub struct RxMapWriter[K, V] {
+  // private fields
+}
+pub fn[K : Hash + Eq, V] RxMapWriter::clear(Self[K, V]) -> Unit
+pub fn[K : Hash + Eq, V] RxMapWriter::delete(Self[K, V], K) -> Unit
+pub fn[K, V] RxMapWriter::is_alive(Self[K, V]) -> Bool
+pub fn[K, V] RxMapWriter::peek_entries(Self[K, V]) -> Array[(K, V)]
+pub fn[K : Hash + Eq, V] RxMapWriter::peek_get(Self[K, V], K) -> V?
+pub fn[K : Hash + Eq, V] RxMapWriter::peek_has(Self[K, V], K) -> Bool
+pub fn[K, V] RxMapWriter::peek_keys(Self[K, V]) -> Array[K]
+pub fn[K, V] RxMapWriter::peek_size(Self[K, V]) -> Int32
+pub fn[K, V] RxMapWriter::peek_values(Self[K, V]) -> Array[V]
+pub fn[K : Hash + Eq, V] RxMapWriter::replace(Self[K, V], Array[(K, V)]) -> Unit
+pub fn[K : Hash + Eq, V] RxMapWriter::set(Self[K, V], K, V) -> Unit
+
+// Type aliases
+
+// Traits

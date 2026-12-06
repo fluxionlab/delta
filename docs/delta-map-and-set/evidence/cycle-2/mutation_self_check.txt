@@ -1,0 +1,33 @@
+# M-02-S1 Mutation Self-Check Evidence (Cycle 2)
+
+All four directional mutations were injected into real `src/set/` source code, verified to fail under `moon test -p fluxionlab/delta/set --target native`, and restored before running full `bash scripts/ci.sh`.
+
+## M1: Omit `wrapper_scope.dispose()` in `RxSet::derive_overlap_predicate` `ctx.on_cleanup` (`src/set/algebra.mbt`)
+- Injected mutation: removed `wrapper_scope.dispose()` inside `if !rt.is_signal_alive(cid) { ... }` in `src/set/algebra.mbt`.
+- Command: `moon test -p fluxionlab/delta/set --target native`
+- Result: FAILED (exit code 2; `Total tests: 32, passed: 30, failed: 2`), catching:
+  - `boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch` (`src/set/set_test.mbt:850` FAILED: `false` is not true — `RetainedDiagnostics::is_clean()` leak)
+  - `boolean predicates: all 4 lifecycle modes zero-residue across is_subset_of, is_superset_of, is_disjoint_from` (`src/set/set_test.mbt:873` FAILED: `36 != 9` — immediate early `pred.dispose()` Arena leak)
+- Restored: YES.
+
+## M2: Return `PatchApplyResult::FallbackFullRecompute` in `RxSet::derive_binary_op` (`src/set/algebra.mbt`)
+- Injected mutation: replaced `@patch.PatchApplyResult::Applied` with `@patch.PatchApplyResult::FallbackFullRecompute` in `RxSet::derive_binary_op`.
+- Command: `moon test -p fluxionlab/delta/set --target native`
+- Result: FAILED (exit code 2; `Total tests: 32, passed: 31, failed: 1`), catching:
+  - `wb: 100-element set algebra operators stay in Patch phase with compute_count == 1` (`src/set/set_wbtest.mbt:323` FAILED: `7 != 1`)
+- Restored: YES.
+
+## M3: Broadcast notification to all cached `item_atoms` in `RxSet::sync_item_atom` (`src/set/set.mbt`)
+- Injected mutation: appended `self.item_atoms.each(fn(_k, atom) { match atom.id() { Some(sid) => self.rt.notify_signal(sid); None => () } })` inside `RxSet::sync_item_atom`.
+- Command: `moon test -p fluxionlab/delta/set --target native`
+- Result: FAILED (exit code 2; `Total tests: 32, passed: 30, failed: 2`), catching:
+  - `fine-grained has(v): 0 unrelated recomputes, absent watch, replace and clear precision` (`src/set/set_test.mbt:161` FAILED: `2 != 1`)
+  - `wb: sparse item_atoms allocation, absent-item tracking, external dispose rebuild, and cleanup` (`src/set/set_wbtest.mbt:133` FAILED: `3 != 1`)
+- Restored: YES.
+
+## M4: Replace `wrapper_scope -> pad_scope` with `rt.without_owner` in `RxSet::derive_overlap_predicate` (`src/set/algebra.mbt`)
+- Injected mutation: constructed `wrapper_scope` via `rt.without_owner(fn() { rt.create_scope() })` and removed `pad_scope`, reproducing the `B-01` depth-inversion topology (`2 < 4`).
+- Command: `moon test -p fluxionlab/delta/set --target native`
+- Result: FAILED (exit code 2; `Total tests: 32, passed: 31, failed: 1`), catching:
+  - `boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch` (`src/set/set_test.mbt:773` FAILED: `[true, false, true] != [true]`)
+- Restored: YES.

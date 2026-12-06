@@ -1,0 +1,30 @@
+# M-01-S1 Mutation Self-Check Evidence (Cycle 1)
+
+All three directional mutations were injected into real `src/map/` source code, verified to fail under `moon test -p fluxionlab/delta/map --target native`, and restored before running full `bash scripts/ci.sh`.
+
+## M1: Drop `own_scope.with_scope` in `RxMap::keys` (`src/map/views.mbt`)
+- Injected mutation: constructed `self.build_keys_view()` directly in caller scope inside `rt.untrack(...)` instead of `self.own_scope.with_scope(...)`.
+- Command: `moon test -p fluxionlab/delta/map --target native`
+- Result: FAILED (exit code 2; `Total tests: 21, passed: 11, failed: 10`), catching:
+  - `regression: first reading keys/values/entries/size inside transient autorun survives reruns and autorun disposal` (`src/map/map_test.mbt:547` FAILED: `false` is not true)
+  - `regression: first reading keys/values/entries/size inside transient Computed survives recomputes and disposal` (`src/map/map_test.mbt:620` FAILED: `false` is not true)
+  - `batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal` (`src/map/map_test.mbt:1125` FAILED: `true` is not false)
+  - plus 7 `RetainedDiagnostics::is_clean()` leak checks.
+- Restored: YES.
+
+## M2: Broadcast all `key_sigs` in `RxMap::notify_key` (`src/map/map.mbt`)
+- Injected mutation: replaced targeted `self.key_sigs.get(key)` notification with `self.key_sigs.each(...)` notifying every tracked key.
+- Command: `moon test -p fluxionlab/delta/map --target native`
+- Result: FAILED (exit code 2; `Total tests: 21, passed: 19, failed: 2`), catching:
+  - `fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision` (`src/map/map_test.mbt:225` FAILED: `2 != 1`)
+  - `wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup` (`src/map/map_wbtest.mbt:146` FAILED: `2 != 1`)
+- Restored: YES.
+
+## M3: Omit equal-value short-circuit in `RxMap::set_unchecked` (`src/map/map.mbt`)
+- Injected mutation: removed `if (self.eq)(old_value, value) { return }` guard on updating an existing key.
+- Command: `moon test -p fluxionlab/delta/map --target native`
+- Result: FAILED (exit code 2; `Total tests: 21, passed: 18, failed: 3`), catching:
+  - `constructors, last-wins init, defensive copies, custom eq, and non-Eq RxList values` (`src/map/map_test.mbt:74` FAILED: `1 != 0`)
+  - `set, delete, clear, replace exact MapPatch emissions and short-circuiting` (`src/map/map_test.mbt:159` FAILED: unexpected `Update(key="a", old_value=1, new_value=1)`)
+  - `fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision` (`src/map/map_test.mbt:233` FAILED: `3 != 2`)
+- Restored: YES.
