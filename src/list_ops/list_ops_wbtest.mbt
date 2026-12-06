@@ -133,3 +133,59 @@ test "wb: filter active effect and scope counts release strictly on splice, set,
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: normalize_slice_bounds handles extreme Int32 bounds without overflow" {
+  let min_i32 : Int32 = -2147483648
+  let max_i32 : Int32 = 2147483647
+  assert_eq(normalize_slice_bounds(5, min_i32, None), (0, 5))
+  assert_eq(normalize_slice_bounds(5, min_i32, Some(max_i32)), (0, 5))
+  assert_eq(normalize_slice_bounds(5, max_i32, Some(max_i32)), (5, 5))
+  assert_eq(normalize_slice_bounds(5, 0, Some(min_i32)), (0, 0))
+  assert_eq(normalize_slice_bounds(5, min_i32, Some(-1)), (0, 4))
+  assert_eq(normalize_slice_bounds(0, min_i32, Some(max_i32)), (0, 0))
+  assert_eq(normalize_slice_bounds(0, -1, Some(-1)), (0, 0))
+  assert_eq(normalize_slice_bounds(5, 3, Some(2)), (3, 3))
+  assert_eq(normalize_slice_bounds(5, -2, Some(1)), (3, 3))
+  assert_eq(normalize_slice_bounds(5, -10, Some(-1)), (0, 4))
+  assert_eq(normalize_slice_bounds(5, -20, Some(-10)), (0, 0))
+}
+
+///|
+test "wb: to_sorted, slice, and concat_all allocate exactly one driver effect each and leak zero nodes" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let a = root.with_scope(fn() { @list.RxList::new(rt, [3, 1, 2]) })
+  let b = root.with_scope(fn() { @list.RxList::new(rt, [6, 4, 5]) })
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  let sorted = root.with_scope(fn() { to_sorted(a, fn(x, y) { x - y }) })
+  assert_eq(rt.diagnostics().active_effects, 1)
+
+  let sliced = root.with_scope(fn() { slice(sorted, start=1, end=3) })
+  assert_eq(rt.diagnostics().active_effects, 2)
+
+  let combined = root.with_scope(fn() { concat_all(rt, [sliced, b, sliced]) })
+  assert_eq(rt.diagnostics().active_effects, 3)
+  assert_eq(combined.peek_array(), [2, 3, 6, 4, 5, 2, 3])
+
+  // Mutating upstream leaves active_effects constant at 3
+  a.push(0)
+  // sorted = [0, 1, 2, 3], sliced = [1, 2], combined = [1, 2, 6, 4, 5, 1, 2]
+  assert_eq(combined.peek_array(), [1, 2, 6, 4, 5, 1, 2])
+  assert_eq(rt.diagnostics().active_effects, 3)
+
+  combined.force_recompute()
+  assert_eq(combined.peek_array(), [1, 2, 6, 4, 5, 1, 2])
+  assert_eq(rt.diagnostics().active_effects, 3)
+
+  combined.dispose()
+  assert_eq(rt.diagnostics().active_effects, 2)
+  sliced.dispose()
+  assert_eq(rt.diagnostics().active_effects, 1)
+  sorted.dispose()
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
