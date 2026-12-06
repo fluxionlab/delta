@@ -1,0 +1,63 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/set"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/patch",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct RxSet[T] {
+  // private fields
+}
+pub fn[T : Hash + Eq] RxSet::add(Self[T], T) -> Unit
+pub fn[T : Hash + Eq] RxSet::clear(Self[T]) -> Unit
+pub fn[T : Hash + Eq] RxSet::delete(Self[T], T) -> Unit
+pub fn[T : Hash + Eq, P] RxSet::derived(@core.Runtime, compute~ : (@patch.PatchTrackContext[P], RxSetWriter[T]) -> Array[T], apply_patch~ : (@patch.PatchTrackContext[P], RxSetWriter[T], Array[P]) -> @patch.PatchApplyResult, scheduler? : &@core.Scheduler) -> Self[T]
+pub fn[T : Hash + Eq] RxSet::difference(Self[T], Self[T]) -> Self[T]
+pub fn[T] RxSet::dispose(Self[T]) -> Unit
+pub fn[T] RxSet::each(Self[T], (T) -> Unit) -> Unit
+pub fn[T : Hash + Eq] RxSet::empty(@core.Runtime) -> Self[T]
+pub fn[T] RxSet::force_recompute(Self[T]) -> Unit
+pub fn[T : Hash + Eq] RxSet::has(Self[T], T) -> @core.Atom[Bool]
+pub fn[T : Hash + Eq] RxSet::intersection(Self[T], Self[T]) -> Self[T]
+pub fn[T] RxSet::is_alive(Self[T]) -> Bool
+pub fn[T : Hash + Eq] RxSet::is_disjoint_from(Self[T], Self[T]) -> @core.Computed[Bool]
+pub fn[T] RxSet::is_readonly(Self[T]) -> Bool
+pub fn[T : Hash + Eq] RxSet::is_subset_of(Self[T], Self[T]) -> @core.Computed[Bool]
+pub fn[T : Hash + Eq] RxSet::is_superset_of(Self[T], Self[T]) -> @core.Computed[Bool]
+pub fn[T : Hash + Eq] RxSet::new(@core.Runtime, Array[T]) -> Self[T]
+pub fn[T] RxSet::on_change(Self[T], scheduler? : &@core.Scheduler, (Array[@patch.SetPatch[T]]) -> Unit) -> @patch.PatchSubscription
+pub fn[T] RxSet::patch_channel(Self[T]) -> @patch.PatchChannel[@patch.SetPatch[T]]
+pub fn[T] RxSet::peek_array(Self[T]) -> Array[T]
+pub fn[T : Hash + Eq] RxSet::peek_has(Self[T], T) -> Bool
+pub fn[T] RxSet::peek_size(Self[T]) -> Int32
+pub fn[T : Hash + Eq] RxSet::replace(Self[T], Array[T]) -> Unit
+pub fn[T] RxSet::runtime(Self[T]) -> @core.Runtime
+pub fn[T] RxSet::scope(Self[T]) -> @core.OwnerScope
+pub fn[T] RxSet::size(Self[T]) -> @core.Atom[Int32]
+pub fn[T : Hash + Eq] RxSet::symmetric_difference(Self[T], Self[T]) -> Self[T]
+pub fn[T] RxSet::to_array(Self[T]) -> Array[T]
+pub fn[T : Hash + Eq] RxSet::to_list(Self[T]) -> @list.RxList[T]
+pub fn[T : Hash + Eq] RxSet::union(Self[T], Self[T]) -> Self[T]
+
+pub struct RxSetWriter[T] {
+  // private fields
+}
+pub fn[T : Hash + Eq] RxSetWriter::add(Self[T], T) -> Unit
+pub fn[T : Hash + Eq] RxSetWriter::clear(Self[T]) -> Unit
+pub fn[T : Hash + Eq] RxSetWriter::delete(Self[T], T) -> Unit
+pub fn[T] RxSetWriter::is_alive(Self[T]) -> Bool
+pub fn[T] RxSetWriter::peek_array(Self[T]) -> Array[T]
+pub fn[T : Hash + Eq] RxSetWriter::peek_has(Self[T], T) -> Bool
+pub fn[T] RxSetWriter::peek_size(Self[T]) -> Int32
+pub fn[T : Hash + Eq] RxSetWriter::replace(Self[T], Array[T]) -> Unit
+
+// Type aliases
+
+// Traits
