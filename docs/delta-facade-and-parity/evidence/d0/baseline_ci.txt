@@ -1,0 +1,153 @@
+=== Git Revision & Status ===
+7f851cc88ca5f54df816929cd3bb1eb5ad39ee6a
+?? docs/delta-facade-and-parity/
+=== Toolchain ===
+moon 0.1.20261126 (ccd306a 2026-11-26)
+v26.11.1
+=== Baseline scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 455, passed: 455, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 455, passed: 455, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 455, passed: 455, failed: 0.
+==> All delta CI gates passed.
+=== Baseline moon test --target all --release ===
+Atom belongs to a different Runtime
+OwnerScope belongs to a different Runtime
+Cyclic dependency detected in Computed
+Cyclic dependency detected in Computed
+Cyclic dependency detected in Computed
+index out of range
+index out of range
+start index out of range
+start index out of range
+newStart index out of range
+start index out of range
+newStart index out of range
+swap ranges overlap
+swap ranges overlap
+reorder index out of range
+duplicate reorder index
+reorder moves must form a permutation
+duplicate reorder index
+reorder index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+newStart index out of range
+newStart index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+newStart index out of range
+newStart index out of range
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+PatchChannel belongs to a different Runtime
+VirtualClock::new: initial_ms must be finite
+VirtualClock::new: initial_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_timeout: due_ms overflowed
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms too small to advance beyond now_ms
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_to: target_ms cannot be earlier than now_ms
+VirtualClock::advance_by: re-entrant advance is not allowed
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime has already been resolved
+RxTime has already been resolved
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime can not be modified after disposed
+RxTime can not be resolved after disposed
+VirtualClock::new: initial_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: due_ms overflowed
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: target_ms overflowed
+VirtualClock::advance_to: target_ms must be finite
+VirtualClock::advance_to: target_ms must be finite
+VirtualClock::advance_to: target_ms must be finite
+VirtualClock::advance_to: re-entrant advance is not allowed
+VirtualClock::advance_to: periodic timer due_ms overflowed or stalled
+VirtualClock::advance_to: periodic timer due_ms overflowed or stalled
+Cannot mutate read-only derived RxSet
+Cannot mutate read-only derived RxSet
+Cannot mutate read-only derived RxSet
+Cannot mutate read-only derived RxSet
+Cannot mutate read-only derived RxSet
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime::subscribe: interval_ms must be finite and > 0
+index_by: duplicate key
+index_by: duplicate key
+index_by: duplicate key
+index_by: duplicate key
+index_by: duplicate key
+create_selection: selected RxSet belongs to a different Runtime
+create_selection: auto_reset requires a mutable RxSet
+create_selections: auto_reset requires a mutable RxSet
+create_index_key_selection: selected RxSet belongs to a different Runtime
+create_index_key_selection: auto_reset requires a mutable RxSet
+Cannot mutate read-only derived RxList
+to_map: duplicate key
+to_map: duplicate key
+to_map: duplicate key
+to_map: duplicate key
+Total tests: 455, passed: 455, failed: 0. [wasm]
+Total tests: 455, passed: 455, failed: 0. [wasm-gc]
+Total tests: 455, passed: 455, failed: 0. [js]
+Total tests: 455, passed: 455, failed: 0. [native]

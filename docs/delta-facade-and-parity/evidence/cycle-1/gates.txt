@@ -1,0 +1,170 @@
+=== Commit ===
+6fe1334cdb6318392ddbab911567202fa8c996e6
+
+=== [Gate 1] bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 88 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 2 tasks, now up to date
+Finished. moon: ran 2 tasks, now up to date
+Finished. moon: ran 2 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 464, passed: 464, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 464, passed: 464, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 464, passed: 464, failed: 0.
+==> All delta CI gates passed.
+
+=== [Gate 2] moon test -p fluxionlab/delta --target native -v ===
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+[fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+[fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+[fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+[fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+[fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+[fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+[fluxionlab/delta] test README.mbt.md:11 ("readme: signals, batch, and scope cleanup") ok
+[fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") ok
+[fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+[fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+Total tests: 10, passed: 10, failed: 0.
+
+=== [Gate 3] moon test --target all --release ===
+Atom belongs to a different Runtime
+OwnerScope belongs to a different Runtime
+Cyclic dependency detected in Computed
+Cyclic dependency detected in Computed
+Cyclic dependency detected in Computed
+Cannot mutate read-only derived RxList
+index out of range
+index out of range
+start index out of range
+start index out of range
+newStart index out of range
+start index out of range
+newStart index out of range
+swap ranges overlap
+swap ranges overlap
+reorder index out of range
+duplicate reorder index
+reorder moves must form a permutation
+duplicate reorder index
+reorder index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+newStart index out of range
+newStart index out of range
+start index out of range
+start index out of range
+start index out of range
+start index out of range
+newStart index out of range
+newStart index out of range
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxMap
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+PatchChannel belongs to a different Runtime
+Cannot mutate read-only derived RxList
+Cannot mutate read-only derived RxList
+VirtualClock::new: initial_ms must be finite
+VirtualClock::new: initial_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_timeout: due_ms overflowed
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms too small to advance beyond now_ms
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_to: target_ms cannot be earlier than now_ms
+VirtualClock::advance_by: re-entrant advance is not allowed
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime has already been resolved
+RxTime has already been resolved
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime can not be modified after disposed
+RxTime can not be resolved after disposed
+VirtualClock::new: initial_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_timeout: delay_ms must be finite
+VirtualClock::set_interval: interval_ms must be finite and > 0
+VirtualClock::set_interval: interval_ms must be finite and > 0
+index_by: duplicate key
+VirtualClock::set_interval: interval_ms must be finite and > 0
+Cannot mutate read-only derived RxSet
+VirtualClock::set_interval: due_ms overflowed
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: delta_ms must be finite and >= 0
+VirtualClock::advance_by: target_ms overflowed
+VirtualClock::advance_to: target_ms must be finite
+Cannot mutate read-only derived RxSet
+VirtualClock::advance_to: target_ms must be finite
+VirtualClock::advance_to: target_ms must be finite
+Cannot mutate read-only derived RxSet
+VirtualClock::advance_to: re-entrant advance is not allowed
+index_by: duplicate key
+Cannot mutate read-only derived RxSet
+VirtualClock::advance_to: periodic timer due_ms overflowed or stalled
+VirtualClock::advance_to: periodic timer due_ms overflowed or stalled
+index_by: duplicate key
+index_by: duplicate key
+Cannot mutate read-only derived RxSet
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+index_by: duplicate key
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxSet belongs to a different Runtime
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime can not be modified after resolved
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime::subscribe: interval_ms must be finite and > 0
+RxTime::subscribe: interval_ms must be finite and > 0
+to_map: duplicate key
+to_map: duplicate key
+to_map: duplicate key
+to_map: duplicate key
+create_selection: selected RxSet belongs to a different Runtime
+create_selection: auto_reset requires a mutable RxSet
+create_selections: auto_reset requires a mutable RxSet
+create_index_key_selection: selected RxSet belongs to a different Runtime
+create_index_key_selection: auto_reset requires a mutable RxSet
+Cannot mutate read-only derived RxList
+Total tests: 464, passed: 464, failed: 0. [wasm]
+Total tests: 464, passed: 464, failed: 0. [wasm-gc]
+Total tests: 464, passed: 464, failed: 0. [js]
+Total tests: 464, passed: 464, failed: 0. [native]
+
+=== [Gate 4] data0 read-only check ===
+?? .cursor/
+?? prompt/
+(data0 clean)

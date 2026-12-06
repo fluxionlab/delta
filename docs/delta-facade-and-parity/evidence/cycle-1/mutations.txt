@@ -1,0 +1,94 @@
+=== Mutation 1 (D-03 / R-04): Corrupt README.mbt.md doctest assertion ===
+File: README.mbt.md
+Check: moon test -p fluxionlab/delta --target native -v
+[MUTATED] exit_code=2 (expected != 0)
+  [fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+  [fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+  [fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+  [fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+  [fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+  [fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+  [fluxionlab/delta] test README.mbt.md:11 ("readme: signals, batch, and scope cleanup") ok
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") failed: src/README.mbt.md:62:5-62:31@fluxionlab/delta FAILED: `120 != 999`
+  diff:
+  -120 +999
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 9, failed: 1.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+[RESTORED] exit_code=0 (expected == 0)
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") ok
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 10, failed: 0.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+
+=== Mutation 2 (D-04): Omit comp.dispose() cleanup hook in rx_list_computed ===
+File: src/facade.mbt
+Check: moon test -p fluxionlab/delta --target native -v
+[MUTATED] exit_code=2 (expected != 0)
+  [fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+  [fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+  [fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+  [fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") failed: src/delta_test.mbt:495:3-495:42@fluxionlab/delta FAILED: `1 != 0`
+  diff:
+  -1 +0
+  [fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+  [fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+  [fluxionlab/delta] test README.mbt.md:11 ("readme: signals, batch, and scope cleanup") ok
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") ok
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 9, failed: 1.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+[RESTORED] exit_code=0 (expected == 0)
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") ok
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 10, failed: 0.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+
+=== Mutation 3 (D-01 / R-01): Omit CoreError from pub using @core re-export ===
+File: src/facade.mbt
+Check: moon check --deny-warn --target native
+[MUTATED] exit_code=1 (expected != 0)
+  Error: [4024]
+       ╭─[ /Users/camus/Work/fluxionlab/delta/src/delta_test.mbt:210:15 ]
+       │
+   210 │               @delta.CoreError::CyclicDependency(err_sid) => {
+       │               ────────┬───────  
+       │                       ╰───────── The type/trait @delta.CoreError is not found.
+  ─────╯
+  Failed with 0 warnings, 1 errors.
+  Error: failed when checking project
+[RESTORED] exit_code=0 (expected == 0)
+  Finished. moon: ran 2 tasks, now up to date
+
+=== Mutation 4 (D-02 / R-02): Degrade ListChain::map from incremental O(|Delta|) to O(N) full recompute ===
+File: src/chain.mbt
+Check: moon test -p fluxionlab/delta --target native -v
+[MUTATED] exit_code=2 (expected != 0)
+  [fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+  [fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+  [fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+  [fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+  [fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+  [fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") failed: src/delta_test.mbt:713:5-713:28@fluxionlab/delta FAILED: `51 != 1`
+  diff:
+  -51 +1
+  [fluxionlab/delta] test README.mbt.md:11 ("readme: signals, batch, and scope cleanup") ok
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") failed: src/README.mbt.md:63:5-63:28@fluxionlab/delta FAILED: `5 != 3`
+  diff:
+  -5 +3
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 8, failed: 2.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+[RESTORED] exit_code=0 (expected == 0)
+  [fluxionlab/delta] test README.mbt.md:38 ("readme: incremental list pipelines via pipe and chain") ok
+  [fluxionlab/delta] test README.mbt.md:74 ("readme: group_by and O(1) single selection") ok
+  [fluxionlab/delta] test README.mbt.md:109 ("readme: RxTime linear inequality and cleanup") ok
+  Total tests: 10, passed: 10, failed: 0.
+  ./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-6/README.mbt.md:0-4
+
+ALL 4 MUTATION POSITIVE/NEGATIVE CONTROLS PASSED.

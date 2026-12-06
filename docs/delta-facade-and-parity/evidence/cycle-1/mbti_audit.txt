@@ -1,0 +1,15 @@
+=== 9-Subpackage .mbti Symbol Coverage Audit ===
+- core: vals=7, types/errors=13, traits=1
+- list: vals=0, types/errors=2, traits=0
+- list_ops: vals=14, types/errors=1, traits=0
+- map: vals=0, types/errors=2, traits=0
+- patch: vals=0, types/errors=12, traits=0
+- relational: vals=6, types/errors=0, traits=0
+- selection: vals=7, types/errors=1, traits=0
+- set: vals=0, types/errors=2, traits=0
+- time: vals=0, types/errors=3, traits=1
+
+Subpackage totals: vals=34, types/errors=36, traits=2
+Root src/pkg.generated.mbti: vals=50 (34 re-exported + 14 D-01 constructors + chain + version), types/errors=36, traits=2, ListChain methods=31
+Missing symbols: []
+STATUS: PASS (100% coverage, 0 internal leaks)

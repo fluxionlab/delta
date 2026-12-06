@@ -1,0 +1,249 @@
+$ git clone --quiet /Users/camus/Work/fluxionlab/delta /tmp/delta_q07_d1_probe  (exit=0, 0.21s)
+
+=== D1 POSITIVE: Full 9-subpackage pub using + ListChain::to_map + fixed rx_list_computed + src/README.mbt.md symlink ===
+$ moon info && moon fmt  (exit=0, 0.24s)
+Finished. moon: ran 20 tasks, now up to date
+Finished. moon: ran 86 tasks, now up to date
+
+=== GENERATED src/pkg.generated.mbti ===
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/list_ops",
+  "fluxionlab/delta/map",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/selection",
+  "fluxionlab/delta/set",
+  "fluxionlab/delta/time",
+}
+
+// Values
+pub fn autorun(@core.Runtime, () -> Unit) -> @core.EffectHandle
+
+pub fn autorun_with_options(@core.Runtime, scheduler? : &@core.Scheduler, (@core.TrackContext) -> Unit) -> @core.EffectHandle
+
+pub fn[T] batch(@core.Runtime, () -> T raise?) -> T raise?
+
+pub fn[T] chain(@list.RxList[T]) -> ListChain[T]
+
+pub fn[T] concat(@list.RxList[T], Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] concat_all(@core.Runtime, Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] create_index_key_selection(@list.RxList[T], @selection.SelectionSource[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selection(@list.RxList[T], @selection.SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(@selection.SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
+
+pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] every(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[T] filter(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @list.RxList[T]
+
+pub fn[T] find(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T] find_index(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Int32]
+
+pub fn[T] find_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T, K : Hash + Eq] group_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, @list.RxList[T]]
+
+pub fn[T : Eq, K : Hash + Eq] index_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T, K : Hash + Eq] index_by_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T, U] map(@list.RxList[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> @list.RxList[U]
+
+pub fn[T, U] map_with_index(@list.RxList[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], @list_ops.MapContext) -> U) -> @list.RxList[U]
+
+pub fn[T] on_change(@core.Runtime, @core.Atom[T], (T, T) -> Unit) -> @core.EffectHandle
+
+pub fn once(@core.Runtime, () -> Bool) -> @core.EffectHandle
+
+pub fn once_with_options(@core.Runtime, scheduler? : &@core.Scheduler, (@core.TrackContext) -> Bool) -> @core.EffectHandle
+
+pub fn[T, U : Eq] reduce_to_atom(@list.RxList[T], U, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T, U] reduce_to_atom_with_eq(@list.RxList[T], U, eq~ : (U, U) -> Bool, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T] rx_list_computed(@core.Runtime, scheduler? : &@core.Scheduler, () -> Array[T]) -> @list.RxList[T]
+
+pub fn[T] slice(@list.RxList[T], start? : Int32, end? : Int32, scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] some(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[K : Hash + Eq, V : Eq] to_map(@list.RxList[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[K : Hash + Eq, V] to_map_with_eq(@list.RxList[(K, V)], eq~ : (V, V) -> Bool, scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[T : Hash + Eq] to_set(@list.RxList[T], scheduler? : &@core.Scheduler) -> @set.RxSet[T]
+
+pub fn[T] to_sorted(@list.RxList[T], scheduler? : &@core.Scheduler, (T, T) -> Int32) -> @list.RxList[T]
+
+pub fn[T] untrack(@core.Runtime, () -> T raise?) -> T raise?
+
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+pub struct ListChain[T] {
+  // private fields
+}
+pub fn[T] ListChain::filter(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> Self[T]
+pub fn[T] ListChain::list(Self[T]) -> @list.RxList[T]
+pub fn[T, U] ListChain::map(Self[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> Self[U]
+pub fn[K : Hash + Eq, V : Eq] ListChain::to_map(Self[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+// Type aliases
+pub using @core {type Atom}
+
+pub using @core {type Computed}
+
+pub using @core {type CoreError}
+
+pub using @core {type EffectHandle}
+
+pub using @core {type EffectId}
+
+pub using @patch {type ListPatch}
+
+pub using @list_ops {type MapContext}
+
+pub using @patch {type MapPatch}
+
+pub using @core {type OwnerScope}
+
+pub using @patch {type PatchApplyResult}
+
+pub using @patch {type PatchChannel}
+
+pub using @patch {type PatchOutcome}
+
+pub using @patch {type PatchPhase}
+
+pub using @patch {type PatchSubscription}
+
+pub using @patch {type PatchTrackContext}
+
+pub using @patch {type PatchableComputed}
+
+pub using @core {type QueueScheduler}
+
+pub using @patch {type ReorderInfo}
+
+pub using @patch {type ReorderKind}
+
+pub using @core {type RetainedDiagnostics}
+
+pub using @core {type Runtime}
+
+pub using @list {type RxList}
+
+pub using @list {type RxListWriter}
+
+pub using @map {type RxMap}
+
+pub using @map {type RxMapWriter}
+
+pub using @set {type RxSet}
+
+pub using @set {type RxSetWriter}
+
+pub using @time {type RxTime}
+
+pub using @core {type ScopeId}
+
+pub using @selection {type SelectionSource}
+
+pub using @patch {type SetPatch}
+
+pub using @core {type SignalId}
+
+pub using @core {type SyncScheduler}
+
+pub using @time {type TimerId}
+
+pub using @core {type TrackContext}
+
+pub using @time {type VirtualClock}
+
+pub using @time {trait Clock}
+
+pub using @core {trait Scheduler}
+
+// Traits
+
+$ moon fmt --check  (exit=0, 0.11s)
+Finished. moon: ran 86 tasks, now up to date
+
+$ moon check --deny-warn --target native  (exit=0, 0.18s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon check --deny-warn --target js  (exit=0, 0.18s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon check --deny-warn --target wasm-gc  (exit=0, 0.18s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon test -p fluxionlab/delta --target native -v  (exit=0, 2.25s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("d1 exp1: full 9-subpackage pub using + ListChain::to_map + zero warnings") ok
+[fluxionlab/delta] test delta_test.mbt:48 ("d1 exp2 (B-01): rx_list_computed single eval, batch, dynamic branch, QueueScheduler, independent & outer dispose") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme symlink doctest d1") ok
+Total tests: 3, passed: 3, failed: 0.
+
+$ moon test -p fluxionlab/delta --target js -v  (exit=0, 0.30s)
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/delta.blackbox_test.js delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("d1 exp1: full 9-subpackage pub using + ListChain::to_map + zero warnings") ok
+[fluxionlab/delta] test delta_test.mbt:48 ("d1 exp2 (B-01): rx_list_computed single eval, batch, dynamic branch, QueueScheduler, independent & outer dispose") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme symlink doctest d1") ok
+Total tests: 3, passed: 3, failed: 0.
+
+$ moon test -p fluxionlab/delta --target wasm-gc -v  (exit=0, 0.26s)
+moonrun '--test-args=delta_test.mbt:0-2/README.mbt.md:0-1' ./_build/wasm-gc/debug/test/delta.blackbox_test.wasm --
+[fluxionlab/delta] test delta_test.mbt:27 ("d1 exp1: full 9-subpackage pub using + ListChain::to_map + zero warnings") ok
+[fluxionlab/delta] test delta_test.mbt:48 ("d1 exp2 (B-01): rx_list_computed single eval, batch, dynamic branch, QueueScheduler, independent & outer dispose") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme symlink doctest d1") ok
+Total tests: 3, passed: 3, failed: 0.
+
+$ moon test -p fluxionlab/delta --target all --release  (exit=0, 2.69s)
+Total tests: 3, passed: 3, failed: 0. [wasm]
+Total tests: 3, passed: 3, failed: 0. [wasm-gc]
+Total tests: 3, passed: 3, failed: 0. [js]
+Total tests: 3, passed: 3, failed: 0. [native]
+
+=== D1 NEGATIVE CONTROL 1 (B-01): Naive compute-nested rx_list_computed fails single-eval assertion ===
+$ moon test -p fluxionlab/delta --target native -v  (exit=2, 0.65s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("d1 exp1: full 9-subpackage pub using + ListChain::to_map + zero warnings") ok
+[fluxionlab/delta] test delta_test.mbt:48 ("d1 exp2 (B-01): rx_list_computed single eval, batch, dynamic branch, QueueScheduler, independent & outer dispose") failed: src/delta_test.mbt:71:5-71:28@fluxionlab/delta FAILED: `3 != 2`
+diff:
+-3 +2
+[fluxionlab/delta] test README.mbt.md:5 ("readme symlink doctest d1") ok
+Total tests: 3, passed: 2, failed: 1.
+
+B-01 negative control exit code: 2 (expected non-zero)
+
+=== D1 NEGATIVE CONTROL 2 (B-02 / D-03): Broken README.mbt.md doctest fails moon test ===
+$ moon test -p fluxionlab/delta --target native -v  (exit=2, 0.62s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("d1 exp1: full 9-subpackage pub using + ListChain::to_map + zero warnings") ok
+[fluxionlab/delta] test delta_test.mbt:48 ("d1 exp2 (B-01): rx_list_computed single eval, batch, dynamic branch, QueueScheduler, independent & outer dispose") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme symlink doctest d1") failed: src/README.mbt.md:14:5-14:41@fluxionlab/delta FAILED: `[4, 8] != [999]`
+diff:
+-[4, 8] +[999]
+Total tests: 3, passed: 2, failed: 1.
+
+B-02 README doctest negative control exit code: 2 (expected non-zero)

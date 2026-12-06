@@ -1,0 +1,295 @@
+$ git clone --quiet /Users/camus/Work/fluxionlab/delta /tmp/delta_q07_d0_probe  (exit=0, 0.20s)
+
+=== POSITIVE CONTROLS: moon info + fmt + check + test (native/js/wasm-gc/all --release) ===
+$ moon info && moon fmt  (exit=0, 0.23s)
+Finished. moon: ran 20 tasks, now up to date
+Finished. moon: ran 85 tasks, now up to date
+
+$ moon check --deny-warn --target native  (exit=0, 0.19s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon check --deny-warn --target js  (exit=0, 0.18s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon check --deny-warn --target wasm-gc  (exit=0, 0.18s)
+Finished. moon: ran 29 tasks, now up to date
+
+$ moon test -p fluxionlab/delta --target native -v  (exit=0, 2.14s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+Total tests: 2, passed: 2, failed: 0.
+
+$ moon test -p fluxionlab/delta --target js -v  (exit=0, 0.40s)
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/delta.blackbox_test.js delta_test.mbt:0-2
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+Total tests: 2, passed: 2, failed: 0.
+
+$ moon test -p fluxionlab/delta --target wasm-gc -v  (exit=0, 0.32s)
+moonrun '--test-args=delta_test.mbt:0-2' ./_build/wasm-gc/debug/test/delta.blackbox_test.wasm --
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+Total tests: 2, passed: 2, failed: 0.
+
+$ moon test -p fluxionlab/delta --target all --release  (exit=0, 3.57s)
+Total tests: 2, passed: 2, failed: 0. [wasm]
+Total tests: 2, passed: 2, failed: 0. [wasm-gc]
+Total tests: 2, passed: 2, failed: 0. [js]
+Total tests: 2, passed: 2, failed: 0. [native]
+
+=== EXP 3A: Does root README.mbt.md run in moon test? (Negative control) ===
+$ moon test -p fluxionlab/delta --target native -v  (exit=0, 0.12s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+Total tests: 2, passed: 2, failed: 0.
+
+Root README.mbt.md negative control exit code: 0
+
+=== EXP 3B: Test src/README.mbt.md (or symlink) in moon test ===
+$ moon test -p fluxionlab/delta --target native -v  (exit=0, 0.71s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme doctest smoke") ok
+Total tests: 3, passed: 3, failed: 0.
+
+$ moon test -p fluxionlab/delta --target native -v  (exit=2, 0.70s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2/README.mbt.md:0-1
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") ok
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+[fluxionlab/delta] test README.mbt.md:5 ("readme doctest smoke") failed: src/README.mbt.md:13:5-13:41@fluxionlab/delta FAILED: `[4, 8] != [999]`
+diff:
+-[4, 8] +[999]
+Total tests: 3, passed: 2, failed: 1.
+
+src/README.mbt.md symlink: ok_exit=0, neg_exit=2
+
+=== EXP 4 NEGATIVE CONTROL: RetainedDiagnostics catches leaked scope ===
+$ moon test -p fluxionlab/delta --target native -v  (exit=2, 1.06s)
+./_build/native/debug/test/delta.blackbox_test.exe delta_test.mbt:0-2
+[fluxionlab/delta] test delta_test.mbt:27 ("exp1: pub using re-exports + enum match + error + trait impl + pipe + chain") failed: src/delta_test.mbt:76:3-76:35@fluxionlab/delta FAILED: `79 != 0`
+diff:
+-79 +0
+[fluxionlab/delta] test delta_test.mbt:81 ("exp4: 2000-round perceus stress benchmark") ok
+Total tests: 2, passed: 1, failed: 1.
+
+Leak negative control exit code: 2
+
+=== EXP 2B: Trait dot-call across packages ===
+$ moon check --deny-warn --target native  (exit=1, 0.05s)
+Error: [4015]
+   ╭─[ /private/tmp/delta_q07_d0_probe/src/delta_test.mbt:7:18 ]
+   │
+ 7 │     let f = list.ext_filter(fn(x) { x > 1 })
+   │                  ─────┬────  
+   │                       ╰────── Type @fluxionlab/delta/list.RxList[Int] has no method ext_filter.
+───╯
+Failed with 0 warnings, 1 errors.
+Error: failed when checking project
+
+Trait dot-call probe exit code: 1
+
+=== EXP 5: src/README.mbt.md symlink + moon fmt --check + all --release + ListChain::to_map ===
+$ git clone --quiet /Users/camus/Work/fluxionlab/delta /tmp/delta_q07_d0_probe2  (exit=0, 0.21s)
+
+$ moon info && moon fmt  (exit=0, 0.23s)
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:3:3 ]
+   │
+ 3 │   "fluxionlab/delta/patch",
+   │   ────────────┬───────────  
+   │               ╰───────────── Warning (unused_package): Unused package 'fluxionlab/delta/patch'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:5:3 ]
+   │
+ 5 │   "fluxionlab/delta/list_ops",
+   │   ─────────────┬─────────────  
+   │                ╰─────────────── Warning (unused_package): Unused package 'fluxionlab/delta/list_ops'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:7:3 ]
+   │
+ 7 │   "fluxionlab/delta/set",
+   │   ───────────┬──────────  
+   │              ╰──────────── Warning (unused_package): Unused package 'fluxionlab/delta/set'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:8:3 ]
+   │
+ 8 │   "fluxionlab/delta/time",
+   │   ───────────┬───────────  
+   │              ╰───────────── Warning (unused_package): Unused package 'fluxionlab/delta/time'
+───╯
+Warning: [0029]
+    ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:10:3 ]
+    │
+ 10 │   "fluxionlab/delta/selection",
+    │   ──────────────┬─────────────  
+    │                 ╰─────────────── Warning (unused_package): Unused package 'fluxionlab/delta/selection'
+────╯
+Finished. moon: ran 20 tasks, now up to date (5 warnings, 0 errors)
+Finished. moon: ran 86 tasks, now up to date
+
+$ moon fmt --check  (exit=0, 0.11s)
+Finished. moon: ran 86 tasks, now up to date
+
+$ moon check --deny-warn --target native  (exit=1, 0.19s)
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:3:3 ]
+   │
+ 3 │   "fluxionlab/delta/patch",
+   │   ────────────┬───────────  
+   │               ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/patch'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:5:3 ]
+   │
+ 5 │   "fluxionlab/delta/list_ops",
+   │   ─────────────┬─────────────  
+   │                ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/list_ops'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:7:3 ]
+   │
+ 7 │   "fluxionlab/delta/set",
+   │   ───────────┬──────────  
+   │              ╰──────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/set'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:8:3 ]
+   │
+ 8 │   "fluxionlab/delta/time",
+   │   ───────────┬───────────  
+   │              ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/time'
+───╯
+Error: [0029]
+    ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:10:3 ]
+    │
+ 10 │   "fluxionlab/delta/selection",
+    │   ──────────────┬─────────────  
+    │                 ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/selection'
+────╯
+Failed with 0 warnings, 5 errors.
+Error: failed when checking project
+
+$ moon check --deny-warn --target js  (exit=1, 0.21s)
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:3:3 ]
+   │
+ 3 │   "fluxionlab/delta/patch",
+   │   ────────────┬───────────  
+   │               ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/patch'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:5:3 ]
+   │
+ 5 │   "fluxionlab/delta/list_ops",
+   │   ─────────────┬─────────────  
+   │                ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/list_ops'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:7:3 ]
+   │
+ 7 │   "fluxionlab/delta/set",
+   │   ───────────┬──────────  
+   │              ╰──────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/set'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:8:3 ]
+   │
+ 8 │   "fluxionlab/delta/time",
+   │   ───────────┬───────────  
+   │              ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/time'
+───╯
+Error: [0029]
+    ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:10:3 ]
+    │
+ 10 │   "fluxionlab/delta/selection",
+    │   ──────────────┬─────────────  
+    │                 ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/selection'
+────╯
+Failed with 0 warnings, 5 errors.
+Error: failed when checking project
+
+$ moon check --deny-warn --target wasm-gc  (exit=1, 0.21s)
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:3:3 ]
+   │
+ 3 │   "fluxionlab/delta/patch",
+   │   ────────────┬───────────  
+   │               ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/patch'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:5:3 ]
+   │
+ 5 │   "fluxionlab/delta/list_ops",
+   │   ─────────────┬─────────────  
+   │                ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/list_ops'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:7:3 ]
+   │
+ 7 │   "fluxionlab/delta/set",
+   │   ───────────┬──────────  
+   │              ╰──────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/set'
+───╯
+Error: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:8:3 ]
+   │
+ 8 │   "fluxionlab/delta/time",
+   │   ───────────┬───────────  
+   │              ╰───────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/time'
+───╯
+Error: [0029]
+    ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:10:3 ]
+    │
+ 10 │   "fluxionlab/delta/selection",
+    │   ──────────────┬─────────────  
+    │                 ╰─────────────── Error Warning (unused_package): Unused package 'fluxionlab/delta/selection'
+────╯
+Failed with 0 warnings, 5 errors.
+Error: failed when checking project
+
+$ moon test -p fluxionlab/delta --target all --release  (exit=0, 2.19s)
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:3:3 ]
+   │
+ 3 │   "fluxionlab/delta/patch",
+   │   ────────────┬───────────  
+   │               ╰───────────── Warning (unused_package): Unused package 'fluxionlab/delta/patch'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:5:3 ]
+   │
+ 5 │   "fluxionlab/delta/list_ops",
+   │   ─────────────┬─────────────  
+   │                ╰─────────────── Warning (unused_package): Unused package 'fluxionlab/delta/list_ops'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:7:3 ]
+   │
+ 7 │   "fluxionlab/delta/set",
+   │   ───────────┬──────────  
+   │              ╰──────────── Warning (unused_package): Unused package 'fluxionlab/delta/set'
+───╯
+Warning: [0029]
+   ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:8:3 ]
+   │
+ 8 │   "fluxionlab/delta/time",
+   │   ───────────┬───────────  
+   │              ╰───────────── Warning (unused_package): Unused package 'fluxionlab/delta/time'
+───╯
+Warning: [0029]
+    ╭─[ /private/tmp/delta_q07_d0_probe2/src/moon.pkg:10:3 ]
+    │
+ 10 │   "fluxionlab/delta/selection",
+    │   ──────────────┬─────────────  
+    │                 ╰─────────────── Warning (unused_package): Unused package 'fluxionlab/delta/selection'
+────╯
+Total tests: 2, passed: 2, failed: 0. [wasm]
+Total tests: 2, passed: 2, failed: 0. [wasm-gc]
+Total tests: 2, passed: 2, failed: 0. [js]
+Total tests: 2, passed: 2, failed: 0. [native]
