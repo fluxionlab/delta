@@ -3108,3 +3108,458 @@ test "wb: DEF-08-H - unguarded external Scheduler re-entering autorun, once, and
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: Run-1 effect self-mutation convergence with SyncScheduler, QueueScheduler, sync autorun, and once" {
+  let rt = Runtime::new()
+
+  // 1. SyncScheduler autorun mutating newly tracked atom on Run 1
+  let a = Atom::new(rt, 0)
+  let sync_s = SyncScheduler::new()
+  let sync_log : Array[Int32] = []
+  let h_sync = autorun_with_options(rt, scheduler=sync_s, fn(_ctx) {
+    let v = a.get()
+    sync_log.push(v)
+    if v == 0 {
+      a.set(1)
+    }
+  })
+  assert_eq(sync_log, [0, 1])
+  assert_diagnostics_consistent(rt)
+
+  // 2. Sync autorun mutating newly tracked atom on Run 1 and on newly entered branch
+  let flag = Atom::new(rt, false)
+  let b = Atom::new(rt, 10)
+  let ar_log : Array[(Bool, Int32)] = []
+  let h_ar = autorun(rt, fn() {
+    let f = flag.get()
+    if !f {
+      ar_log.push((false, -1))
+    } else {
+      let bv = b.get()
+      ar_log.push((true, bv))
+      if bv == 10 {
+        b.set(20)
+      }
+    }
+  })
+  assert_eq(ar_log, [(false, -1)])
+  flag.set(true)
+  assert_eq(ar_log, [(false, -1), (true, 10), (true, 20)])
+  assert_diagnostics_consistent(rt)
+
+  // 3. once mutating atom AND returning true on Run 1 (sync + QueueScheduler) -> 0 zombie runs
+  let c1 = Atom::new(rt, 0)
+  let o1_runs = Ref(0)
+  let o1 = once(rt, fn() {
+    o1_runs.val += 1
+    let v = c1.get()
+    if v == 0 {
+      c1.set(1)
+    }
+    true
+  })
+  assert_false(o1.is_alive())
+  assert_eq(o1_runs.val, 1)
+  assert_eq(c1.raw(), 1)
+  assert_diagnostics_consistent(rt)
+
+  let q = QueueScheduler::new()
+  let c2 = Atom::new(rt, 0)
+  let o2_runs = Ref(0)
+  let o2 = once_with_options(rt, scheduler=q, fn(_ctx) {
+    o2_runs.val += 1
+    let v = c2.get()
+    if v == 0 {
+      c2.set(1)
+    }
+    true
+  })
+  assert_false(o2.is_alive())
+  assert_eq(o2_runs.val, 1)
+  assert_eq(c2.raw(), 1)
+  q.flush()
+  assert_eq(o2_runs.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // 4. once_with_options(QueueScheduler) multi-step transition starting from Run 1
+  let state = Atom::new(rt, "pending")
+  let is_pending = Computed::new(rt, fn() { state.get() == "pending" })
+  let is_proc = Computed::new(rt, fn() { state.get() == "processing" })
+  let o3_runs = Ref(0)
+  let o3 = once_with_options(rt, scheduler=q, fn(_ctx) {
+    o3_runs.val += 1
+    if is_pending.get() {
+      state.set("processing")
+      false
+    } else {
+      !is_proc.get()
+    }
+  })
+  assert_true(o3.is_alive())
+  assert_eq(o3_runs.val, 1)
+  assert_eq(q.pending_count(), 1)
+  assert_diagnostics_consistent(rt)
+
+  q.flush()
+  assert_true(o3.is_alive())
+  assert_eq(o3_runs.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  state.set("done")
+  q.flush()
+  assert_false(o3.is_alive())
+  assert_eq(o3_runs.val, 3)
+  assert_diagnostics_consistent(rt)
+
+  h_sync.dispose()
+  h_ar.dispose()
+  a.dispose()
+  flag.dispose()
+  b.dispose()
+  c1.dispose()
+  c2.dispose()
+  is_pending.dispose()
+  is_proc.dispose()
+  state.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: >=100 dynamic nested Computed/autorun stress graph keeps full Arena reconciliation and zero residue (C-01/R-03)" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let q = QueueScheduler::new()
+
+  let mode = root.with_scope(fn() { Atom::new(rt, true) })
+  let branch_idx = root.with_scope(fn() { Atom::new(rt, 0) })
+  let finish_once = root.with_scope(fn() { Atom::new(rt, false) })
+  let bases : Array[Atom[Int32]] = []
+  let sub_scopes : Array[OwnerScope] = []
+  let early_computeds : Array[Computed[Int32]] = []
+  let early_effects : Array[EffectHandle] = []
+
+  root.with_scope(fn() {
+    for i = 0; i < 6; i = i + 1 {
+      bases.push(Atom::new(rt, i + 1))
+    }
+    // 10 sub-scopes * (6 Computeds + 6 Effects) = 120 live Computeds + Effects (>= 100)
+    for g = 0; g < 10; g = g + 1 {
+      let ss = rt.create_scope()
+      sub_scopes.push(ss)
+      ss.with_scope(fn() {
+        let a1 = bases[g % bases.length()]
+        let a2 = bases[(g + 2) % bases.length()]
+        let a3 = bases[(g + 4) % bases.length()]
+
+        let c1 = Computed::new(rt, fn() { a1.get() + g })
+        let c2 = Computed::new(rt, fn() { a2.get() * 2 })
+        let c3 = Computed::new(rt, fn() {
+          if mode.get() {
+            c1.get() + c2.get()
+          } else {
+            a3.get() + branch_idx.get()
+          }
+        })
+        let c_outer = Computed::new_with_options(rt, eq=fn(x, y) { x == y }, fn(
+          ctx,
+        ) {
+          ctx.on_cleanup(fn() { () })
+          let c_inner = Computed::new(rt, fn() {
+            if branch_idx.get() % 2 == 0 {
+              c3.get() * 3
+            } else {
+              c1.get() + a3.get()
+            }
+          })
+          c_inner.get()
+        })
+        let c_sched = Computed::new_with_options(
+          rt,
+          eq=fn(x, y) { x == y },
+          scheduler=q,
+          fn(_ctx) { c_outer.get() + a2.get() },
+        )
+        if g % 3 == 0 {
+          early_computeds.push(c2)
+        }
+
+        for k = 0; k < 2; k = k + 1 {
+          let h = autorun_with_options(rt, fn(ctx) {
+            ctx.on_cleanup(fn() { () })
+            let ov = if (branch_idx.get() + k) % 2 == 0 {
+              c_outer.get()
+            } else {
+              c1.get()
+            }
+            ignore(
+              autorun_with_options(rt, fn(ictx) {
+                ictx.on_cleanup(fn() { () })
+                ignore(ov + c_sched.get())
+              }),
+            )
+          })
+          if g % 4 == 1 && k == 1 {
+            early_effects.push(h)
+          }
+        }
+        ignore(
+          once(rt, fn() {
+            ignore(a1.get())
+            finish_once.get()
+          }),
+        )
+        ignore(on_change(rt, a1, fn(_o, _n) { () }))
+      })
+    }
+  })
+
+  // Peak diagnostics + full Arena table reconciliation
+  let peak = rt.diagnostics()
+  assert_true(peak.active_computeds >= 60)
+  assert_true(peak.active_effects >= 60)
+  assert_true(peak.active_computeds + peak.active_effects >= 120)
+  assert_diagnostics_consistent(rt)
+
+  // Dynamic branch flip inside nested batch + reconciliation
+  rt.batch(fn() {
+    mode.set(false)
+    rt.batch(fn() {
+      branch_idx.set(1)
+      bases[0].set(50)
+      bases[3].set(60)
+    })
+  })
+  assert_diagnostics_consistent(rt)
+
+  q.flush()
+  assert_diagnostics_consistent(rt)
+
+  // Flip branches back + flush
+  rt.batch(fn() {
+    mode.set(true)
+    branch_idx.set(2)
+    bases[1].set(70)
+  })
+  q.flush()
+  assert_diagnostics_consistent(rt)
+
+  // Partial early disposal + reconciliation
+  sub_scopes[0].dispose()
+  sub_scopes[7].dispose()
+  for i = 0; i < early_computeds.length(); i = i + 1 {
+    early_computeds[i].dispose()
+  }
+  for i = 0; i < early_effects.length(); i = i + 1 {
+    early_effects[i].dispose()
+  }
+  assert_diagnostics_consistent(rt)
+
+  // Mutate after partial disposal + complete surviving `once` effects
+  bases[2].set(99)
+  q.flush()
+  assert_diagnostics_consistent(rt)
+  finish_once.set(true)
+  assert_diagnostics_consistent(rt)
+
+  // Root OwnerScope::dispose -> full Arena reconciliation + strict zero residue
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+  // Verify every single table slot is recycled into free lists with zero closures
+  assert_eq(rt.free_scopes.length(), rt.scopes.length())
+  assert_eq(rt.free_signals.length(), rt.signals.length())
+  assert_eq(rt.free_effects.length(), rt.effects.length())
+}
+
+///|
+test "wb: high-intensity Arena SlotMap 25-round recycling and stale-handle guard stress (R-03)" {
+  let rt = Runtime::new()
+  let q = QueueScheduler::new()
+
+  let stale_scopes : Array[ScopeId] = []
+  let stale_signals : Array[SignalId] = []
+  let stale_effects : Array[EffectId] = []
+
+  // Run 25 churn rounds exercising allocation, dense edges, duplicate tracking,
+  // dynamic branch pruning, scheduled flush & clear, manual effect tracking,
+  // partial manual disposal, full round scope teardown, and stale-handle rejection.
+  for round = 0; round < 25; round = round + 1 {
+    let rscope = rt.create_scope()
+    let child_s1 = rscope.with_scope(fn() { rt.create_scope() })
+    let child_s2 = rscope.with_scope(fn() { rt.create_scope() })
+
+    let a = child_s1.with_scope(fn() { Atom::new(rt, round) })
+    let b = child_s1.with_scope(fn() { Atom::new(rt, round * 2) })
+    let flag = child_s1.with_scope(fn() { Atom::new(rt, round % 2 == 0) })
+    let csig = child_s1.with_scope(fn() { rt.create_custom_signal() })
+
+    let c1 = child_s1.with_scope(fn() {
+      Computed::new(rt, fn() {
+        // Duplicate read of `a` must dedupe cleanly
+        let x = a.get() + a.get()
+        if flag.get() {
+          rt.track_signal(csig)
+          x + b.get()
+        } else {
+          x
+        }
+      })
+    })
+    let c2 = child_s2.with_scope(fn() {
+      Computed::new_with_options(rt, eq=fn(x, y) { x == y }, scheduler=q, fn(
+        ctx,
+      ) {
+        ctx.on_cleanup(fn() { () })
+        c1.get() * 3
+      })
+    })
+
+    let ar_runs = Ref(0)
+    let ar_h = child_s2.with_scope(fn() {
+      autorun(rt, fn() {
+        ar_runs.val += 1
+        let v = c1.get()
+        ignore(c2.get())
+        if flag.get() {
+          ignore(
+            autorun(rt, fn() {
+              ignore(b.get())
+              ignore(v)
+            }),
+          )
+        }
+      })
+    })
+    let once_h = child_s2.with_scope(fn() {
+      once(rt, fn() {
+        ignore(a.get())
+        b.get() > round * 2 + 5
+      })
+    })
+    let oc_h = child_s2.with_scope(fn() { on_change(rt, a, fn(_o, _n) { () }) })
+    let man_eff = child_s2.with_scope(fn() {
+      let eid = rt.create_manual_effect(fn() { () })
+      rt.manual_track(eid, a.id().unwrap())
+      rt.manual_track(eid, csig)
+      rt.manual_track(eid, c1.id())
+      eid
+    })
+
+    assert_diagnostics_consistent(rt)
+
+    // Probe a window of stale handles from previous rounds against the live
+    // recycled occupants: every stale handle must be rejected without touching
+    // any live slot!
+    let live_before_probe = rt.diagnostics()
+    let probe_start = if stale_scopes.length() > 12 {
+      stale_scopes.length() - 12
+    } else {
+      0
+    }
+    for i = probe_start; i < stale_scopes.length(); i = i + 1 {
+      let sid = stale_scopes[i]
+      assert_false(rt.is_scope_alive(sid))
+      rt.dispose_scope(sid)
+    }
+    let sig_probe_start = if stale_signals.length() > 16 {
+      stale_signals.length() - 16
+    } else {
+      0
+    }
+    for i = sig_probe_start; i < stale_signals.length(); i = i + 1 {
+      let sid = stale_signals[i]
+      assert_false(rt.is_signal_alive(sid))
+      rt.notify_signal(sid)
+      rt.dispose_signal(sid)
+      rt.manual_track(man_eff, sid)
+    }
+    let eff_probe_start = if stale_effects.length() > 16 {
+      stale_effects.length() - 16
+    } else {
+      0
+    }
+    for i = eff_probe_start; i < stale_effects.length(); i = i + 1 {
+      let eid = stale_effects[i]
+      assert_false(rt.is_effect_alive(eid))
+      rt.manual_track(eid, a.id().unwrap())
+      rt.clear_effect_deps(eid)
+      rt.dispose_effect(eid)
+    }
+    assert_eq(rt.diagnostics(), live_before_probe)
+    assert_diagnostics_consistent(rt)
+
+    // Mutate, flip branch, notify custom signal, exercise batch + q.clear/flush
+    rt.batch(fn() {
+      a.set(round + 10)
+      flag.set(!flag.raw())
+      rt.notify_signal(csig)
+    })
+    if round % 3 == 0 {
+      q.clear()
+      a.set(round + 20)
+    }
+    q.flush()
+    assert_diagnostics_consistent(rt)
+
+    // Exercise clear_effect_deps + re-track + once self-disposal on even rounds
+    rt.clear_effect_deps(man_eff)
+    assert_diagnostics_consistent(rt)
+    rt.manual_track(man_eff, c1.id())
+    if round % 2 == 0 {
+      b.set(round * 2 + 10)
+      assert_false(once_h.is_alive())
+    } else {
+      once_h.dispose()
+    }
+    assert_diagnostics_consistent(rt)
+
+    // Dispose half manually, half via rscope.dispose()
+    if round % 2 == 1 {
+      ar_h.dispose()
+      oc_h.dispose()
+      rt.dispose_effect(man_eff)
+      c2.dispose()
+      assert_diagnostics_consistent(rt)
+    }
+
+    // Record IDs before tearing down round scope so next rounds probe them
+    stale_scopes.push(rscope.id())
+    stale_scopes.push(child_s1.id())
+    stale_scopes.push(child_s2.id())
+    stale_signals.push(a.id().unwrap())
+    stale_signals.push(b.id().unwrap())
+    stale_signals.push(csig)
+    stale_signals.push(c1.id())
+    stale_signals.push(c2.id())
+    stale_effects.push(ar_h.id())
+    stale_effects.push(once_h.id())
+    stale_effects.push(oc_h.id())
+    stale_effects.push(man_eff)
+
+    rscope.dispose()
+    q.flush()
+    assert_diagnostics_consistent(rt)
+    assert_true(rt.diagnostics().is_clean())
+  }
+
+  // Verify genuine SlotMap recycling: table lengths stay tiny compared to
+  // cumulative creations, and generations strictly advanced past 1.
+  let final_diag = rt.diagnostics()
+  assert_true(final_diag.is_clean())
+  assert_true(final_diag.created_scopes >= 150)
+  assert_true(final_diag.created_atoms == 75)
+  assert_true(final_diag.created_computeds == 50)
+  assert_true(final_diag.created_custom_signals == 25)
+  assert_true(final_diag.created_effects >= 100)
+  assert_true(final_diag.created_edges >= 200)
+
+  assert_true(rt.scopes.length() < final_diag.created_scopes / 5)
+  assert_true(rt.signals.length() < final_diag.total_created_signals() / 5)
+  assert_true(rt.effects.length() < final_diag.created_effects / 5)
+  assert_true(rt.scopes[0].gen > 10)
+  assert_true(rt.signals[0].gen > 10)
+  assert_true(rt.effects[0].gen > 10)
+  assert_diagnostics_consistent(rt)
+}

@@ -837,7 +837,13 @@ pub fn Runtime::track_signal(self : Runtime, id : SignalId) -> Unit {
   match self.tracking_stack[len - 1] {
     Active(subscriber, collected) =>
       match collected {
-        Some(deps) => if !array_contains(deps, id) { deps.push(id) }
+        Some(deps) =>
+          if !array_contains(deps, id) {
+            deps.push(id)
+            if subscriber.to_effect_id() is Some(_) {
+              ignore(self.add_edge(id, subscriber))
+            }
+          }
         None => ignore(self.add_edge(id, subscriber))
       }
     Untracked => ()
@@ -1355,11 +1361,30 @@ fn Runtime::run_effect_guarded(
   }
   let slot = self.effects[id.index]
   if slot.running {
+    slot.pending_rerun = true
     return
   }
   slot.running = true
-  defer (if self.is_effect_alive(id) { self.effects[id.index].running = false })
-  cb()
+  defer (if self.is_effect_alive(id) {
+    self.effects[id.index].running = false
+    self.effects[id.index].pending_rerun = false
+  })
+  let mut iters : Int32 = 0
+  while self.is_effect_active(id) {
+    let cur = self.effects[id.index]
+    if iters > 0 && !cur.pending_rerun {
+      break
+    }
+    iters += 1
+    if iters > MAX_FLUSH_WAVES {
+      cur.dirty = false
+      cur.pending_rerun = false
+      abort("Effect exceeded maximum re-entrant execution limit")
+    }
+    cur.dirty = false
+    cur.pending_rerun = false
+    cb()
+  }
 }
 
 ///|
@@ -1747,13 +1772,11 @@ fn Runtime::run_tracked_effect(
   if !self.is_effect_active(id) {
     return
   }
-  // If a scheduled effect's on_cleanup mutated its own upstream (or triggered
-  // a re-entrant scheduler callback), the immediately following body() already
-  // reads the latest upstream values.
-  if slot.scheduler is Some(_) {
-    slot.dirty = false
-    slot.pending_rerun = false
-  }
+  // If on_cleanup mutated this effect's own upstream (or triggered a re-entrant
+  // flush/scheduler callback), the immediately following body() already reads
+  // the latest upstream values.
+  slot.dirty = false
+  slot.pending_rerun = false
   let sub_id = SubscriberId::from_effect(id)
   let new_eval_scope = self.alloc_eval_scope(sub_id, slot.owner)
   slot.eval_scope = Some(new_eval_scope)
