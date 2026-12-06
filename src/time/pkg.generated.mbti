@@ -1,0 +1,74 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/time"
+
+import {
+  "fluxionlab/delta/core",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct RxTime {
+  // private fields
+}
+pub fn RxTime::add(Self, Double) -> Self
+pub fn RxTime::add_atom(Self, @core.Atom[Double]) -> Self
+pub fn RxTime::add_time(Self, Self) -> Self
+pub fn RxTime::destroy(Self) -> Unit
+pub fn RxTime::dispose(Self) -> Unit
+pub fn RxTime::div(Self, Double) -> Self
+pub fn RxTime::div_atom(Self, @core.Atom[Double]) -> Self
+pub fn RxTime::eq(Self, Double) -> @core.Atom[Bool]
+pub fn RxTime::eq_atom(Self, @core.Atom[Double]) -> @core.Atom[Bool]
+pub fn RxTime::eq_time(Self, Self) -> @core.Atom[Bool]
+pub fn RxTime::gt(Self, Double) -> @core.Atom[Bool]
+pub fn RxTime::gt_atom(Self, @core.Atom[Double]) -> @core.Atom[Bool]
+pub fn RxTime::gt_time(Self, Self) -> @core.Atom[Bool]
+pub fn RxTime::is_alive(Self) -> Bool
+pub fn RxTime::is_resolved(Self) -> Bool
+pub fn RxTime::lt(Self, Double) -> @core.Atom[Bool]
+pub fn RxTime::lt_atom(Self, @core.Atom[Double]) -> @core.Atom[Bool]
+pub fn RxTime::lt_time(Self, Self) -> @core.Atom[Bool]
+pub fn RxTime::mul(Self, Double) -> Self
+pub fn RxTime::mul_atom(Self, @core.Atom[Double]) -> Self
+pub fn RxTime::new(@core.Runtime, &Clock) -> Self
+pub fn RxTime::resolve(Self, (Double) -> Bool) -> @core.Atom[Bool]
+pub fn RxTime::simplify(Self) -> (Double, Double)
+pub fn RxTime::sub(Self, Double) -> Self
+pub fn RxTime::sub_atom(Self, @core.Atom[Double]) -> Self
+pub fn RxTime::sub_time(Self, Self) -> Self
+pub fn RxTime::subscribe(Self, Double) -> @core.Atom[Double]
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct TimerId {
+  // private fields
+}
+pub fn TimerId::new(Int64) -> Self
+pub fn TimerId::raw(Self) -> Int64
+
+pub struct VirtualClock {
+  // private fields
+}
+pub fn VirtualClock::advance_by(Self, Double) -> Unit
+pub fn VirtualClock::advance_to(Self, Double) -> Unit
+pub fn VirtualClock::cancel_timer(Self, TimerId) -> Unit
+pub fn VirtualClock::new(initial_ms? : Double) -> Self
+pub fn VirtualClock::next_due_ms(Self) -> Double?
+pub fn VirtualClock::now_ms(Self) -> Double
+pub fn VirtualClock::pending_count(Self) -> Int32
+pub fn VirtualClock::set_interval(Self, Double, () -> Unit) -> TimerId
+pub fn VirtualClock::set_timeout(Self, Double, () -> Unit) -> TimerId
+pub impl Clock for VirtualClock
+
+// Type aliases
+
+// Traits
+pub(open) trait Clock {
+  fn now_ms(Self) -> Double
+  fn set_timeout(Self, Double, () -> Unit) -> TimerId
+  fn set_interval(Self, Double, () -> Unit) -> TimerId
+  fn cancel_timer(Self, TimerId) -> Unit
+}
