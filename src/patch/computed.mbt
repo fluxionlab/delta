@@ -126,7 +126,9 @@ pub fn[P] PatchTrackContext::track_signal_with(
       if needs_full.val {
         return
       }
-      let p = rt.untrack(fn() { make_patch() })
+      rt.enter_untrack()
+      let p = make_patch()
+      rt.exit_untrack()
       if !needs_full.val {
         pending.push(p)
         rt.notify_signal(trigger_sig)
@@ -194,6 +196,7 @@ priv struct PatchState[T, P] {
   mut value : T?
   mut phase : PatchPhase
   mut eval_scope : @core.OwnerScope?
+  mut cached_ctx : PatchTrackContext[P]?
   pending : Array[P]
   needs_full : Ref[Bool]
 }
@@ -232,11 +235,13 @@ pub fn[T, P] PatchableComputed::new(
     value: None,
     phase: FullRecompute,
     eval_scope: None,
+    cached_ctx: None,
     pending: [],
     needs_full: Ref(false),
   }
   own_scope.on_cleanup(fn() {
     state.eval_scope = None
+    state.cached_ctx = None
     state.pending.clear()
     state.needs_full.val = false
   })
@@ -290,7 +295,12 @@ pub fn[T, P] PatchableComputed::new(
       pending: state.pending,
       needs_full: state.needs_full,
     }
-    let next = rt.untrack(fn() { new_eval.with_scope(fn() { compute(ctx) }) })
+    state.cached_ctx = Some(ctx)
+    rt.enter_untrack()
+    rt.enter_scope(new_eval)
+    let next = compute(ctx)
+    rt.exit_scope()
+    rt.exit_untrack()
     if !rt.is_scope_alive(own_scope_id) {
       // Preserve initial value if compute disposed self on initial construction
       // so peek()/get() remains total.
@@ -336,8 +346,6 @@ pub fn[T, P] PatchableComputed::new(
         run_full(false)
         return
       }
-      let patches = state.pending.copy()
-      state.pending.clear()
       let cur_eval = match state.eval_scope {
         Some(es) =>
           if es.is_alive() {
@@ -351,24 +359,35 @@ pub fn[T, P] PatchableComputed::new(
           return
         }
       }
-      let ctx : PatchTrackContext[P] = {
-        rt,
-        eval_scope: cur_eval,
-        main_effect_id: eid,
-        trigger_sig,
-        pending: state.pending,
-        needs_full: state.needs_full,
+      let patches = state.pending.copy()
+      state.pending.clear()
+      let ctx = match state.cached_ctx {
+        Some(c) => c
+        None => {
+          let c : PatchTrackContext[P] = {
+            rt,
+            eval_scope: cur_eval,
+            main_effect_id: eid,
+            trigger_sig,
+            pending: state.pending,
+            needs_full: state.needs_full,
+          }
+          state.cached_ctx = Some(c)
+          c
+        }
       }
-      let outcome = rt.untrack(fn() {
-        cur_eval.with_scope(fn() { apply_patch(ctx, cur_val, patches) })
-      })
+      rt.enter_untrack()
+      rt.enter_scope(cur_eval)
+      let outcome = apply_patch(ctx, cur_val, patches)
+      rt.exit_scope()
+      rt.exit_untrack()
       if !rt.is_scope_alive(own_scope_id) {
         return
       }
       match outcome {
         Applied(next) => {
           state.value = Some(next)
-          if rt.is_signal_alive(output_sig) {
+          if rt.has_subscribers(output_sig) {
             rt.notify_signal(output_sig)
           }
         }

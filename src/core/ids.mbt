@@ -68,7 +68,6 @@ pub fn EffectId::gen(self : EffectId) -> Int32 {
 /// Computed signal or an Effect). Stored directly in Arena adjacency arrays
 /// without heap allocation or object back-references.
 #valtype
-#derive(Eq)
 priv struct SubscriberId {
   kind : Int32
   index : Int32
@@ -89,22 +88,4 @@ fn SubscriberId::from_computed(id : SignalId) -> SubscriberId {
 ///|
 fn SubscriberId::from_effect(id : EffectId) -> SubscriberId {
   { kind: SUBSCRIBER_KIND_EFFECT, index: id.index, gen: id.gen, }
-}
-
-///|
-fn SubscriberId::to_computed_id(self : SubscriberId) -> SignalId? {
-  if self.kind == SUBSCRIBER_KIND_COMPUTED {
-    Some({ index: self.index, gen: self.gen, })
-  } else {
-    None
-  }
-}
-
-///|
-fn SubscriberId::to_effect_id(self : SubscriberId) -> EffectId? {
-  if self.kind == SUBSCRIBER_KIND_EFFECT {
-    Some({ index: self.index, gen: self.gen, })
-  } else {
-    None
-  }
 }

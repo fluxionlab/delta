@@ -1,6 +1,12 @@
 ///|
+priv struct AtomCell[T] {
+  mut val : T
+  eq : (T, T) -> Bool
+}
+
+///|
 priv enum AtomRepr[T] {
-  Mutable(Runtime, SignalId, Ref[T], (T, T) -> Bool)
+  Mutable(Runtime, Int32, Int32, AtomCell[T])
   Fixed(T)
   Lazy(() -> T)
 }
@@ -30,8 +36,8 @@ pub fn[T] Atom::new_with_eq(
   initial : T,
   eq : (T, T) -> Bool,
 ) -> Atom[T] {
-  let id = rt.alloc_signal(Atom)
-  { repr: Mutable(rt, id, Ref(initial), eq), }
+  let id = rt.alloc_signal(KIND_ATOM)
+  { repr: Mutable(rt, id.index, id.gen, { val: initial, eq, }), }
 }
 
 ///|
@@ -53,9 +59,9 @@ pub fn[T] Atom::from_lazy(getter : () -> T) -> Atom[T] {
 /// the fast path and skip tracking.
 pub fn[T] Atom::get(self : Atom[T]) -> T {
   match self.repr {
-    Mutable(rt, id, cell, _) => {
-      if rt.is_tracking() {
-        rt.track_signal(id)
+    Mutable(rt, idx, gen, cell) => {
+      if rt.tracking_stack.length() > 0 {
+        rt.track_signal_raw(idx, gen)
       }
       cell.val
     }
@@ -68,7 +74,7 @@ pub fn[T] Atom::get(self : Atom[T]) -> T {
 /// Reads the current value without tracking any dependency on this atom.
 pub fn[T] Atom::peek(self : Atom[T]) -> T {
   match self.repr {
-    Mutable(_, _, cell, _) => cell.val
+    Mutable(_, _, _, cell) => cell.val
     Fixed(v) => v
     Lazy(getter) => getter()
   }
@@ -86,15 +92,21 @@ pub fn[T] Atom::raw(self : Atom[T]) -> T {
 /// Safe no-op on `Fixed`, `Lazy`, or disposed atoms.
 pub fn[T] Atom::set(self : Atom[T], next : T) -> Unit {
   match self.repr {
-    Mutable(rt, id, cell, eq) => {
-      if !rt.is_signal_alive(id) {
+    Mutable(rt, idx, gen, cell) => {
+      if idx < 0 || idx >= rt.signals.length() {
         return
       }
-      if eq(cell.val, next) {
+      let slot = rt.signals[idx]
+      if !slot.alive || slot.gen != gen {
+        return
+      }
+      if (cell.eq)(cell.val, next) {
         return
       }
       cell.val = next
-      rt.notify_signal(id)
+      if slot.subscribers.length() > 0 {
+        rt.notify_signal_raw(idx, gen)
+      }
     }
     Fixed(_) | Lazy(_) => ()
   }
@@ -106,19 +118,25 @@ pub fn[T] Atom::set(self : Atom[T], next : T) -> Unit {
 /// Safe no-op on `Fixed`, `Lazy`, or disposed atoms.
 pub fn[T] Atom::update(self : Atom[T], f : (T) -> T) -> Unit {
   match self.repr {
-    Mutable(rt, id, cell, eq) => {
-      if !rt.is_signal_alive(id) {
+    Mutable(rt, idx, gen, cell) => {
+      if idx < 0 || idx >= rt.signals.length() {
+        return
+      }
+      let slot = rt.signals[idx]
+      if !slot.alive || slot.gen != gen {
         return
       }
       let next = f(cell.val)
-      if !rt.is_signal_alive(id) {
+      if !slot.alive || slot.gen != gen {
         return
       }
-      if eq(cell.val, next) {
+      if (cell.eq)(cell.val, next) {
         return
       }
       cell.val = next
-      rt.notify_signal(id)
+      if slot.subscribers.length() > 0 {
+        rt.notify_signal_raw(idx, gen)
+      }
     }
     Fixed(_) | Lazy(_) => ()
   }
@@ -129,7 +147,7 @@ pub fn[T] Atom::update(self : Atom[T], f : (T) -> T) -> Unit {
 /// atoms.
 pub fn[T] Atom::id(self : Atom[T]) -> SignalId? {
   match self.repr {
-    Mutable(_, id, _, _) => Some(id)
+    Mutable(_, idx, gen, _) => Some({ index: idx, gen, })
     Fixed(_) | Lazy(_) => None
   }
 }
@@ -139,7 +157,7 @@ pub fn[T] Atom::id(self : Atom[T]) -> SignalId? {
 /// stateless `Fixed`/`Lazy` atoms.
 pub fn[T] Atom::is_alive(self : Atom[T]) -> Bool {
   match self.repr {
-    Mutable(rt, id, _, _) => rt.is_signal_alive(id)
+    Mutable(rt, idx, gen, _) => rt.is_signal_alive({ index: idx, gen, })
     Fixed(_) | Lazy(_) => true
   }
 }
@@ -149,7 +167,7 @@ pub fn[T] Atom::is_alive(self : Atom[T]) -> Bool {
 /// Safe no-op on `Fixed`, `Lazy`, or already-disposed atoms.
 pub fn[T] Atom::dispose(self : Atom[T]) -> Unit {
   match self.repr {
-    Mutable(rt, id, _, _) => rt.dispose_signal(id)
+    Mutable(rt, idx, gen, _) => rt.dispose_signal({ index: idx, gen, })
     Fixed(_) | Lazy(_) => ()
   }
 }

@@ -36,7 +36,11 @@ pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
 /// disposed before the next re-run or upon disposal. Attached to the currently
 /// active `OwnerScope`, if any.
 pub fn autorun(rt : Runtime, f : () -> Unit) -> EffectHandle {
-  autorun_with_options(rt, fn(_ctx) { f() })
+  let id = rt.alloc_effect(None, None)
+  let run_cb = fn() { rt.run_tracked_autorun(id, f) }
+  rt.effects[id.index].on_notify = Some(run_cb)
+  rt.run_effect_guarded(id, run_cb)
+  { rt, id, }
 }
 
 ///|
@@ -53,8 +57,9 @@ pub fn autorun_with_options(
     f(ctx)
     false
   }
-  rt.effects[id.index].on_notify = Some(fn() { rt.run_tracked_effect(id, body) })
-  rt.run_effect_guarded(id, fn() { rt.run_tracked_effect(id, body) })
+  let run_cb = fn() { rt.run_tracked_effect(id, body) }
+  rt.effects[id.index].on_notify = Some(run_cb)
+  rt.run_effect_guarded(id, run_cb)
   { rt, id, }
 }
 
@@ -99,10 +104,11 @@ pub fn[T] on_change(
   handler : (T, T) -> Unit,
 ) -> EffectHandle {
   match atom.repr {
-    Mutable(atom_rt, sig_id, cell, eq) => {
+    Mutable(atom_rt, sig_idx, sig_gen, cell) => {
       if !physical_equal(rt, atom_rt) {
         abort("Atom belongs to a different Runtime")
       }
+      let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
       if !rt.is_signal_alive(sig_id) {
         return { rt, id: { index: -1, gen: 0, }, }
       }
@@ -115,7 +121,7 @@ pub fn[T] on_change(
           }
           let next = cell.val
           let old = prev.val
-          if eq(old, next) {
+          if (cell.eq)(old, next) {
             return
           }
           prev.val = next

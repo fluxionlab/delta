@@ -459,15 +459,59 @@ pub fn[T : Hash + Eq] create_selection(
   let spec = SelectionSpecState::new(
     rt, selected, auto_reset, "create_selection",
   )
+  let source_pending : Ref[Int32] = Ref(0)
+  let deferred_single : Ref[Bool] = Ref(false)
+  let use_direct_single = scheduler is None &&
+    (match selected {
+      Single(_) => true
+      Multi(_) => false
+    })
   @list.RxList::derived(
     rt,
     scheduler?,
     compute=fn(ctx, _writer) {
-      spec.init_and_track(ctx, 0)
-      ctx.track_channel(source.patch_channel(), fn(p) {
-        SelectionPatch::Source(p)
+      source_pending.val = 0
+      deferred_single.val = false
+      if use_direct_single {
+        spec.clear_state()
+        match selected {
+          Single(atom) => {
+            spec.applied_single.val = atom.peek()
+            match atom.id() {
+              Some(sig) => {
+                rt.enter_scope(ctx.scope())
+                let eff = rt.create_manual_effect(fn() {
+                  if source_pending.val == 0 {
+                    rt.enter_untrack()
+                    spec.apply_single_changed()
+                    rt.exit_untrack()
+                  } else {
+                    deferred_single.val = true
+                  }
+                })
+                rt.manual_track(eff, sig)
+                rt.exit_scope()
+              }
+              None => ()
+            }
+          }
+          Multi(_) => ()
+        }
+        ctx.track_channel(source.patch_channel(), fn(p) {
+          source_pending.val += 1
+          SelectionPatch::Source(p)
+        })
+      } else {
+        spec.init_and_track(ctx, 0)
+        ctx.track_channel(source.patch_channel(), fn(p) {
+          SelectionPatch::Source(p)
+        })
+      }
+      ctx.on_cleanup(fn() {
+        source_pending.val = 0
+        deferred_single.val = false
+        spec.clear_state()
       })
-      ctx.on_cleanup(fn() { spec.clear_state() })
       let items = source.peek_array()
       let len = items.length()
       let entries : Array[(T, @core.Atom[Bool])] = Array(capacity=len)
@@ -487,6 +531,9 @@ pub fn[T : Hash + Eq] create_selection(
         }
         match patches[p_idx] {
           SelectionPatch::Source(list_patch) => {
+            if use_direct_single && source_pending.val > 0 {
+              source_pending.val -= 1
+            }
             match list_patch {
               @patch.ListPatch::Splice(
                 start~,
@@ -555,6 +602,10 @@ pub fn[T : Hash + Eq] create_selection(
             spec.apply_multi_patch_run(run)
           }
         }
+      }
+      if use_direct_single && deferred_single.val {
+        deferred_single.val = false
+        spec.apply_single_changed()
       }
       @patch.PatchApplyResult::Applied
     },

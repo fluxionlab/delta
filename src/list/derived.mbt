@@ -70,6 +70,27 @@ pub fn[T] RxListWriter::splice(
 }
 
 ///|
+/// Inserts a single `item` at `index` in the derived list without allocating
+/// temporary slice arrays when no patch observers are attached.
+pub fn[T] RxListWriter::insert_at(
+  self : RxListWriter[T],
+  index : Int32,
+  item : T,
+) -> Unit {
+  self.list.insert_at_unchecked(index, item)
+}
+
+///|
+/// Removes a single element at `index` from the derived list without allocating
+/// temporary deleted arrays when no patch observers are attached.
+pub fn[T] RxListWriter::remove_at(
+  self : RxListWriter[T],
+  index : Int32,
+) -> Unit {
+  self.list.remove_at_unchecked(index)
+}
+
+///|
 /// Replaces the element at `index` in the derived list. Safe no-op if
 /// disposed; aborts with `"index out of range"` if `index` is out of bounds.
 pub fn[T] RxListWriter::set(

@@ -112,6 +112,8 @@ pub fn RetainedDiagnostics::total_created_signals(Self) -> Int32
 pub struct Runtime {
   // private fields
 }
+pub fn Runtime::attach_probed_autorun(Self, scheduler? : &Scheduler, initial_eval_scope? : OwnerScope, Array[SignalId], (TrackContext) -> Unit) -> EffectHandle
+pub fn Runtime::attach_probed_autorun_plain(Self, scheduler? : &Scheduler, initial_eval_scope? : OwnerScope, Array[SignalId], () -> Unit) -> EffectHandle
 pub fn[T] Runtime::batch(Self, () -> T raise?) -> T raise?
 pub fn Runtime::clear_effect_deps(Self, EffectId) -> Unit
 pub fn Runtime::create_custom_signal(Self) -> SignalId
@@ -123,9 +125,19 @@ pub fn Runtime::diagnostics(Self) -> RetainedDiagnostics
 pub fn Runtime::dispose_effect(Self, EffectId) -> Unit
 pub fn Runtime::dispose_scope(Self, ScopeId) -> Unit
 pub fn Runtime::dispose_signal(Self, SignalId) -> Unit
+pub fn Runtime::enter_batch(Self) -> Unit
+pub fn Runtime::enter_dep_probe(Self, Array[SignalId]) -> Unit
+pub fn Runtime::enter_scope(Self, OwnerScope) -> Unit
+pub fn Runtime::enter_untrack(Self) -> Unit
+pub fn Runtime::exit_batch(Self) -> Unit
+pub fn Runtime::exit_dep_probe(Self) -> Unit
+pub fn Runtime::exit_scope(Self) -> Unit
+pub fn Runtime::exit_untrack(Self) -> Unit
+pub fn Runtime::has_subscribers(Self, SignalId) -> Bool
 pub fn Runtime::in_batch(Self) -> Bool
 pub fn Runtime::is_effect_alive(Self, EffectId) -> Bool
 pub fn Runtime::is_scope_alive(Self, ScopeId) -> Bool
+pub fn Runtime::is_scope_empty(Self, ScopeId) -> Bool
 pub fn Runtime::is_signal_alive(Self, SignalId) -> Bool
 pub fn Runtime::is_tracking(Self) -> Bool
 pub fn Runtime::manual_track(Self, EffectId, SignalId) -> Unit

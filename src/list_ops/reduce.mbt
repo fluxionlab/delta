@@ -53,6 +53,7 @@ pub fn[T, U] reduce_to_atom_with_eq(
         None => deferred_full.val = true
       }
     }
+    let probe_deps : Array[@core.SignalId] = []
     let run_tracked_fold = fn(
       eval_scope : @core.OwnerScope,
       start_acc : U,
@@ -62,35 +63,29 @@ pub fn[T, U] reduce_to_atom_with_eq(
       if items.is_empty() {
         return start_acc
       }
-      eval_scope.with_scope(fn() {
-        let d0 = rt.diagnostics()
-        let is_first : Ref[Bool] = Ref(true)
-        let acc_ref : Ref[U] = Ref(start_acc)
-        let eh = @core.once(rt, fn() {
-          if is_first.val {
-            is_first.val = false
-            let mut acc = start_acc
-            for i = 0; i < items.length(); i = i + 1 {
-              acc = reduce_fn(acc, items[i], base_idx + i)
-            }
-            acc_ref.val = acc
-            false
-          } else {
-            rt.untrack(fn() { trigger_full() })
-            true
+      probe_deps.clear()
+      rt.enter_scope(eval_scope)
+      rt.enter_dep_probe(probe_deps)
+      let mut acc = start_acc
+      for i = 0; i < items.length(); i = i + 1 {
+        acc = reduce_fn(acc, items[i], base_idx + i)
+      }
+      rt.exit_dep_probe()
+      if !probe_deps.is_empty() {
+        let fired : Ref[Bool] = Ref(false)
+        let eh = rt.attach_probed_autorun(probe_deps, fn(_ctx) {
+          if !fired.val {
+            fired.val = true
+            rt.enter_untrack()
+            trigger_full()
+            rt.exit_untrack()
           }
         })
-        let d1 = rt.diagnostics()
-        if d1.created_edges == d0.created_edges &&
-          d1.created_atoms == d0.created_atoms &&
-          d1.created_computeds == d0.created_computeds &&
-          d1.created_custom_signals == d0.created_custom_signals {
-          eh.dispose()
-        } else {
-          watchers.push(eh)
-        }
-        acc_ref.val
-      })
+        watchers.push(eh)
+        probe_deps.clear()
+      }
+      rt.exit_scope()
+      acc
     }
     let pc = @patch.PatchableComputed::new(
       rt,
@@ -103,9 +98,32 @@ pub fn[T, U] reduce_to_atom_with_eq(
         }
         ctx.track_channel_same(source.patch_channel())
         ctx.on_cleanup(dispose_watchers)
-        let items = source.peek_array()
-        cur_len.val = items.length()
-        let next = run_tracked_fold(ctx.scope(), initial, items, 0)
+        let len = source.peek_length()
+        cur_len.val = len
+        let next = if len == 0 {
+          initial
+        } else {
+          probe_deps.clear()
+          rt.enter_scope(ctx.scope())
+          rt.enter_dep_probe(probe_deps)
+          let acc = source.peek_fold(initial, reduce_fn)
+          rt.exit_dep_probe()
+          if !probe_deps.is_empty() {
+            let fired : Ref[Bool] = Ref(false)
+            let eh = rt.attach_probed_autorun_plain(probe_deps, fn() {
+              if !fired.val {
+                fired.val = true
+                rt.enter_untrack()
+                trigger_full()
+                rt.exit_untrack()
+              }
+            })
+            watchers.push(eh)
+            probe_deps.clear()
+          }
+          rt.exit_scope()
+          acc
+        }
         if !out.is_alive() {
           op_scope.dispose()
           return next

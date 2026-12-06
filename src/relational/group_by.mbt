@@ -5,7 +5,7 @@ priv struct GroupSlot[T, K] {
   mut key : K?
   mut bucket_pos : Int32
   mut alive : Bool
-  item_scope : @core.OwnerScope
+  mut item_scope : @core.OwnerScope?
 }
 
 ///|
@@ -18,7 +18,13 @@ priv struct GroupBucket[T, K] {
 ///|
 fn[T, K] dispose_group_slot(slot : GroupSlot[T, K]) -> Unit {
   slot.alive = false
-  slot.item_scope.dispose()
+  match slot.item_scope {
+    Some(sc) => {
+      slot.item_scope = None
+      sc.dispose()
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -87,7 +93,16 @@ pub fn[T, K : Hash + Eq] group_by(
   let all_slots : Array[GroupSlot[T, K]] = []
   let buckets : Map[K, GroupBucket[T, K]] = Map([])
   let in_initial_compute : Ref[Bool] = Ref(false)
+  let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
+  let probe_deps : Array[@core.SignalId] = []
   let dispose_all_slots = fn() -> Unit {
+    match probe_scope.val {
+      Some(ps) => {
+        probe_scope.val = None
+        ps.dispose()
+      }
+      None => ()
+    }
     if all_slots.is_empty() {
       return
     }
@@ -95,6 +110,27 @@ pub fn[T, K : Hash + Eq] group_by(
     all_slots.clear()
     for i = 0; i < snapshot.length(); i = i + 1 {
       dispose_group_slot(snapshot[i])
+    }
+  }
+  let get_probe_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
+    match probe_scope.val {
+      Some(ps) =>
+        if ps.is_alive() {
+          ps
+        } else {
+          rt.enter_scope(eval_scope)
+          let ns = rt.create_scope()
+          rt.exit_scope()
+          probe_scope.val = Some(ns)
+          ns
+        }
+      None => {
+        rt.enter_scope(eval_scope)
+        let ns = rt.create_scope()
+        rt.exit_scope()
+        probe_scope.val = Some(ns)
+        ns
+      }
     }
   }
   let dispose_all_buckets = fn() -> Unit {
@@ -136,14 +172,26 @@ pub fn[T, K : Hash + Eq] group_by(
   ) -> Unit {
     match buckets.get(key) {
       Some(bucket) => {
-        splice_array(bucket.slots, pos, 1, [])
-        if bucket.slots.is_empty() {
-          buckets.remove(key)
-          writer.delete(key)
-          bucket.scope.dispose()
+        let last_idx = bucket.slots.length() - 1
+        if pos == last_idx {
+          ignore(bucket.slots.pop())
+          if bucket.slots.is_empty() {
+            buckets.remove(key)
+            writer.delete(key)
+            bucket.scope.dispose()
+          } else {
+            ignore(bucket.list.pop())
+          }
         } else {
-          reindex_bucket_slots(bucket.slots, pos)
-          ignore(bucket.list.splice(pos, 1))
+          ignore(bucket.slots.remove(pos))
+          if bucket.slots.is_empty() {
+            buckets.remove(key)
+            writer.delete(key)
+            bucket.scope.dispose()
+          } else {
+            reindex_bucket_slots(bucket.slots, pos)
+            ignore(bucket.list.splice(pos, 1))
+          }
         }
       }
       None => ()
@@ -157,10 +205,17 @@ pub fn[T, K : Hash + Eq] group_by(
   ) -> Unit {
     match buckets.get(key) {
       Some(bucket) => {
+        let len = bucket.slots.length()
         let pos = find_bucket_insert_pos(bucket.slots, slot.src_idx)
-        splice_array(bucket.slots, pos, 0, [slot])
-        reindex_bucket_slots(bucket.slots, pos)
-        ignore(bucket.list.splice(pos, 0, inserted=[slot.item]))
+        if pos == len {
+          slot.bucket_pos = len
+          bucket.slots.push(slot)
+          bucket.list.push(slot.item)
+        } else {
+          bucket.slots.insert(pos, slot)
+          reindex_bucket_slots(bucket.slots, pos)
+          ignore(bucket.list.splice(pos, 0, inserted=[slot.item]))
+        }
       }
       None => create_bucket(eval_scope, writer, key, [slot], [slot.item])
     }
@@ -171,61 +226,84 @@ pub fn[T, K : Hash + Eq] group_by(
     item : T,
     initial_src_idx : Int32,
   ) -> GroupSlot[T, K] {
-    let item_scope = eval_scope.with_scope(fn() { rt.create_scope() })
-    let slot : GroupSlot[T, K] = {
-      item,
-      src_idx: initial_src_idx,
-      key: None,
-      bucket_pos: -1,
-      alive: true,
-      item_scope,
-    }
-    let is_first : Ref[Bool] = Ref(true)
-    item_scope.with_scope(fn() {
-      ignore(
-        @core.autorun_with_options(rt, scheduler?, fn(_track_ctx) {
-          if is_first.val {
-            is_first.val = false
-            slot.key = Some(get_key(slot.item))
-            if !item_scope.is_alive() {
-              slot.alive = false
-            }
-          } else {
-            if !slot.alive || !writer.is_alive() {
-              return
-            }
-            let next_key = get_key(slot.item)
-            if !slot.alive || !writer.is_alive() {
-              return
-            }
-            match slot.key {
-              Some(old_key) => {
-                if next_key == old_key {
-                  return
-                }
-                if in_initial_compute.val {
-                  slot.key = Some(next_key)
-                  return
-                }
-                let old_pos = slot.bucket_pos
-                slot.key = Some(next_key)
-                rt.untrack(fn() {
-                  rt.batch(fn() {
-                    remove_from_bucket(writer, old_key, old_pos)
-                    if !slot.alive || !writer.is_alive() {
-                      return
-                    }
-                    insert_into_bucket(eval_scope, writer, next_key, slot)
-                  })
-                })
+    let ps = get_probe_scope(eval_scope)
+    probe_deps.clear()
+    rt.enter_scope(ps)
+    rt.enter_dep_probe(probe_deps)
+    let k = get_key(item)
+    rt.exit_dep_probe()
+    rt.exit_scope()
+    let has_deps = !probe_deps.is_empty()
+    let is_empty = rt.is_scope_empty(ps.id())
+    if !has_deps && is_empty && ps.is_alive() {
+      {
+        item,
+        src_idx: initial_src_idx,
+        key: Some(k),
+        bucket_pos: -1,
+        alive: true,
+        item_scope: None,
+      }
+    } else {
+      probe_scope.val = None
+      let alive = ps.is_alive()
+      let slot : GroupSlot[T, K] = {
+        item,
+        src_idx: initial_src_idx,
+        key: Some(k),
+        bucket_pos: -1,
+        alive,
+        item_scope: Some(ps),
+      }
+      if has_deps && alive {
+        rt.enter_scope(eval_scope)
+        let item_scope = rt.create_scope()
+        rt.exit_scope()
+        slot.item_scope = Some(item_scope)
+        rt.enter_scope(item_scope)
+        ignore(
+          rt.attach_probed_autorun_plain(
+            scheduler?,
+            initial_eval_scope=ps,
+            probe_deps,
+            fn() {
+              if !slot.alive || !writer.is_alive() {
+                return
               }
-              None => ()
-            }
-          }
-        }),
-      )
-    })
-    slot
+              let next_key = get_key(slot.item)
+              if !slot.alive || !writer.is_alive() {
+                return
+              }
+              match slot.key {
+                Some(old_key) => {
+                  if next_key == old_key {
+                    return
+                  }
+                  if in_initial_compute.val {
+                    slot.key = Some(next_key)
+                    return
+                  }
+                  let old_pos = slot.bucket_pos
+                  slot.key = Some(next_key)
+                  rt.enter_untrack()
+                  rt.enter_batch()
+                  remove_from_bucket(writer, old_key, old_pos)
+                  if slot.alive && writer.is_alive() {
+                    insert_into_bucket(eval_scope, writer, next_key, slot)
+                  }
+                  rt.exit_batch()
+                  rt.exit_untrack()
+                }
+                None => ()
+              }
+            },
+          ),
+        )
+        rt.exit_scope()
+      }
+      probe_deps.clear()
+      slot
+    }
   }
   @map.RxMap::derived_with_eq(
     rt,

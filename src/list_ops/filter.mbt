@@ -4,13 +4,27 @@ priv struct FilterSlot[T] {
   mut src_idx : Int32
   mut matched : Bool
   mut alive : Bool
-  item_scope : @core.OwnerScope
+  mut has_effect : Bool
+  mut item_scope : @core.OwnerScope?
 }
 
 ///|
-fn[T] dispose_filter_slot(slot : FilterSlot[T]) -> Unit {
+fn[T] dispose_filter_slot(
+  slot : FilterSlot[T],
+  reactive_slot_count : Ref[Int32],
+) -> Unit {
   slot.alive = false
-  slot.item_scope.dispose()
+  if slot.has_effect {
+    slot.has_effect = false
+    reactive_slot_count.val -= 1
+  }
+  match slot.item_scope {
+    Some(sc) => {
+      slot.item_scope = None
+      sc.dispose()
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -30,15 +44,6 @@ fn[T] count_matched_before(
 ///|
 /// Incrementally filters elements of `source` into a read-only derived
 /// `RxList[T]` strictly preserving source order.
-///
-/// - Supports both pure predicates and dynamic predicates reading external or
-///   item-internal reactive signals.
-/// - Maintains an independent child `OwnerScope` per source element and
-///   disposes it cleanly on removal, replacement, clear, or list disposal.
-/// - Incrementally handles all 5 `ListPatch` variants without requiring
-///   `T : Eq`: `Splice` evaluates `predicate` only on inserted items, and
-///   `Reorder` invokes `predicate` 0 times while emitting the induced reorder
-///   permutation when matched items change relative order.
 pub fn[T] filter(
   source : @list.RxList[T],
   scheduler? : &@core.Scheduler,
@@ -47,14 +52,46 @@ pub fn[T] filter(
   let rt = source.runtime()
   let slots : Array[FilterSlot[T]] = []
   let in_initial_compute : Ref[Bool] = Ref(false)
+  let reactive_slot_count : Ref[Int32] = Ref(0)
+  let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
+  let probe_deps : Array[@core.SignalId] = []
   let dispose_all_slots = fn() -> Unit {
+    match probe_scope.val {
+      Some(ps) => {
+        probe_scope.val = None
+        ps.dispose()
+      }
+      None => ()
+    }
     if slots.is_empty() {
       return
     }
     let snapshot = slots.copy()
     slots.clear()
     for i = 0; i < snapshot.length(); i = i + 1 {
-      dispose_filter_slot(snapshot[i])
+      dispose_filter_slot(snapshot[i], reactive_slot_count)
+    }
+    reactive_slot_count.val = 0
+  }
+  let get_probe_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
+    match probe_scope.val {
+      Some(ps) =>
+        if ps.is_alive() {
+          ps
+        } else {
+          rt.enter_scope(eval_scope)
+          let ns = rt.create_scope()
+          rt.exit_scope()
+          probe_scope.val = Some(ns)
+          ns
+        }
+      None => {
+        rt.enter_scope(eval_scope)
+        let ns = rt.create_scope()
+        rt.exit_scope()
+        probe_scope.val = Some(ns)
+        ns
+      }
     }
   }
   let make_slot = fn(
@@ -63,53 +100,80 @@ pub fn[T] filter(
     item : T,
     initial_src_idx : Int32,
   ) -> FilterSlot[T] {
-    let item_scope = eval_scope.with_scope(fn() { rt.create_scope() })
-    let slot : FilterSlot[T] = {
-      item,
-      src_idx: initial_src_idx,
-      matched: false,
-      alive: true,
-      item_scope,
-    }
-    let is_first : Ref[Bool] = Ref(true)
-    item_scope.with_scope(fn() {
-      ignore(
-        @core.autorun_with_options(rt, scheduler?, fn(_track_ctx) {
-          if is_first.val {
-            is_first.val = false
-            slot.matched = predicate(slot.item)
-            if !item_scope.is_alive() {
-              slot.alive = false
-            }
-          } else {
-            if !slot.alive || !writer.is_alive() {
-              return
-            }
-            let next_matched = predicate(slot.item)
-            if !slot.alive || !writer.is_alive() {
-              return
-            }
-            if next_matched == slot.matched {
-              return
-            }
-            if in_initial_compute.val {
+    let ps = get_probe_scope(eval_scope)
+    probe_deps.clear()
+    rt.enter_scope(ps)
+    rt.enter_dep_probe(probe_deps)
+    let matched = predicate(item)
+    rt.exit_dep_probe()
+    rt.exit_scope()
+    let has_deps = !probe_deps.is_empty()
+    let is_empty = rt.is_scope_empty(ps.id())
+    if !has_deps && is_empty && ps.is_alive() {
+      {
+        item,
+        src_idx: initial_src_idx,
+        matched,
+        alive: true,
+        has_effect: false,
+        item_scope: None,
+      }
+    } else {
+      probe_scope.val = None
+      let alive = ps.is_alive()
+      let slot : FilterSlot[T] = {
+        item,
+        src_idx: initial_src_idx,
+        matched,
+        alive,
+        has_effect: false,
+        item_scope: Some(ps),
+      }
+      if has_deps && alive {
+        rt.enter_scope(eval_scope)
+        let item_scope = rt.create_scope()
+        rt.exit_scope()
+        slot.item_scope = Some(item_scope)
+        slot.has_effect = true
+        reactive_slot_count.val += 1
+        rt.enter_scope(item_scope)
+        ignore(
+          rt.attach_probed_autorun_plain(
+            scheduler?,
+            initial_eval_scope=ps,
+            probe_deps,
+            fn() {
+              if !slot.alive || !writer.is_alive() {
+                return
+              }
+              let next_matched = predicate(slot.item)
+              if !slot.alive || !writer.is_alive() {
+                return
+              }
+              if next_matched == slot.matched {
+                return
+              }
+              if in_initial_compute.val {
+                slot.matched = next_matched
+                return
+              }
+              let out_idx = count_matched_before(slots, slot.src_idx)
               slot.matched = next_matched
-              return
-            }
-            let out_idx = count_matched_before(slots, slot.src_idx)
-            slot.matched = next_matched
-            rt.untrack(fn() {
+              rt.enter_untrack()
               if next_matched {
                 ignore(writer.splice(out_idx, 0, inserted=[slot.item]))
               } else {
                 ignore(writer.splice(out_idx, 1))
               }
-            })
-          }
-        }),
-      )
-    })
-    slot
+              rt.exit_untrack()
+            },
+          ),
+        )
+        rt.exit_scope()
+      }
+      probe_deps.clear()
+      slot
+    }
   }
   @list.RxList::derived(
     rt,
@@ -125,21 +189,19 @@ pub fn[T] filter(
       defer {
         in_initial_compute.val = false
       }
+      let result : Array[T] = []
       for i = 0; i < len; i = i + 1 {
         if !writer.is_alive() {
           break
         }
         let slot = make_slot(eval_scope, writer, items[i], i)
         if !writer.is_alive() {
-          dispose_filter_slot(slot)
+          dispose_filter_slot(slot, reactive_slot_count)
           break
         }
         slots.push(slot)
-      }
-      let result : Array[T] = []
-      for i = 0; i < slots.length(); i = i + 1 {
-        if slots[i].matched {
-          result.push(slots[i].item)
+        if slot.matched {
+          result.push(slot.item)
         }
       }
       result
@@ -153,29 +215,58 @@ pub fn[T] filter(
         match patches[p_idx] {
           @patch.ListPatch::Splice(start~, delete_count=_, deleted~, inserted~) => {
             let actual_del = deleted.length()
-            let out_start = if start == slots.length() {
+            let ins_len = inserted.length()
+            let cur_len = slots.length()
+            // Fast path 1: single tail push.
+            if actual_del == 0 && ins_len == 1 && start == cur_len {
+              let slot = make_slot(eval_scope, writer, inserted[0], cur_len)
+              if !writer.is_alive() {
+                dispose_filter_slot(slot, reactive_slot_count)
+                return @patch.PatchApplyResult::Applied
+              }
+              slots.push(slot)
+              if slot.matched {
+                writer.push(slot.item)
+              }
+              continue
+            }
+            // Fast path 2: single tail pop.
+            if actual_del == 1 && ins_len == 0 && start == cur_len - 1 {
+              let removed = slots.pop().unwrap()
+              let was_matched = removed.matched
+              dispose_filter_slot(removed, reactive_slot_count)
+              if !writer.is_alive() {
+                return @patch.PatchApplyResult::Applied
+              }
+              if was_matched {
+                ignore(writer.pop())
+              }
+              continue
+            }
+            let out_start = if start == cur_len {
               writer.peek_length()
             } else {
               count_matched_before(slots, start)
             }
             let del_end = start + actual_del
-            let deleted_slots : Array[FilterSlot[T]] = Array(
-              capacity=actual_del,
-            )
             let mut del_matched : Int32 = 0
-            for i = start; i < del_end; i = i + 1 {
-              if slots[i].matched {
-                del_matched += 1
+            if actual_del > 0 {
+              let deleted_slots : Array[FilterSlot[T]] = Array(
+                capacity=actual_del,
+              )
+              for i = start; i < del_end; i = i + 1 {
+                if slots[i].matched {
+                  del_matched += 1
+                }
+                deleted_slots.push(slots[i])
               }
-              deleted_slots.push(slots[i])
+              for i = 0; i < deleted_slots.length(); i = i + 1 {
+                dispose_filter_slot(deleted_slots[i], reactive_slot_count)
+              }
+              if !writer.is_alive() {
+                return @patch.PatchApplyResult::Applied
+              }
             }
-            for i = 0; i < deleted_slots.length(); i = i + 1 {
-              dispose_filter_slot(deleted_slots[i])
-            }
-            if !writer.is_alive() {
-              return @patch.PatchApplyResult::Applied
-            }
-            let ins_len = inserted.length()
             let new_slots : Array[FilterSlot[T]] = Array(capacity=ins_len)
             let new_matched : Array[T] = []
             for i = 0; i < ins_len; i = i + 1 {
@@ -190,12 +281,12 @@ pub fn[T] filter(
             }
             if !writer.is_alive() {
               for i = 0; i < new_slots.length(); i = i + 1 {
-                dispose_filter_slot(new_slots[i])
+                dispose_filter_slot(new_slots[i], reactive_slot_count)
               }
               return @patch.PatchApplyResult::Applied
             }
             splice_array(slots, start, actual_del, new_slots)
-            if ins_len != actual_del {
+            if ins_len != actual_del && reactive_slot_count.val > 0 {
               for i = start + ins_len; i < slots.length(); i = i + 1 {
                 slots[i].src_idx = i
               }
@@ -207,23 +298,30 @@ pub fn[T] filter(
             }
           }
           @patch.ListPatch::SetAt(index~, old_value=_, new_value~) => {
-            let out_idx = count_matched_before(slots, index)
             let old_matched = slots[index].matched
-            dispose_filter_slot(slots[index])
+            dispose_filter_slot(slots[index], reactive_slot_count)
             if !writer.is_alive() {
               return @patch.PatchApplyResult::Applied
             }
             let new_slot = make_slot(eval_scope, writer, new_value, index)
             if !writer.is_alive() {
-              dispose_filter_slot(new_slot)
+              dispose_filter_slot(new_slot, reactive_slot_count)
               return @patch.PatchApplyResult::Applied
             }
             slots[index] = new_slot
             match (old_matched, new_slot.matched) {
-              (true, true) => writer.set(out_idx, new_value)
-              (true, false) => ignore(writer.splice(out_idx, 1))
-              (false, true) =>
+              (true, true) => {
+                let out_idx = count_matched_before(slots, index)
+                writer.set(out_idx, new_value)
+              }
+              (true, false) => {
+                let out_idx = count_matched_before(slots, index)
+                ignore(writer.splice(out_idx, 1))
+              }
+              (false, true) => {
+                let out_idx = count_matched_before(slots, index)
                 ignore(writer.splice(out_idx, 0, inserted=[new_value]))
+              }
               (false, false) => ()
             }
           }
@@ -295,7 +393,7 @@ pub fn[T] filter(
               }
               let slot = make_slot(eval_scope, writer, new_items[i], i)
               if !writer.is_alive() {
-                dispose_filter_slot(slot)
+                dispose_filter_slot(slot, reactive_slot_count)
                 return @patch.PatchApplyResult::Applied
               }
               slots.push(slot)

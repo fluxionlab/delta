@@ -36,6 +36,7 @@ pub struct PatchChannel[P] {
   priv own_scope : @core.OwnerScope
   priv signal_id : @core.SignalId
   priv subs : Array[PatchSub[P]]
+  priv alive : Ref[Bool]
   priv mut next_token : Int32
 }
 
@@ -73,8 +74,12 @@ pub fn[P] PatchChannel::new(rt : @core.Runtime) -> PatchChannel[P] {
   let own_scope = rt.create_scope()
   let signal_id = own_scope.with_scope(fn() { rt.create_custom_signal() })
   let subs : Array[PatchSub[P]] = []
-  own_scope.on_cleanup(fn() { clear_patch_subs(subs) })
-  { rt, own_scope, signal_id, subs, next_token: 0, }
+  let alive = Ref(true)
+  own_scope.on_cleanup(fn() {
+    alive.val = false
+    clear_patch_subs(subs)
+  })
+  { rt, own_scope, signal_id, subs, alive, next_token: 0, }
 }
 
 ///|
@@ -97,11 +102,25 @@ pub fn[P] PatchChannel::emit(self : PatchChannel[P], patch : P) -> Unit {
   if !self.is_alive() {
     return
   }
-  let snapshot = self.subs.copy()
-  for i = 0; i < snapshot.length(); i = i + 1 {
-    let sub = snapshot[i]
+  let len = self.subs.length()
+  if len == 0 {
+    if self.rt.has_subscribers(self.signal_id) {
+      self.rt.notify_signal(self.signal_id)
+    }
+    return
+  }
+  if len == 1 {
+    let sub = self.subs[0]
     if sub.alive {
       (sub.deliver)(patch)
+    }
+  } else {
+    let snapshot = self.subs.copy()
+    for i = 0; i < snapshot.length(); i = i + 1 {
+      let sub = snapshot[i]
+      if sub.alive {
+        (sub.deliver)(patch)
+      }
     }
   }
   self.rt.notify_signal(self.signal_id)
@@ -176,7 +195,7 @@ pub fn[P] PatchChannel::runtime(self : PatchChannel[P]) -> @core.Runtime {
 ///|
 /// Returns `true` if this channel's own scope and backing signal are still alive.
 pub fn[P] PatchChannel::is_alive(self : PatchChannel[P]) -> Bool {
-  self.own_scope.is_alive() && self.rt.is_signal_alive(self.signal_id)
+  self.alive.val
 }
 
 ///|

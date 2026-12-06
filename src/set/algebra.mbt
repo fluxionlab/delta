@@ -76,6 +76,24 @@ fn[T : Hash + Eq] RxSet::derive_binary_op(
       init()
     },
     apply_patch=fn(_ctx, writer, patches) {
+      if patches.length() == 1 {
+        match patches[0] {
+          Left(@patch.SetPatch::Add(x))
+          | Left(@patch.SetPatch::Delete(x))
+          | Right(@patch.SetPatch::Add(x))
+          | Right(@patch.SetPatch::Delete(x)) => {
+            let want = want_member(self.peek_has(x), other.peek_has(x))
+            let have = writer.peek_has(x)
+            if want && !have {
+              writer.add(x)
+            } else if !want && have {
+              writer.delete(x)
+            }
+            return @patch.PatchApplyResult::Applied
+          }
+          _ => ()
+        }
+      }
       let touched = collect_touched(patches)
       for i = 0; i < touched.length(); i = i + 1 {
         let x = touched[i]

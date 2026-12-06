@@ -16,6 +16,7 @@ pub struct RxList[T] {
   priv index_sigs : Map[Int32, @core.SignalId]
   priv length_atom : Ref[@core.Atom[Int32]?]
   priv read_only : Bool
+  priv alive : Ref[Bool]
   priv force_recompute_fn : Ref[(() -> Unit)?]
 }
 
@@ -39,7 +40,9 @@ fn[T] RxList::new_internal(
   let index_sigs : Map[Int32, @core.SignalId] = Map([])
   let length_atom : Ref[@core.Atom[Int32]?] = Ref(None)
   let force_recompute_fn : Ref[(() -> Unit)?] = Ref(None)
+  let alive = Ref(true)
   own_scope.on_cleanup(fn() {
+    alive.val = false
     index_sigs.clear()
     length_atom.val = None
     force_recompute_fn.val = None
@@ -53,6 +56,7 @@ fn[T] RxList::new_internal(
     index_sigs,
     length_atom,
     read_only,
+    alive,
     force_recompute_fn,
   }
 }
@@ -101,9 +105,7 @@ pub fn[T] RxList::is_readonly(self : RxList[T]) -> Bool {
 ///|
 /// Returns `true` if this list has not been disposed.
 pub fn[T] RxList::is_alive(self : RxList[T]) -> Bool {
-  self.own_scope.is_alive() &&
-  self.rt.is_signal_alive(self.iterate_sig) &&
-  self.patch_channel.is_alive()
+  self.alive.val
 }
 
 ///|
@@ -276,6 +278,21 @@ pub fn[T] RxList::peek_length(self : RxList[T]) -> Int32 {
 }
 
 ///|
+/// Folds over all current elements without tracking or copying the backing array.
+pub fn[T, U] RxList::peek_fold(
+  self : RxList[T],
+  initial : U,
+  f : (U, T, Int32) -> U,
+) -> U {
+  let mut acc = initial
+  let len = self.data.length()
+  for i = 0; i < len; i = i + 1 {
+    acc = f(acc, self.data[i], i)
+  }
+  acc
+}
+
+///|
 /// Returns a defensive snapshot of all elements without tracking.
 pub fn[T] RxList::peek_array(self : RxList[T]) -> Array[T] {
   self.data.copy()
@@ -294,24 +311,51 @@ pub fn[T] RxList::on_change(
 }
 
 ///|
+fn[T] RxList::has_patch_observers(self : RxList[T]) -> Bool {
+  self.patch_channel.subscriber_count() > 0 ||
+  self.rt.has_subscribers(self.patch_channel.signal_id())
+}
+
+///|
 fn[T] RxList::push_unchecked(self : RxList[T], item : T) -> Unit {
   if !self.is_alive() {
     return
   }
-  self.rt.batch(fn() {
-    let start = self.data.length()
-    self.data.push(item)
-    self.sync_length()
-    self.rt.notify_signal(self.iterate_sig)
-    if !self.index_sigs.is_empty() {
-      self.notify_index(start)
-    }
+  let start = self.data.length()
+  self.data.push(item)
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_len && !has_iter && !has_idx {
     self.patch_channel.emit(
       @patch.ListPatch::Splice(start~, delete_count=0, deleted=[], inserted=[
         item,
       ]),
     )
-  })
+    return
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index(start)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start~, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+  }
+  self.rt.exit_batch()
 }
 
 ///|
@@ -386,7 +430,11 @@ fn[T] RxList::splice_unchecked(
     }
     buf
   }
-  self.rt.batch(fn() {
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
     if is_pure_append {
       for i = 0; i < ins.length(); i = i + 1 {
         self.data.push(ins[i])
@@ -397,6 +445,10 @@ fn[T] RxList::splice_unchecked(
       for i = 0; i < ins.length(); i = i + 1 {
         self.data[norm_start + i] = ins[i]
       }
+    } else if norm_delete == 1 && ins.is_empty() {
+      ignore(self.data.remove(norm_start))
+    } else if norm_delete == 0 && ins.length() == 1 {
+      self.data.insert(norm_start, ins[0])
     } else {
       let tail_start = norm_start + norm_delete
       let tail_len = origin_len - tail_start
@@ -424,19 +476,66 @@ fn[T] RxList::splice_unchecked(
         }
       }
     }
-    let new_len = self.data.length()
-    if new_len != origin_len {
-      self.sync_length()
+    return deleted
+  }
+  self.rt.enter_batch()
+  if is_pure_append {
+    for i = 0; i < ins.length(); i = i + 1 {
+      self.data.push(ins[i])
     }
-    self.rt.notify_signal(self.iterate_sig)
-    if !self.index_sigs.is_empty() {
-      if new_len == origin_len {
-        self.notify_index_range(norm_start, norm_start + ins.length())
-      } else {
-        let end_idx = if origin_len > new_len { origin_len } else { new_len }
-        self.notify_index_range(norm_start, end_idx)
+  } else if is_pure_clear {
+    self.data.clear()
+  } else if norm_delete == ins.length() {
+    for i = 0; i < ins.length(); i = i + 1 {
+      self.data[norm_start + i] = ins[i]
+    }
+  } else if norm_delete == 1 && ins.is_empty() {
+    ignore(self.data.remove(norm_start))
+  } else if norm_delete == 0 && ins.length() == 1 {
+    self.data.insert(norm_start, ins[0])
+  } else {
+    let tail_start = norm_start + norm_delete
+    let tail_len = origin_len - tail_start
+    let new_len = origin_len - norm_delete + ins.length()
+    if new_len > origin_len {
+      let extra = new_len - origin_len
+      for _i = 0; _i < extra; _i = _i + 1 {
+        self.data.push(ins[0])
+      }
+      for i = tail_len - 1; i >= 0; i = i - 1 {
+        self.data[norm_start + ins.length() + i] = self.data[tail_start + i]
+      }
+      for i = 0; i < ins.length(); i = i + 1 {
+        self.data[norm_start + i] = ins[i]
+      }
+    } else {
+      for i = 0; i < ins.length(); i = i + 1 {
+        self.data[norm_start + i] = ins[i]
+      }
+      for i = 0; i < tail_len; i = i + 1 {
+        self.data[norm_start + ins.length() + i] = self.data[tail_start + i]
+      }
+      while self.data.length() > new_len {
+        ignore(self.data.pop())
       }
     }
+  }
+  let new_len = self.data.length()
+  if has_len && new_len != origin_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    if new_len == origin_len {
+      self.notify_index_range(norm_start, norm_start + ins.length())
+    } else {
+      let end_idx = if origin_len > new_len { origin_len } else { new_len }
+      self.notify_index_range(norm_start, end_idx)
+    }
+  }
+  if has_patch {
     self.patch_channel.emit(
       @patch.ListPatch::Splice(
         start=norm_start,
@@ -445,7 +544,8 @@ fn[T] RxList::splice_unchecked(
         inserted=ins,
       ),
     )
-  })
+  }
+  self.rt.exit_batch()
   deleted
 }
 
@@ -454,8 +554,38 @@ fn[T] RxList::pop_unchecked(self : RxList[T]) -> T? {
   if !self.is_alive() || self.data.is_empty() {
     return None
   }
-  let deleted = self.splice_unchecked(self.data.length() - 1, 1, [])
-  deleted.get(0)
+  let start = self.data.length() - 1
+  let item = self.data.pop().unwrap()
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return Some(item)
+  }
+  if !has_len && !has_iter && !has_idx {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start~, delete_count=1, deleted=[item], inserted=[]),
+    )
+    return Some(item)
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index(start)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start~, delete_count=1, deleted=[item], inserted=[]),
+    )
+  }
+  self.rt.exit_batch()
+  Some(item)
 }
 
 ///|
@@ -463,8 +593,38 @@ fn[T] RxList::shift_unchecked(self : RxList[T]) -> T? {
   if !self.is_alive() || self.data.is_empty() {
     return None
   }
-  let deleted = self.splice_unchecked(0, 1, [])
-  deleted.get(0)
+  let origin_len = self.data.length()
+  let item = self.data.remove(0)
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return Some(item)
+  }
+  if !has_len && !has_iter && !has_idx {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=0, delete_count=1, deleted=[item], inserted=[]),
+    )
+    return Some(item)
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index_range(0, origin_len)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=0, delete_count=1, deleted=[item], inserted=[]),
+    )
+  }
+  self.rt.exit_batch()
+  Some(item)
 }
 
 ///|
@@ -472,7 +632,41 @@ fn[T] RxList::unshift_unchecked(self : RxList[T], item : T) -> Unit {
   if !self.is_alive() {
     return
   }
-  ignore(self.splice_unchecked(0, 0, [item]))
+  self.data.insert(0, item)
+  let new_len = self.data.length()
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_len && !has_iter && !has_idx {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=0, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+    return
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index_range(0, new_len)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=0, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+  }
+  self.rt.exit_batch()
 }
 
 ///|
@@ -484,6 +678,101 @@ fn[T] RxList::unshift_all_unchecked(self : RxList[T], items : Array[T]) -> Unit 
 }
 
 ///|
+fn[T] RxList::insert_at_unchecked(
+  self : RxList[T],
+  index : Int32,
+  item : T,
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  let origin_len = self.data.length()
+  let norm_start = if index < 0 {
+    0
+  } else if index > origin_len {
+    origin_len
+  } else {
+    index
+  }
+  self.data.insert(norm_start, item)
+  let new_len = self.data.length()
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_len && !has_iter && !has_idx {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=norm_start, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+    return
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index_range(norm_start, new_len)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=norm_start, delete_count=0, deleted=[], inserted=[
+        item,
+      ]),
+    )
+  }
+  self.rt.exit_batch()
+}
+
+///|
+fn[T] RxList::remove_at_unchecked(self : RxList[T], index : Int32) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  let origin_len = self.data.length()
+  if index < 0 || index >= origin_len {
+    return
+  }
+  let removed = self.data.remove(index)
+  let has_len = self.length_atom.val is Some(_)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_len && !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_len && !has_iter && !has_idx {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=index, delete_count=1, deleted=[removed], inserted=[]),
+    )
+    return
+  }
+  self.rt.enter_batch()
+  if has_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index_range(index, origin_len)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::Splice(start=index, delete_count=1, deleted=[removed], inserted=[]),
+    )
+  }
+  self.rt.exit_batch()
+}
+
+///|
 fn[T] RxList::set_unchecked(self : RxList[T], index : Int32, value : T) -> Unit {
   if !self.is_alive() {
     return
@@ -491,17 +780,33 @@ fn[T] RxList::set_unchecked(self : RxList[T], index : Int32, value : T) -> Unit 
   if index < 0 || index >= self.data.length() {
     abort("index out of range")
   }
-  self.rt.batch(fn() {
-    let old_value = self.data[index]
-    self.data[index] = value
-    self.rt.notify_signal(self.iterate_sig)
-    if !self.index_sigs.is_empty() {
-      self.notify_index(index)
-    }
+  let old_value = self.data[index]
+  self.data[index] = value
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_iter && !has_idx {
     self.patch_channel.emit(
       @patch.ListPatch::SetAt(index~, old_value~, new_value=value),
     )
-  })
+    return
+  }
+  self.rt.enter_batch()
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index(index)
+  }
+  if has_patch {
+    self.patch_channel.emit(
+      @patch.ListPatch::SetAt(index~, old_value~, new_value=value),
+    )
+  }
+  self.rt.exit_batch()
 }
 
 ///|

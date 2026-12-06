@@ -29,6 +29,7 @@ pub fn[T] RxList::on_change(Self[T], scheduler? : &@core.Scheduler, (Array[@patc
 pub fn[T] RxList::patch_channel(Self[T]) -> @patch.PatchChannel[@patch.ListPatch[T]]
 pub fn[T] RxList::peek_array(Self[T]) -> Array[T]
 pub fn[T] RxList::peek_at(Self[T], Int32) -> T?
+pub fn[T, U] RxList::peek_fold(Self[T], U, (U, T, Int32) -> U) -> U
 pub fn[T] RxList::peek_length(Self[T]) -> Int32
 pub fn[T] RxList::pop(Self[T]) -> T?
 pub fn[T] RxList::push(Self[T], T) -> Unit
@@ -52,6 +53,7 @@ pub struct RxListWriter[T] {
   // private fields
 }
 pub fn[T] RxListWriter::clear(Self[T]) -> Unit
+pub fn[T] RxListWriter::insert_at(Self[T], Int32, T) -> Unit
 pub fn[T] RxListWriter::is_alive(Self[T]) -> Bool
 pub fn[T] RxListWriter::peek_array(Self[T]) -> Array[T]
 pub fn[T] RxListWriter::peek_at(Self[T], Int32) -> T?
@@ -59,6 +61,7 @@ pub fn[T] RxListWriter::peek_length(Self[T]) -> Int32
 pub fn[T] RxListWriter::pop(Self[T]) -> T?
 pub fn[T] RxListWriter::push(Self[T], T) -> Unit
 pub fn[T] RxListWriter::push_all(Self[T], Array[T]) -> Unit
+pub fn[T] RxListWriter::remove_at(Self[T], Int32) -> Unit
 pub fn[T] RxListWriter::reorder(Self[T], Array[(Int32, Int32)]) -> Unit
 pub fn[T] RxListWriter::reorder_with_info(Self[T], @patch.ReorderInfo) -> Unit
 pub fn[T] RxListWriter::replace_data(Self[T], Array[T]) -> Unit

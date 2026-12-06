@@ -40,7 +40,7 @@ test "wb: find_bucket_insert_pos binary search and O(1) fast paths" {
       key: Some("k"),
       bucket_pos: 0,
       alive: true,
-      item_scope,
+      item_scope: Some(item_scope),
     }
   }
   let empty : Array[GroupSlot[Int32, String]] = []
@@ -77,9 +77,9 @@ test "wb: group_by immediate empty bucket scope disposal and force_recompute zer
   assert_false(grouped.peek_has("b"))
   assert_false(bucket_b.is_alive())
   let diag_one_bucket = rt.diagnostics()
-  // Disposed: 1 item_scope + 1 item autorun eval_scope? (autorun has 0 extra scope if clean) + 1 bucket_scope + 1 RxList own_scope
+  // Disposed: empty bucket's bucket_scope + RxList own_scope (and no leaked item effects for pure get_key)
   assert_true(diag_one_bucket.active_scopes < diag_two_buckets.active_scopes)
-  assert_true(diag_one_bucket.active_effects < diag_two_buckets.active_effects)
+  assert_true(diag_one_bucket.active_effects <= diag_two_buckets.active_effects)
 
   // force_recompute tears down and rebuilds cleanly with no leaked scopes or edges
   let bucket_a_before = grouped.peek_get("a").unwrap()

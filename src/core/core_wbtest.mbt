@@ -9,7 +9,47 @@ fn wb_remove_edge(
   sig_id : SignalId,
   sub_id : SubscriberId,
 ) -> Bool {
-  rt.remove_edge(sig_id, sub_id)
+  if !rt.is_signal_alive(sig_id) {
+    return false
+  }
+  let sig_slot = rt.signals[sig_id.index]
+  if sub_id.kind == SUBSCRIBER_KIND_COMPUTED {
+    let comp_id : SignalId = { index: sub_id.index, gen: sub_id.gen, }
+    if !rt.is_signal_alive(comp_id) {
+      return false
+    }
+    let comp_slot = rt.signals[comp_id.index]
+    let deps = comp_slot.deps
+    for i = 0; i < deps.length(); i = i + 1 {
+      let d = deps[i]
+      if d.index == sig_id.index && d.gen == sig_id.gen {
+        let sub_pos = comp_slot.dep_sub_pos[i]
+        rt.unlink_comp_dep_at(comp_slot, i)
+        rt.unlink_sig_sub_at(sig_slot, sub_pos)
+        rt.active_edges -= 1
+        return true
+      }
+    }
+    false
+  } else {
+    let eff_id : EffectId = { index: sub_id.index, gen: sub_id.gen, }
+    if !rt.is_effect_alive(eff_id) {
+      return false
+    }
+    let eff_slot = rt.effects[eff_id.index]
+    let deps = eff_slot.deps
+    for i = 0; i < deps.length(); i = i + 1 {
+      let d = deps[i]
+      if d.index == sig_id.index && d.gen == sig_id.gen {
+        let sub_pos = eff_slot.dep_sub_pos[i]
+        rt.unlink_eff_dep_at(eff_slot, i)
+        rt.unlink_sig_sub_at(sig_slot, sub_pos)
+        rt.active_edges -= 1
+        return true
+      }
+    }
+    false
+  }
 }
 
 ///|
@@ -18,13 +58,62 @@ fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
 }
 
 ///|
+fn wb_sub_opt_eq(a : SubscriberId?, b : SubscriberId?) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => wb_sub_eq(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+///|
+fn wb_sub_eq(a : SubscriberId, b : SubscriberId) -> Bool {
+  a.kind == b.kind && a.index == b.index && a.gen == b.gen
+}
+
+///|
+fn wb_subs_contains(arr : Array[SubscriberId], target : SubscriberId) -> Bool {
+  for i = 0; i < arr.length(); i = i + 1 {
+    if wb_sub_eq(arr[i], target) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn wb_to_computed_id(sub : SubscriberId) -> SignalId? {
+  if sub.kind == SUBSCRIBER_KIND_COMPUTED {
+    Some({ index: sub.index, gen: sub.gen, })
+  } else {
+    None
+  }
+}
+
+///|
+fn wb_to_effect_id(sub : SubscriberId) -> EffectId? {
+  if sub.kind == SUBSCRIBER_KIND_EFFECT {
+    Some({ index: sub.index, gen: sub.gen, })
+  } else {
+    None
+  }
+}
+
+///|
 fn[T] wb_with_tracking_effect(
   rt : Runtime,
   eff_id : EffectId,
   f : () -> T raise?,
 ) -> T raise? {
-  rt.tracking_stack.push(Active(SubscriberId::from_effect(eff_id), None))
-  defer ignore(rt.tracking_stack.pop())
+  let st = rt.push_fast_track(
+    SUBSCRIBER_KIND_EFFECT,
+    eff_id.index,
+    eff_id.gen,
+    empty_signal_ids,
+  )
+  st.new_deps = Some([])
+  st.dep_epoch = rt.next_dep_epoch()
+  defer rt.pop_and_finish_fast_track(st, false)
   f()
 }
 
@@ -54,10 +143,10 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
               assert_false(array_contains(rt.scopes[s_idx].children, sid))
             }
           }
-          match owner_sub.to_computed_id() {
+          match wb_to_computed_id(owner_sub) {
             Some(sig_id) => {
               assert_true(rt.is_signal_alive(sig_id))
-              assert_true(rt.signals[sig_id.index].kind == Computed)
+              assert_true(rt.signals[sig_id.index].kind == KIND_COMPUTED)
               assert_eq(rt.signals[sig_id.index].eval_scope, Some(sid))
               match rt.signals[sig_id.index].owner {
                 Some(owner_sid) =>
@@ -68,7 +157,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
               }
             }
             None =>
-              match owner_sub.to_effect_id() {
+              match wb_to_effect_id(owner_sub) {
                 Some(eff_id) => {
                   assert_true(rt.is_effect_alive(eff_id))
                   assert_eq(rt.effects[eff_id.index].eval_scope, Some(sid))
@@ -155,70 +244,68 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     let sig_id : SignalId = { index: i, gen: slot.gen, }
     if slot.alive {
       assert_false(slot.disposing)
-      match slot.kind {
-        Atom => {
-          live_atoms += 1
-          assert_eq(slot.deps.length(), 0)
-          assert_eq(slot.eval_scope, None)
-          assert_true(slot.eval_fn is None)
-          assert_true(slot.scheduler is None)
-        }
-        Computed => {
-          live_computeds += 1
-          assert_true(slot.eval_fn is Some(_))
-          match slot.eval_scope {
-            Some(esid) => {
-              assert_true(rt.is_scope_alive(esid))
-              // Structural single-ownership invariant (DEF-05): a Computed's
-              // internal eval_scope must NEVER be attached as a child of any
-              // OwnerScope (sole owner & disposal path is the Computed itself).
-              assert_true(
-                rt.scopes[esid.index].eval_owner ==
+      if slot.kind == KIND_ATOM {
+        live_atoms += 1
+        assert_eq(slot.deps.length(), 0)
+        assert_eq(slot.eval_scope, None)
+        assert_true(slot.eval_fn is None)
+        assert_true(slot.scheduler is None)
+      } else if slot.kind == KIND_COMPUTED {
+        live_computeds += 1
+        assert_true(slot.eval_fn is Some(_))
+        match slot.eval_scope {
+          Some(esid) => {
+            assert_true(rt.is_scope_alive(esid))
+            // Structural single-ownership invariant (DEF-05): a Computed's
+            // internal eval_scope must NEVER be attached as a child of any
+            // OwnerScope (sole owner & disposal path is the Computed itself).
+            assert_true(
+              wb_sub_opt_eq(
+                rt.scopes[esid.index].eval_owner,
                 Some(SubscriberId::from_computed(sig_id)),
-              )
-              assert_eq(rt.scopes[esid.index].parent, None)
-              for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-                if rt.scopes[s_idx].alive {
-                  assert_false(array_contains(rt.scopes[s_idx].children, esid))
-                }
+              ),
+            )
+            assert_eq(rt.scopes[esid.index].parent, None)
+            for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+              if rt.scopes[s_idx].alive {
+                assert_false(array_contains(rt.scopes[s_idx].children, esid))
               }
             }
-            None => fail("live Computed missing eval_scope")
           }
-          // Outside an active flush, wave state must be completely clean.
-          if !rt.flushing {
-            assert_false(slot.in_wave)
-            assert_false(slot.wave_done)
-            assert_eq(slot.dirty_in_degree, 0)
-            assert_eq(slot.wave_children.length(), 0)
-            assert_false(slot.evaluating)
-            assert_false(slot.pending_rerun)
-            if slot.scheduler is None {
-              assert_true(slot.state == Clean)
-              assert_false(slot.scheduled)
-            }
-          }
-          let self_sub = SubscriberId::from_computed(sig_id)
-          computed_dep_sum += slot.deps.length()
-          for j = 0; j < slot.deps.length(); j = j + 1 {
-            let dep_id = slot.deps[j]
-            assert_true(dep_id != sig_id)
-            for k = j + 1; k < slot.deps.length(); k = k + 1 {
-              assert_true(slot.deps[k] != dep_id)
-            }
-            assert_true(rt.is_signal_alive(dep_id))
-            assert_true(
-              array_contains(rt.signals[dep_id.index].subscribers, self_sub),
-            )
+          None => fail("live Computed missing eval_scope")
+        }
+        // Outside an active flush, wave state must be completely clean.
+        if !rt.flushing {
+          assert_false(slot.in_wave)
+          assert_false(slot.wave_done)
+          assert_eq(slot.dirty_in_degree, 0)
+          assert_eq(slot.wave_children.length(), 0)
+          assert_false(slot.evaluating)
+          assert_false(slot.pending_rerun)
+          if slot.scheduler is None {
+            assert_true(slot.state == STATE_CLEAN)
+            assert_false(slot.scheduled)
           }
         }
-        Custom => {
-          live_custom += 1
-          assert_eq(slot.deps.length(), 0)
-          assert_eq(slot.eval_scope, None)
-          assert_true(slot.eval_fn is None)
-          assert_true(slot.scheduler is None)
+        let self_sub = SubscriberId::from_computed(sig_id)
+        computed_dep_sum += slot.deps.length()
+        for j = 0; j < slot.deps.length(); j = j + 1 {
+          let dep_id = slot.deps[j]
+          assert_true(dep_id != sig_id)
+          for k = j + 1; k < slot.deps.length(); k = k + 1 {
+            assert_true(slot.deps[k] != dep_id)
+          }
+          assert_true(rt.is_signal_alive(dep_id))
+          assert_true(
+            wb_subs_contains(rt.signals[dep_id.index].subscribers, self_sub),
+          )
         }
+      } else {
+        live_custom += 1
+        assert_eq(slot.deps.length(), 0)
+        assert_eq(slot.eval_scope, None)
+        assert_true(slot.eval_fn is None)
+        assert_true(slot.scheduler is None)
       }
       match slot.owner {
         Some(sid) => {
@@ -233,16 +320,16 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       for j = 0; j < slot.subscribers.length(); j = j + 1 {
         let sub = slot.subscribers[j]
         for k = j + 1; k < slot.subscribers.length(); k = k + 1 {
-          assert_true(slot.subscribers[k] != sub)
+          assert_false(wb_sub_eq(slot.subscribers[k], sub))
         }
-        match sub.to_computed_id() {
+        match wb_to_computed_id(sub) {
           Some(comp_id) => {
             assert_true(rt.is_signal_alive(comp_id))
-            assert_true(rt.signals[comp_id.index].kind == Computed)
+            assert_true(rt.signals[comp_id.index].kind == KIND_COMPUTED)
             assert_true(array_contains(rt.signals[comp_id.index].deps, sig_id))
           }
           None =>
-            match sub.to_effect_id() {
+            match wb_to_effect_id(sub) {
               Some(eff_id) => {
                 assert_true(rt.is_effect_alive(eff_id))
                 assert_true(
@@ -262,7 +349,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(slot.eval_scope, None)
       assert_true(slot.eval_fn is None)
       assert_true(slot.scheduler is None)
-      assert_true(slot.state == Clean)
+      assert_true(slot.state == STATE_CLEAN)
       assert_false(slot.in_wave)
       assert_false(slot.wave_done)
       assert_eq(slot.dirty_in_degree, 0)
@@ -313,7 +400,9 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       match slot.eval_scope {
         Some(esid) => {
           assert_true(rt.is_scope_alive(esid))
-          assert_true(rt.scopes[esid.index].eval_owner == Some(sub_id))
+          assert_true(
+            wb_sub_opt_eq(rt.scopes[esid.index].eval_owner, Some(sub_id)),
+          )
           assert_eq(rt.scopes[esid.index].parent, None)
           for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
             if rt.scopes[s_idx].alive {
@@ -341,7 +430,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         }
         assert_true(rt.is_signal_alive(sig_id))
         assert_true(
-          array_contains(rt.signals[sig_id.index].subscribers, sub_id),
+          wb_subs_contains(rt.signals[sig_id.index].subscribers, sub_id),
         )
       }
     } else {

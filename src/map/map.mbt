@@ -27,6 +27,7 @@ pub struct RxMap[K, V] {
   priv values_view : Ref[@list.RxList[V]?]
   priv entries_view : Ref[@list.RxList[(K, V)]?]
   priv read_only : Bool
+  priv alive : Ref[Bool]
   priv force_recompute_fn : Ref[(() -> Unit)?]
 }
 
@@ -57,7 +58,9 @@ fn[K : Hash + Eq, V] RxMap::new_internal(
   let values_view : Ref[@list.RxList[V]?] = Ref(None)
   let entries_view : Ref[@list.RxList[(K, V)]?] = Ref(None)
   let force_recompute_fn : Ref[(() -> Unit)?] = Ref(None)
+  let alive = Ref(true)
   own_scope.on_cleanup(fn() {
+    alive.val = false
     key_sigs.clear()
     size_atom.val = None
     keys_view.val = None
@@ -78,6 +81,7 @@ fn[K : Hash + Eq, V] RxMap::new_internal(
     values_view,
     entries_view,
     read_only,
+    alive,
     force_recompute_fn,
   }
 }
@@ -151,9 +155,7 @@ pub fn[K, V] RxMap::is_readonly(self : RxMap[K, V]) -> Bool {
 ///|
 /// Returns `true` if this map has not been disposed.
 pub fn[K, V] RxMap::is_alive(self : RxMap[K, V]) -> Bool {
-  self.own_scope.is_alive() &&
-  self.rt.is_signal_alive(self.iterate_sig) &&
-  self.patch_channel.is_alive()
+  self.alive.val
 }
 
 ///|
@@ -333,6 +335,12 @@ pub fn[K, V] RxMap::on_change(
 }
 
 ///|
+fn[K, V] RxMap::has_patch_observers(self : RxMap[K, V]) -> Bool {
+  self.patch_channel.subscriber_count() > 0 ||
+  self.rt.has_subscribers(self.patch_channel.signal_id())
+}
+
+///|
 fn[K : Hash + Eq, V] RxMap::set_unchecked(
   self : RxMap[K, V],
   key : K,
@@ -346,23 +354,57 @@ fn[K : Hash + Eq, V] RxMap::set_unchecked(
       if (self.eq)(old_value, value) {
         return
       }
-      self.rt.batch(fn() {
-        self.data.set(key, value)
+      self.data.set(key, value)
+      let has_iter = self.rt.has_subscribers(self.iterate_sig)
+      let has_patch = self.has_patch_observers()
+      if !has_iter && !has_patch {
+        if !self.key_sigs.is_empty() {
+          self.notify_key(key)
+        }
+        return
+      }
+      self.rt.enter_batch()
+      if has_iter {
         self.rt.notify_signal(self.iterate_sig)
+      }
+      if !self.key_sigs.is_empty() {
         self.notify_key(key)
+      }
+      if has_patch {
         self.patch_channel.emit(
           @patch.MapPatch::Update(key~, old_value~, new_value=value),
         )
-      })
+      }
+      self.rt.exit_batch()
     }
-    None =>
-      self.rt.batch(fn() {
-        self.data.set(key, value)
-        self.sync_size()
-        self.rt.notify_signal(self.iterate_sig)
-        self.notify_key(key)
+    None => {
+      self.data.set(key, value)
+      let has_size = self.size_atom.val is Some(_)
+      let has_iter = self.rt.has_subscribers(self.iterate_sig)
+      let has_keys = !self.key_sigs.is_empty()
+      let has_patch = self.has_patch_observers()
+      if !has_size && !has_iter && !has_keys && !has_patch {
+        return
+      }
+      if !has_size && !has_iter && !has_keys {
         self.patch_channel.emit(@patch.MapPatch::Add(key~, value~))
-      })
+        return
+      }
+      self.rt.enter_batch()
+      if has_size {
+        self.sync_size()
+      }
+      if has_iter {
+        self.rt.notify_signal(self.iterate_sig)
+      }
+      if has_keys {
+        self.notify_key(key)
+      }
+      if has_patch {
+        self.patch_channel.emit(@patch.MapPatch::Add(key~, value~))
+      }
+      self.rt.exit_batch()
+    }
   }
 }
 
@@ -375,14 +417,34 @@ fn[K : Hash + Eq, V] RxMap::delete_unchecked(
     return
   }
   match self.data.get(key) {
-    Some(old_value) =>
-      self.rt.batch(fn() {
-        self.data.remove(key)
-        self.sync_size()
-        self.rt.notify_signal(self.iterate_sig)
-        self.notify_key(key)
+    Some(old_value) => {
+      self.data.remove(key)
+      let has_size = self.size_atom.val is Some(_)
+      let has_iter = self.rt.has_subscribers(self.iterate_sig)
+      let has_keys = !self.key_sigs.is_empty()
+      let has_patch = self.has_patch_observers()
+      if !has_size && !has_iter && !has_keys && !has_patch {
+        return
+      }
+      if !has_size && !has_iter && !has_keys {
         self.patch_channel.emit(@patch.MapPatch::Delete(key~, old_value~))
-      })
+        return
+      }
+      self.rt.enter_batch()
+      if has_size {
+        self.sync_size()
+      }
+      if has_iter {
+        self.rt.notify_signal(self.iterate_sig)
+      }
+      if has_keys {
+        self.notify_key(key)
+      }
+      if has_patch {
+        self.patch_channel.emit(@patch.MapPatch::Delete(key~, old_value~))
+      }
+      self.rt.exit_batch()
+    }
     None => ()
   }
 }

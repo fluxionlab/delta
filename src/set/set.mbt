@@ -24,6 +24,7 @@ pub struct RxSet[T] {
   priv size_atom : Ref[@core.Atom[Int32]?]
   priv list_view : Ref[@list.RxList[T]?]
   priv read_only : Bool
+  priv alive : Ref[Bool]
   priv force_recompute_fn : Ref[(() -> Unit)?]
   priv compute_count : Ref[Int32]
   priv phase_fn : Ref[(() -> @patch.PatchPhase)?]
@@ -73,7 +74,9 @@ fn[T : Hash + Eq] RxSet::new_internal(
   let force_recompute_fn : Ref[(() -> Unit)?] = Ref(None)
   let compute_count : Ref[Int32] = Ref(0)
   let phase_fn : Ref[(() -> @patch.PatchPhase)?] = Ref(None)
+  let alive = Ref(true)
   own_scope.on_cleanup(fn() {
+    alive.val = false
     item_atoms.clear()
     size_atom.val = None
     list_view.val = None
@@ -90,6 +93,7 @@ fn[T : Hash + Eq] RxSet::new_internal(
     size_atom,
     list_view,
     read_only,
+    alive,
     force_recompute_fn,
     compute_count,
     phase_fn,
@@ -143,9 +147,7 @@ pub fn[T] RxSet::is_readonly(self : RxSet[T]) -> Bool {
 ///|
 /// Returns `true` if this set has not been disposed.
 pub fn[T] RxSet::is_alive(self : RxSet[T]) -> Bool {
-  self.own_scope.is_alive() &&
-  self.rt.is_signal_alive(self.iterate_sig) &&
-  self.patch_channel.is_alive()
+  self.alive.val
 }
 
 ///|
@@ -440,17 +442,42 @@ pub fn[T] RxSet::on_change(
 }
 
 ///|
+fn[T] RxSet::has_patch_observers(self : RxSet[T]) -> Bool {
+  self.patch_channel.subscriber_count() > 0 ||
+  self.rt.has_subscribers(self.patch_channel.signal_id())
+}
+
+///|
 fn[T : Hash + Eq] RxSet::add_unchecked(self : RxSet[T], value : T) -> Unit {
   if !self.is_alive() || self.data.contains(value) {
     return
   }
-  self.rt.batch(fn() {
-    self.data.set(value, ())
-    self.sync_size()
-    self.sync_item_atom(value, true)
-    self.rt.notify_signal(self.iterate_sig)
+  self.data.set(value, ())
+  let has_size = self.size_atom.val is Some(_)
+  let has_item = !self.item_atoms.is_empty()
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_patch = self.has_patch_observers()
+  if !has_size && !has_item && !has_iter && !has_patch {
+    return
+  }
+  if !has_size && !has_item && !has_iter {
     self.patch_channel.emit(@patch.SetPatch::Add(value))
-  })
+    return
+  }
+  self.rt.enter_batch()
+  if has_size {
+    self.sync_size()
+  }
+  if has_item {
+    self.sync_item_atom(value, true)
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_patch {
+    self.patch_channel.emit(@patch.SetPatch::Add(value))
+  }
+  self.rt.exit_batch()
 }
 
 ///|
@@ -458,13 +485,32 @@ fn[T : Hash + Eq] RxSet::delete_unchecked(self : RxSet[T], value : T) -> Unit {
   if !self.is_alive() || !self.data.contains(value) {
     return
   }
-  self.rt.batch(fn() {
-    self.data.remove(value)
-    self.sync_size()
-    self.sync_item_atom(value, false)
-    self.rt.notify_signal(self.iterate_sig)
+  self.data.remove(value)
+  let has_size = self.size_atom.val is Some(_)
+  let has_item = !self.item_atoms.is_empty()
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_patch = self.has_patch_observers()
+  if !has_size && !has_item && !has_iter && !has_patch {
+    return
+  }
+  if !has_size && !has_item && !has_iter {
     self.patch_channel.emit(@patch.SetPatch::Delete(value))
-  })
+    return
+  }
+  self.rt.enter_batch()
+  if has_size {
+    self.sync_size()
+  }
+  if has_item {
+    self.sync_item_atom(value, false)
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_patch {
+    self.patch_channel.emit(@patch.SetPatch::Delete(value))
+  }
+  self.rt.exit_batch()
 }
 
 ///|

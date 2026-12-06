@@ -50,7 +50,24 @@ pub struct Computed[T] {
 /// Synchronously evaluates `getter` once to establish initial value and
 /// dependencies, and attaches to the currently active `OwnerScope`, if any.
 pub fn[T : Eq] Computed::new(rt : Runtime, getter : () -> T) -> Computed[T] {
-  Computed::new_with_options(rt, eq=fn(a, b) { a == b }, fn(_ctx) { getter() })
+  let id = rt.alloc_signal(KIND_COMPUTED)
+  let initial = rt.eval_computed_initial_plain(id, getter)
+  let cell = Ref(initial)
+  if rt.is_signal_alive(id) {
+    rt.signals[id.index].eval_fn = Some(fn() {
+      let next = getter()
+      if !rt.is_signal_alive(id) {
+        return false
+      }
+      if cell.val == next {
+        false
+      } else {
+        cell.val = next
+        true
+      }
+    })
+  }
+  { rt, id, cell, }
 }
 
 ///|
@@ -62,7 +79,24 @@ pub fn[T] Computed::new_with_eq(
   getter : () -> T,
   eq : (T, T) -> Bool,
 ) -> Computed[T] {
-  Computed::new_with_options(rt, eq~, fn(_ctx) { getter() })
+  let id = rt.alloc_signal(KIND_COMPUTED)
+  let initial = rt.eval_computed_initial_plain(id, getter)
+  let cell = Ref(initial)
+  if rt.is_signal_alive(id) {
+    rt.signals[id.index].eval_fn = Some(fn() {
+      let next = getter()
+      if !rt.is_signal_alive(id) {
+        return false
+      }
+      if eq(cell.val, next) {
+        false
+      } else {
+        cell.val = next
+        true
+      }
+    })
+  }
+  { rt, id, cell, }
 }
 
 ///|
@@ -74,7 +108,7 @@ pub fn[T] Computed::new_with_options(
   scheduler? : &Scheduler,
   getter : (TrackContext) -> T,
 ) -> Computed[T] {
-  let id = rt.alloc_signal(Computed)
+  let id = rt.alloc_signal(KIND_COMPUTED)
   rt.signals[id.index].scheduler = scheduler
   let initial = rt.eval_computed_initial(id, getter)
   let cell = Ref(initial)
@@ -105,16 +139,21 @@ pub fn[T] Computed::new_with_options(
 /// Raises `CoreError::CyclicDependency` if a direct or indirect dependency
 /// cycle is detected.
 pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
-  if array_contains(self.rt.eval_stack, self.id) {
-    raise CoreError::CyclicDependency(self.id)
-  }
-  if self.rt.is_signal_alive(self.id) {
-    let slot = self.rt.signals[self.id.index]
-    if slot.scheduler is None && slot.state != Clean {
-      self.rt.ensure_computed_fresh(self.id)
-    }
-    if self.rt.is_tracking() {
-      self.rt.track_signal(self.id)
+  let rt = self.rt
+  let id = self.id
+  let idx = id.index
+  if idx >= 0 && idx < rt.signals.length() {
+    let slot = rt.signals[idx]
+    if slot.alive && slot.gen == id.gen {
+      if slot.in_eval_stack > 0 {
+        raise CoreError::CyclicDependency(id)
+      }
+      if slot.state != STATE_CLEAN && slot.scheduler is None {
+        rt.ensure_computed_fresh(id)
+      }
+      if rt.tracking_stack.length() > 0 {
+        rt.track_signal_raw(idx, id.gen)
+      }
     }
   }
   self.cell.val
@@ -124,10 +163,27 @@ pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
 /// Reads the current value with dependency tracking and on-demand pull.
 /// Aborts if a direct or indirect dependency cycle is detected.
 pub fn[T] Computed::get(self : Computed[T]) -> T {
-  self.try_get() catch {
-    CoreError::CyclicDependency(_) =>
-      abort("Cyclic dependency detected in Computed")
+  let rt = self.rt
+  let id = self.id
+  let idx = id.index
+  if idx >= 0 && idx < rt.signals.length() {
+    let slot = rt.signals[idx]
+    if slot.alive && slot.gen == id.gen {
+      if slot.in_eval_stack > 0 {
+        abort("Cyclic dependency detected in Computed")
+      }
+      if slot.state != STATE_CLEAN && slot.scheduler is None {
+        rt.ensure_computed_fresh(id) catch {
+          CoreError::CyclicDependency(_) =>
+            abort("Cyclic dependency detected in Computed")
+        }
+      }
+      if rt.tracking_stack.length() > 0 {
+        rt.track_signal_raw(idx, id.gen)
+      }
+    }
   }
+  self.cell.val
 }
 
 ///|
