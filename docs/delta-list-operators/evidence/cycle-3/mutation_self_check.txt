@@ -1,0 +1,60 @@
+=== M1: reduce.mbt pseudo-incremental fallback (always FallbackFullRecompute on tail append) ===
+exit_code=2 (REJECTED_AS_EXPECTED)
+[fluxionlab/delta] test list_ops/reduce_test.mbt:55 ("reduce_to_atom 100-item tail append O(|delta|) fast path and exact indices") failed: src/list_ops/reduce_test.mbt:79:3-79:24@fluxionlab/delta FAILED: `201 != 101`
+diff:
+-201 +101
+[fluxionlab/delta] test list_ops/reduce_test.mbt:121 ("reduce_to_atom falls back cleanly on delete, non-tail insert, SetAt, Reorder, ReplaceAll, and mixed batches") failed: src/list_ops/reduce_test.mbt:173:3-173:23@fluxionlab/delta FAILED: `33 != 29`
+diff:
+-33 +29
+[fluxionlab/delta] test list_ops/reduce_test.mbt:294 ("reduce_to_atom tracks external and item-internal reactive dependencies and cleans on Clear") failed: src/list_ops/reduce_test.mbt:325:3-325:22@fluxionlab/delta FAILED: `5 != 3`
+diff:
+-5 +3
+[fluxionlab/delta] test list_ops/list_ops_wbtest.mbt:231 ("wb: reduce_to_atom reactive reducer releases watchers on Clear, fallback, and early out.dispose()") failed: src/list_ops/list_ops_wbtest.mbt:246:3-246:48@fluxionlab/delta FAILED: `2 != 3`
+diff:
+-2 +3
+Total tests: 55, passed: 51, failed: 4.
+
+=== M2: reduce.mbt skip dispose_watchers() on Clear (watcher leak) ===
+exit_code=2 (REJECTED_AS_EXPECTED)
+[fluxionlab/delta] test list_ops/list_ops_wbtest.mbt:231 ("wb: reduce_to_atom reactive reducer releases watchers on Clear, fallback, and early out.dispose()") failed: src/list_ops/list_ops_wbtest.mbt:256:3-256:48@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 55, passed: 54, failed: 1.
+
+=== M3: find.mbt disable truncate_slots(keep_len) (suffix candidate effect leak) ===
+exit_code=2 (REJECTED_AS_EXPECTED)
+[fluxionlab/delta] test list_ops/list_ops_wbtest.mbt:271 ("wb: find_engine active_effects equals 1 + prefix_count, drops strictly on earlier match, and self-cleans on early out.dispose()") failed: src/list_ops/list_ops_wbtest.mbt:293:3-293:48@fluxionlab/delta FAILED: `6 != 3`
+diff:
+-6 +3
+Total tests: 55, passed: 54, failed: 1.
+Warning: [0002]
+     ╭─[ /Users/camus/Work/fluxionlab/delta-list-operators/src/list_ops/find.mbt:129:9 ]
+     │
+ 129 │     let truncate_slots = fn(keep_len : Int32) -> Unit {
+     │         ───────┬──────  
+     │                ╰──────── Warning (unused_value): Unused variable 'truncate_slots'
+─────╯
+
+=== M4: find.mbt clear slots on Splice even when start >= slots.length() (post-match redundant calls) ===
+exit_code=2 (REJECTED_AS_EXPECTED)
+[fluxionlab/delta] test list_ops/find_test.mbt:14 ("find_index exact call counts on SetAt and Splice (rxList.spec.ts alignment)") failed: src/list_ops/find_test.mbt:43:3-43:21@fluxionlab/delta FAILED: `9 != 5`
+diff:
+-9 +5
+[fluxionlab/delta] test list_ops/find_test.mbt:249 ("some and every handle empty lists, transitions, reactive signals, and nested RxList") failed: src/list_ops/find_test.mbt:301:3-301:28@fluxionlab/delta FAILED: `15 != 5`
+diff:
+-15 +5
+[fluxionlab/delta] test list_ops/find_test.mbt:335 ("100-item RxList find_index/find/some/every strict O(0) post-match complexity") failed: src/list_ops/find_test.mbt:386:3-386:27@fluxionlab/delta FAILED: `33 != 11`
+diff:
+-33 +11
+Total tests: 55, passed: 52, failed: 3.
+
+=== M5: find.mbt disable same_item_short_circuit (redundant notification on unshift/swap before match) ===
+exit_code=2 (REJECTED_AS_EXPECTED)
+[fluxionlab/delta] test list_ops/find_test.mbt:153 ("find and find_with_eq are glitch-free, require no T: Eq, and avoid redundant notifications") failed: src/list_ops/find_test.mbt:196:3-196:34@fluxionlab/delta FAILED: `[3, 4, 40, 40] != [3, 4, 40]`
+diff:
+[3, 4, 40, -40]
+Total tests: 55, passed: 54, failed: 1.
+
+=== RESTORED VERIFICATION ===
+exit_code=0 (CLEAN_PASS)
+Total tests: 55, passed: 55, failed: 0.

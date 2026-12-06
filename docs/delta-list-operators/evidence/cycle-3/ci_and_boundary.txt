@@ -1,0 +1,48 @@
+=== [1] Code checkpoint commit ===
+b09c292 feat(list_ops): implement incremental reduce_to_atom, find_index, find, some, and every (M-03-S1)
+
+=== [2] Full 6-stage CI gate (bash scripts/ci.sh) ===
+==> [1/6] Checking formatting (moon fmt --check)...
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+==> [4/6] Running test suite on native backend...
+Total tests: 244, passed: 244, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 244, passed: 244, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 244, passed: 244, failed: 0.
+==> All delta CI gates passed.
+
+=== [3] Directory boundary check (git diff --name-only origin/main...HEAD -- src/) ===
+src/list_ops/concat.mbt
+src/list_ops/concat_test.mbt
+src/list_ops/filter.mbt
+src/list_ops/filter_test.mbt
+src/list_ops/find.mbt
+src/list_ops/find_test.mbt
+src/list_ops/helpers.mbt
+src/list_ops/list_ops_wbtest.mbt
+src/list_ops/map.mbt
+src/list_ops/map_test.mbt
+src/list_ops/moon.pkg
+src/list_ops/pkg.generated.mbti
+src/list_ops/reduce.mbt
+src/list_ops/reduce_test.mbt
+src/list_ops/slice.mbt
+src/list_ops/slice_test.mbt
+src/list_ops/to_sorted.mbt
+src/list_ops/to_sorted_test.mbt
+
+=== [4] Non-src diff check (git diff --name-only origin/main...HEAD -- ':!src/' ':!docs/delta-list-operators/') ===
+
+=== [5] src/list_ops/moon.pkg dependencies ===
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/list",
+}
+
+=== [6] Read-only reference check (/Users/camus/Work/axii/data0) ===
+?? .cursor/
+?? prompt/
+(empty above means zero modifications)

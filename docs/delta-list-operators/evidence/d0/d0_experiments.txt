@@ -1,0 +1,14 @@
+=== [1] R-01: Full planned public API moon check --deny-warn (native/js/wasm-gc) ===
+Finished. moon: ran 13 tasks, now up to date
+Finished. moon: ran 13 tasks, now up to date
+Finished. moon: ran 13 tasks, now up to date
+=== [2] R-02: Depth-ordered candidate coalescing (sync + same-batch list+atom) & zero-leak probe (native/js/wasm-gc) ===
+Total tests: 1, passed: 1, failed: 0.
+Total tests: 1, passed: 1, failed: 0.
+Total tests: 1, passed: 1, failed: 0.
+=== [3] Negative control qualification ===
+[fluxionlab/delta] test list_ops/probe.mbt:384 ("d0 negative control must fail") failed: src/list_ops/probe.mbt:385:3-385:18@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+Total tests: 2, passed: 1, failed: 1.
+NEG_CONTROL_REJECTED_OK
