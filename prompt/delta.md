@@ -113,7 +113,7 @@ ${范围}，深度求证其中指出的所有问题，如果问题存在就进�
 | Q-03 | P0 | 已修复 | 编排 | delta-list-operators | Q-02 | worktree | 阅读本文 Q-03 正文 |
 | Q-04 | P0 | 已修复 | 编排 | delta-map-and-set | Q-02 | worktree | 阅读本文 Q-04 正文 |
 | Q-05 | P0 | 已修复 | 编排 | delta-rx-time | Q-02 | worktree | 阅读本文 Q-05 正文 |
-| Q-06 | P0 | 修复中 | 编排 | delta-relational-selection | Q-03, Q-04 | main | 阅读本文 Q-06 正文 |
+| Q-06 | P0 | 已修复 | 编排 | delta-relational-selection | Q-03, Q-04 | main | 阅读本文 Q-06 正文 |
 | Q-07 | P0 | 未修复 | 编排 | delta-facade-and-parity | Q-05, Q-06 | main | 阅读本文 Q-07 正文 |
 
 ### 各项共同约定
