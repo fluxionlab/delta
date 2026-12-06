@@ -628,6 +628,24 @@ fn[T] RxList::reorder_unchecked(
 }
 
 ///|
+/// Overflow-free range validation shared by `reposition_unchecked` and
+/// `swap_unchecked`. Uses `limit > len - start` after bounding `0 <= start < len`
+/// so arbitrary `Int32` inputs (including `2147483647`) can never wrap around.
+fn validate_block_range(
+  start : Int32,
+  new_start : Int32,
+  limit : Int32,
+  len : Int32,
+) -> Unit {
+  if start < 0 || limit <= 0 || start >= len || limit > len - start {
+    abort("start index out of range")
+  }
+  if new_start < 0 || new_start >= len || limit > len - new_start {
+    abort("newStart index out of range")
+  }
+}
+
+///|
 fn[T] RxList::reposition_unchecked(
   self : RxList[T],
   start : Int32,
@@ -637,13 +655,7 @@ fn[T] RxList::reposition_unchecked(
   if !self.is_alive() {
     return
   }
-  let len = self.data.length()
-  if start < 0 || limit <= 0 || start + limit > len {
-    abort("start index out of range")
-  }
-  if new_start < 0 || new_start + limit > len {
-    abort("newStart index out of range")
-  }
+  validate_block_range(start, new_start, limit, self.data.length())
   if start == new_start {
     return
   }
@@ -680,13 +692,7 @@ fn[T] RxList::swap_unchecked(
   if !self.is_alive() {
     return
   }
-  let len = self.data.length()
-  if start < 0 || limit <= 0 || start + limit > len {
-    abort("start index out of range")
-  }
-  if new_start < 0 || new_start + limit > len {
-    abort("newStart index out of range")
-  }
+  validate_block_range(start, new_start, limit, self.data.length())
   if start == new_start {
     return
   }

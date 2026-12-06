@@ -1027,3 +1027,87 @@ test "panic reposition: empty list start == new_start aborts" {
   let list : @list.RxList[Int32] = @list.RxList::empty(rt)
   list.reposition(0, 0)
 }
+
+///|
+test "panic reposition: Int32 max start == new_start must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(2147483647, 2147483647)
+}
+
+///|
+test "panic swap: Int32 max start == new_start must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.swap(2147483647, 2147483647)
+}
+
+///|
+test "panic reposition: Int32 max limit must abort without loop (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(1, 2, limit=2147483647)
+}
+
+///|
+test "panic swap: Int32 max limit must abort without loop (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.swap(1, 2, limit=2147483647)
+}
+
+///|
+test "panic reposition: Int32 max newStart must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(0, 2147483647)
+}
+
+///|
+test "panic swap: Int32 max newStart must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.swap(0, 2147483647)
+}
+
+///|
+test "panic reposition: start == new_start == 0 with Int32 max limit must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(0, 0, limit=2147483647)
+}
+
+///|
+test "panic swap: start == new_start == 0 with Int32 max limit must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.swap(0, 0, limit=2147483647)
+}
+
+///|
+test "panic reposition: Int32 min limit must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(0, 1, limit=-2147483648)
+}
+
+///|
+test "panic swap: Int32 min limit must abort (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.swap(0, 1, limit=-2147483648)
+}
+
+///|
+test "panic reposition: negative newStart aborts (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(0, -1)
+}
+
+///|
+test "panic reposition: newStart + limit exceeds len aborts (DEF-02)" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  list.reposition(0, 2, limit=2)
+}
