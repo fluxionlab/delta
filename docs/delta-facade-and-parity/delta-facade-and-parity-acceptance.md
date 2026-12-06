@@ -2,59 +2,60 @@
 
 ## 未闭合缺陷
 
-无（首次立项评审 `d1` 已通过，尚未进入实现圈验收）。
+无（`cycle 1` 已在独立干净克隆上复验代码检查点 `6fe1334cdb6318392ddbab911567202fa8c996e6` 通过，`M-01` 标为 `已完成`，无实现缺陷与验证缺口）。
 
 ## 根因与范围
 
-无（基线 `7f851cc88ca5f54df816929cd3bb1eb5ad39ee6a` 经 `bash scripts/ci.sh` 核验三后端 `455/455 passed` 零警告，`/Users/camus/Work/axii/data0` `git diff --stat` 为空）。
+无（`M-01` 在干净克隆 `/tmp/delta_q07_c1_verify` 独立核验：`bash scripts/ci.sh` 三后端 `464/464 passed` 零警告、`moon test -p fluxionlab/delta --target native/js/wasm-gc -v` 全部 `10/10 passed` 显式执行 `README.mbt.md` 4 组 doctest、`moon test --target all --release` 四目标 `464/464 passed`、9 子包 `.mbti` 符号全覆盖 `34/34` 值 / `35/35` 类型 + `1/1` 错误 / `2/2` Trait 零遗漏且无内部类型泄漏、无反向依赖、独立对抗探针（`rx_list_computed` 在 `autorun` 内不泄漏依赖、`QueueScheduler` 多写合批单次求值、内部资源清理、`force_recompute` 与 `ListChain` 调度器透传）与篡改 `README.mbt.md` 负例（exit `2`）均符合契约、`/Users/camus/Work/axii/data0` `git diff --stat` 为空；临时克隆已清理）。
 
 ## 下一步要达成的结果
 
-- **目标里程碑与步**：`M-01`（竖切片）· `M-01-S1`（根包统一对外门面、双轨链式扩展与 `README.mbt.md` 可执行文档）。
+- **目标里程碑与步**：`M-02` · `M-02-S1`（全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁，退休风险 `R-05`）。
 - **要成立的不变量与覆盖范围**：
-  1. **全 9 子包门面自足（`R-01`、`D-01`）**：根包 `src/` 完整重导出 `core`、`patch`、`list`、`list_ops`、`map`、`set`、`time`、`relational`、`selection` 九大子包的全部公开类型、错误、Trait 与自由函数（对照 9 份 `src/*/pkg.generated.mbti` 全集无遗漏），并提供 `D-01` 所列精简便捷构造器；其中 `rx_list_computed` 满足 `D-04` 不变量（单次 `Atom::set` 单次求值、`batch` 合并、动态分支裁剪、`scheduler?` 透传、活作用域内独立 `list.dispose()` 与外层 `scope.dispose()` 均零残留）。
-  2. **双轨集合链式扩展与增量复杂度保真（`R-02`、`D-02`）**：支持原生 `|>` 管道与 `#valtype pub struct ListChain[T]` 链式调用（含 `D-02` 所列全部转换与终端方法），在 `N = 100` 元素列表上经显式闭包执行计数断言证明单元素变更保持 $O(|\Delta|)$ 不退化为全量重算。
-  3. **`.mbti` 契约整洁与分层边界（`R-03`、`R-08`）**：`src/pkg.generated.mbti` 清晰稳定、无私有字段或内部实现类型泄漏，执行 `moon info && moon fmt` 后 `git diff --exit-code -- '*.mbti'` 零漂移；不引入反向依赖，不破坏既有 455 条测试，`/Users/camus/Work/axii/data0` 零修改。
-  4. **可执行文档真实运行（`R-04`、`D-03`）**：根目录 `README.mbt.md` 补齐仅导入 `@delta` 的可执行文档示例（覆盖信号/作用域、集合增量流水线 `|>` 与 `chain`、关系分组与选区、`RxTime` 线性时间及 `RetainedDiagnostics` 销毁检查），通过 Git 跟踪的相对符号链接 `src/README.mbt.md -> ../README.mbt.md` 纳入 `moon test`，并在 `moon test -p fluxionlab/delta --target native -v` 输出中显式可见执行并通过。
-  5. **黑盒契约测试与自查证据**：`src/delta_test.mbt` 仅导入 `@delta` 覆盖上述 9 子包符号、枚举/错误匹配、自定义 `Clock`/`Scheduler` 实现、双轨链式流水线与 `rx_list_computed` 全部边界；在 `docs/delta-facade-and-parity/evidence/cycle-1/` 留存完整门禁输出及 ≥3 组真实代码变异正负对照自查证据（应失败时失败，还原后通过）。
-- **完成条件**：上述全部不变量成立、全部门禁命令零警告通过、工作树干净（含检查点提交）并在验收记录末尾写明「工作者提案」，在设计文档中将 `M-01` 标为 `待审`（不标 `已完成`）。
-- **下一圈可二元判定的预期（供 `cycle 1` 验收者核对）**：
-  1. `bash scripts/ci.sh` 与 `moon test --target all --release` 在独立干净克隆上零警告全绿，`moon test -p fluxionlab/delta --target native -v` 显式列出并执行 `README.mbt.md` doctest，且所有测试销毁后 `RetainedDiagnostics::is_clean() == true`。
-  2. 对照全部 9 个子包 `src/*/pkg.generated.mbti`，`src/pkg.generated.mbti` 100% 导出其公开类型、错误、Trait 与自由函数且无内部类型泄漏；`src/delta_test.mbt` 仅依赖 `@delta` 且验证 `ListChain` 100 项增量计数不退化及 `rx_list_computed` 单次求值/`QueueScheduler`/独立与外层销毁零残留。
-  3. `docs/delta-facade-and-parity/evidence/cycle-1/` 留存 ≥3 组真实代码变异正负对照记录，且 `/Users/camus/Work/axii/data0` `git diff --stat` 为空。
-- **预计投入**：`1 步`（工作者约 `10–15 分钟` + 验收者约 `5 分钟`，费用 `0 美元`）。
+  1. **同步语义逐项审计与查漏补缺（`R-05`、`D-05`）**：在 `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 产出对照 `/Users/camus/Work/axii/data0/__tests__/miscellaneous.spec.ts`（全部 3 条）与 `coverage.spec.ts` 全部同步用例的逐项审计矩阵，逐条映射至本仓库既有测试或新增回归测试名，明确列出首期非目标排除项（异步 `Promise`/`Generator` `Computed`、`AsyncRxSlice`、JS 宿主工具等）；将所有同步缺口回归测试经 `@delta` 纳入 `src/parity_stress_test.mbt`（若发现子包隐藏同步缺口或残留，按 `R-08` 在对应子包做最小根因修复，不破坏单向分层与既有测试，且同步更新 `.mbti` 与设计决定）。
+  2. **仅经 `@delta` 的 9 子包端到端复合流水线（`R-06`、`D-06`）**：在 `src/parity_stress_test.mbt`（仅导入 `@delta`，不直接引用任何子包）构建完整串联 `Atom -> rx_list_computed / RxList -> filter -> map / map_with_index -> group_by -> RxMap -> create_selection (+ RxSet 多选) -> RxTime (VirtualClock)` 的多层复合流水线测试，验证：
+     - 增删改与重排后各层输出严格一致；
+     - 单元素变更仅触发 $O(|\Delta|)$ 闭包执行（显式计数断言）；
+     - 选区切换时非相关项下游派生计算执行次数严格为 `0`；
+     - `VirtualClock` 推进越过临界点时线性时间不等式准确翻转且定时器归零；
+     - `OwnerScope::dispose()` 后 `rt.diagnostics().is_clean() == true` 且 `clock.pending_count() == 0`。
+  3. **≥2,000 轮确定性 Perceus 零泄漏压力门禁（`R-07`、`D-06`）**：在 `src/parity_stress_test.mbt` 构建固定种子确定性压力循环，执行不少于 `2,000` 轮动态作用域创建、集合随机增删改重排、跨集合 `group_by`/选区/时间联动（含未到期即销毁取消定时器路径），以及 `QueueScheduler` 延迟合批与销毁路径；在阶段检查点与终态断言 `RetainedDiagnostics` 全部 6 项 `active_*` 计数严格为 `0`（`is_clean() == true`）且 `VirtualClock::pending_count() == 0`。
+  4. **门禁、分层边界与自查证据（`R-08`、`C-02`）**：在 `docs/delta-facade-and-parity/evidence/cycle-2/` 留存完整门禁输出与 ≥3 组真实代码变异正负对照自查记录（应失败时失败，还原后通过）；全量 `bash scripts/ci.sh` 与 `moon test --target all --release` 零警告全绿，`.mbti` 零未提交漂移，`/Users/camus/Work/axii/data0` `git diff --stat` 为空。
+- **完成条件**：上述 4 项交付清单全部完成（`M-02 交付清单剩余项(down)` 归 `0`）、全部门禁命令零警告通过、工作树干净（含检查点提交）、在验收记录末尾写明「工作者提案」，并在设计文档中将 `M-02` 标为 `待审`（不标 `已完成`，待独立验收者复验通过并退休 `R-05`）。
+- **下一圈可二元判定的预期（供 `cycle 2` 验收者核对）**：
+  1. `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 逐项覆盖 `miscellaneous.spec.ts` 与 `coverage.spec.ts` 全部同步用例并映射到真实测试名，且 `src/parity_stress_test.mbt` 仅导入 `@delta`。
+  2. `src/parity_stress_test.mbt` 在独立干净克隆上经 `bash scripts/ci.sh`（`native`/`js`/`wasm-gc`）与 `moon test --target all --release`（`wasm`/`wasm-gc`/`js`/`native`）全部零警告通过，包含 9 子包端到端复合流水线（显式增量计数 + 选区非相关项 `0` 误触发 + `RxTime` 翻转 + 销毁归零）与 ≥2,000 轮确定性 Perceus 零泄漏压测（含 `QueueScheduler` 与未到期定时器取消，阶段与终态 `active_* == 0`、`pending_count() == 0`）。
+  3. `docs/delta-facade-and-parity/evidence/cycle-2/` 留存 ≥3 组真实代码变异正负对照记录，`git diff --exit-code -- '*.mbti'` 零漂移，且 `/Users/camus/Work/axii/data0` `git diff --stat` 为空。
+- **预计投入**：`1 步`（工作者约 `12–18 分钟` + 验收者约 `5–7 分钟`，费用 `0 美元`；与估算核对点 `cycle 1` 实测一致，维持总估算 `C = 3`）。
 
 ## 门禁
 
+- **当前应红**：
+  - `src/parity_stress_test.mbt` 与 `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 尚未创建（`M-02 交付清单剩余项 = 4`）
 - **完成应绿**：
   - `bash scripts/ci.sh`
-  - `moon test -p fluxionlab/delta --target native -v`（输出须显式包含 `README.mbt.md` 测试项）
+  - `moon test -p fluxionlab/delta --target native -v`（输出须显式包含 `README.mbt.md` 全部 doctest 与 `parity_stress_test.mbt` 测试项）
   - `moon test --target all --release`
 - **不得退化**：
-  - 既有 9 个子包全部 `455` 条测试（`native`、`js`、`wasm-gc`、`wasm --release`）零失败、零警告
-  - `git diff --exit-code -- '*.mbti'` 为零漂移
+  - 既有 9 个子包与 `M-01` 根包全部 `464` 条测试（含 `README.mbt.md` 4 条 doctest）在 `native`、`js`、`wasm-gc`、`wasm --release` 零失败、零警告
+  - `src/pkg.generated.mbti` 100% 覆盖 9 子包公开符号、无内部实现类型泄漏、`git diff --exit-code -- '*.mbti'` 零漂移
   - `git -C /Users/camus/Work/axii/data0 diff --stat` 为空
 
 ## 工作者提案
 
-- **步编号与代码检查点提交**：`M-01-S1` · 代码检查点提交 `6fe1334cdb6318392ddbab911567202fa8c996e6`（`feat(delta): implement unified root facade, ListChain, and README doctests (M-01-S1)`）。
+- **步编号与代码检查点提交**：`M-02-S1` · 代码检查点提交 `52052df119c31190c64ec9cc4570f84813cde171`（`src/parity_stress_test.mbt`，`+1228` 行，新增 13 条仅经 `@delta` 的根包黑盒测试；零子包源码或 `.mbti` 改动）。
 - **本步做了什么**：
-  1. 在 `src/moon.pkg` 导入全部 9 个子包（`core`、`patch`、`list`、`list_ops`、`map`、`set`、`time`、`relational`、`selection`），无反向依赖；
-  2. 在 `src/facade.mbt` 通过 `pub using` 100% 重导出 9 大子包全部公开符号（`34` 个自由函数、`36` 个类型与 `CoreError`、`2` 个 Trait `Scheduler`/`Clock`），并实现 `D-01` 全部 `14` 个便捷构造器及严格遵循 `D-04` 的 `rx_list_computed`（`without_owner` 唯一 `Computed` + `track_computed_with` + `apply_patch` 单次求值 + `scheduler?` 透传 + `list.scope().on_cleanup(comp.dispose)`）；
-  3. 在 `src/chain.mbt` 实现零堆分配 `#valtype pub struct ListChain[T]`、`chain(list)` 及 `D-02` 所列全部 `31` 个转换/终端透传方法（`filter`、`map`、`map_with_index`、`to_sorted`、`slice`、`concat`、`list`、`to_array`、`peek_array`、`length`、`at`、`reduce_to_atom`、`reduce_to_atom_with_eq`、`find`、`find_with_eq`、`find_index`、`every`、`some`、`group_by`、`index_by`、`index_by_with_eq`、`to_map`、`to_map_with_eq`、`to_set`、`create_selection`、`create_single_selection`、`create_multi_selection`、`create_selections`、`create_index_key_selection`、`create_single_index_key_selection`、`create_multi_index_key_selection`）；
-  4. 补齐根目录 `README.mbt.md` 四组仅导入 `@delta` 的 `mbt check` 可执行文档示例（信号/作用域/清理、`|>` 与 `ListChain` 增量管道、关系分组与 `O(1)` 选区、`RxTime` 线性不等式与定时清理），并创建 Git 跟踪相对软链 `src/README.mbt.md -> ../README.mbt.md` 纳入 `moon test`；
-  5. 在 `src/delta_test.mbt` 编写仅导入 `@delta` 的 6 组黑盒契约测试，覆盖全部 9 子包符号、`CoreError::CyclicDependency` 捕获、自定义 `Scheduler`/`Clock` Trait 实现、`rx_list_computed` 全边界（单次求值、`batch` 合并、动态分支裁剪、`QueueScheduler`、`force_recompute`、活作用域内独立 `dispose`、外层 `scope.dispose` 及无父作用域独立 `dispose`）、双轨管道与全部 31 个 `ListChain` 方法，以及 `N = 100` 列表下 `filter`/`map`/`map_with_index` $O(|\Delta|)$ 增量计数与 `O(1)` 选区切换断言；
-  6. 执行 `moon info && moon fmt` 刷新 `src/pkg.generated.mbti`（`0` 内部类型泄漏、`0` 遗漏符号），全量通过 `bash scripts/ci.sh`（三后端 `464/464 passed` 零警告）、`moon test -p fluxionlab/delta --target native -v`（`10/10 passed`，显式运行 `README.mbt.md` 全部 4 个 doctest）、`moon test --target all --release`（`wasm`/`wasm-gc`/`js`/`native` 全部 `464/464 passed`），并完成 4 组真实代码变异正负对照自查（全部应失败时非零退出、还原后全绿）。
-- **实际投入**：约 `11 分钟`（预计 `10–15 分钟`，费用 `0 美元`）。
-- **对照预期的完成情况**：
-  1. 预期 1（全量门禁零警告全绿、`README.mbt.md` doctest 显式执行、`is_clean() == true`）：已在本机提交 `6fe1334` 上运行全量门禁通过（`evidence/cycle-1/gates.txt`），待独立验收者在干净克隆复验。
-  2. 预期 2（9 子包 `.mbti` 100% 覆盖无内部泄漏、仅 `@delta` 的 `N = 100` 增量计数与 `rx_list_computed` 全边界测试）：已通过 `.mbti` 符号全集审计（`evidence/cycle-1/mbti_audit.txt`，`34/34` 值、`36/36` 类型/错误、`2/2` Trait、`0` 遗漏）与 `src/delta_test.mbt` 全量测试。
-  3. 预期 3（`evidence/cycle-1/` 留存 ≥3 组真实代码变异正负对照且 `data0` 零修改）：已留存 4 组正负对照（`evidence/cycle-1/mutations.txt`，覆盖 `README.mbt.md` doctest、`rx_list_computed` 清理防泄漏、`CoreError` 重导出、`ListChain::map` 增量性退化），`git -C /Users/camus/Work/axii/data0 diff --stat` 为空。
-- **进度量的本步值及来源**：`M-01` 已按流程标为 `待审`，若独立验收通过则 `未完成里程碑数(down)` 将由 `2` 降至 `1`（由验收者在干净克隆复验后正式记录）。
-- **下一步提案及理由**：建议独立验收者对 `M-01` 做完整里程碑验收；验收通过后推进至 `M-02-S1`（对照 `coverage.spec.ts` / `miscellaneous.spec.ts` 产出 `parity_audit.md` 并在 `src/parity_stress_test.mbt` 建设全栈同步回归、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压测，以退休 `R-05`）。
-- **复评或换量提案**：无复评提案；`M-01` 通过切换至 `M-02` 时，验收者可按设计文档第 6 节约定将进度量换量为 `M-02 交付清单剩余项(down)`（初值 `4`）。
-- **向主 agent 提过的问题及得到的回答**：无（设计 `D-01`–`D-04` 与验收记录不变量均清晰完备，未遇到未决歧义）。
-- **证据位置**：
-  - 全量门禁与 `data0` 只读核验：`docs/delta-facade-and-parity/evidence/cycle-1/gates.txt`
-  - 9 子包 `.mbti` 符号全覆盖审计：`docs/delta-facade-and-parity/evidence/cycle-1/mbti_audit.txt`
-  - 4 组真实代码变异正负对照自查：`docs/delta-facade-and-parity/evidence/cycle-1/mutations.txt`
+  1. **同步语义逐项审计矩阵（`R-05`、`D-05`）**：完成对 `/Users/camus/Work/axii/data0/__tests__/miscellaneous.spec.ts`（`3/3`）与 `coverage.spec.ts`（`28/28`）全部 `31` 条用例的逐项盘点并落盘至 `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md`（完整同步 `18` + 混合同步子集 `6` = `24` 项同步全覆盖，纯非目标 `7` 项明文排除；未检出子包隐藏同步缺陷或残留，命中 `R-05` 分支 A）。
+  2. **同步查漏补缺回归套件（`src/parity_stress_test.mbt` Part 1，11 条测试）**：仅经 `@delta` 覆盖 `miscellaneous.spec.ts` 全部 3 条（含 `rx_list_computed` 只读拒收 `sort_self` 守卫与 `sort_self`/`splice` 零额外 mapper 调用）与 `coverage.spec.ts` 全部同步项（`Atom::fixed`/`lazy_atom`、`Computed` `peek`/`raw`/`try_get` 环检测、`PatchableComputed::force_recompute`、`QueueScheduler` 合批、自定义信号多层脏传播、`RxMap` `each`/`replace`/视图存活/相等短路/删缺失键、`RxSet` `is_superset_of`/`is_subset_of`/`is_disjoint_from`/`each`/`to_list`/`replace`/销毁冻结、`RxTime` 线性化简/`Atom` 操作数/`eq`/`subscribe`/`destroy`/已解析保护、`map_with_index` 双重 `on_cleanup`、`find`/`every`/`some` 销毁冻结与 `find_index` 提前 `set` 复查、`create_index_key_selection` `auto_reset` 及索引 0 `unshift`/`shift`/`clear` 完整序列、`create_selections` 销毁清理、`on_change` 销毁停更及 `RetainedDiagnostics` 归零）。
+  3. **9 子包端到端复合流水线（`R-06`、`D-06`，`src/parity_stress_test.mbt` Part 2）**：仅经 `@delta` 串联 `Atom -> rx_list_computed / RxList -> filter -> map / map_with_index -> group_by -> RxMap -> create_selection (+ RxSet 多选与 intersection) -> RxTime (VirtualClock) + PatchChannel`，显式断言单元素推入/过滤/更新/重排/删除的 $O(|\Delta|)$ 闭包执行次数、单选切换仅触发 `2` 项（非相关 `8` 项为 `0`）、多选切换仅触发 `1` 项（非相关 `9` 项为 `0`）、`VirtualClock` 临界翻转与动态 `grace_ms` 重调度、上游 `min_score` 级联清空与 `auto_reset`，以及 `OwnerScope::dispose()` 后 6 项 `active_* == 0`、`pending_count() == 0`。
+  4. **2,048 轮确定性 Perceus 零泄漏压测（`R-07`、`D-06`，`src/parity_stress_test.mbt` Part 3）**：以固定种子 LCG 驱动 `2,048` 轮（`>= 2,000`）动态 `OwnerScope` / 嵌套子作用域创建销毁、随机集合变更（`push`/`unshift`/`pop`/`shift`/`set`/`swap`/`sort_self`/`splice`/`replace_data`/`clear`/`reposition`）、全 9 子包联动、`RxTime` 正常触发与未到期取消双路径，以及 `QueueScheduler` 延迟合批与销毁后再 `flush()` 零复活路径；每 `256` 轮及终态严格断言 `RetainedDiagnostics` 全部 6 项 `active_* == 0` 且 `VirtualClock::pending_count() == 0`。
+  5. **全量门禁与 4 组真实代码变异自查（`R-08`、`C-02`）**：执行全量门禁（留存于 `docs/delta-facade-and-parity/evidence/cycle-2/gates.txt`）与 4 组真实代码变异正负对照（留存于 `docs/delta-facade-and-parity/evidence/cycle-2/mutations.txt`，覆盖压测漏销毁、`src/time/rx_time.mbt` 禁用定时器取消、`src/list_ops/map.mbt` `Reorder` 退化全量重算、`src/selection/index_key_selection.mbt` `Clear` 漏 `auto_reset`，全部运行时以 exit `2` 拦截并在还原后 `23/23` 全绿），将 `M-02` 标为 `待审`。
+- **实际投入**：活动墙钟约 `11 分钟`，费用 `0 美元`（处于预计 `12–18 分钟` 内）。
+- **对照预期的完成情况**（供 `cycle 2` 独立验收者复核）：
+  1. 预期 1（`parity_audit.md` 逐项覆盖 `miscellaneous.spec.ts` 与 `coverage.spec.ts` 全部同步用例并映射到真实测试名，且 `src/parity_stress_test.mbt` 仅导入 `@delta`）：已自验满足（`31/31` 条全覆盖，非 `@delta` 引用 grep 为空；证据：`evidence/cycle-2/parity_audit.md`、`evidence/cycle-2/gates.txt`）。
+  2. 预期 2（`src/parity_stress_test.mbt` 经 `bash scripts/ci.sh` 与 `moon test --target all --release` 全目标零警告通过，包含 9 子包端到端复合流水线与 ≥2,000 轮压测）：已自验满足（`bash scripts/ci.sh` 三后端 `477/477 passed` 零警告、`moon test -p fluxionlab/delta --target native -v` `23/23 passed` 显式含 `README.mbt.md` 4 组 doctest 与 `parity_stress_test.mbt` 13 组测试、`moon test --target all --release` 四目标 `477/477 passed`；证据：`evidence/cycle-2/gates.txt`）。
+  3. 预期 3（`evidence/cycle-2/` 留存 ≥3 组真实代码变异正负对照记录、`.mbti` 零漂移且 `data0` `git diff --stat` 为空）：已自验满足（4 组正负对照均以 exit `2` 拦截并还原全绿、`.mbti` 零漂移、`data0` `git diff --stat` 为空；证据：`evidence/cycle-2/mutations.txt`、`evidence/cycle-2/gates.txt`）。
+- **进度量的本步值及来源**：`M-02 交付清单剩余项(down)` 自验已由 `4` 降至 `0`（4/4 项交付清单全部完成：`parity_audit.md`、同步回归与 9 子包 E2E 流水线、2,048 轮 Perceus 压测、4 组真实变异自查与全目标 `--release` 门禁；待独立验收者在干净克隆复验后执行 `progress append 0`）。
+- **下一步提案及理由**：建议 `cycle 2` 独立验收者在独立干净克隆上复验代码检查点 `52052df119c31190c64ec9cc4570f84813cde171`；若全部验收命令、契约 `C-01`/`C-02`、核心目标与编号要求 `R-01`–`R-08` 复验通过，则退休风险 `R-05`（`risks: 5/5`）、将 `M-02` 标为 `已完成`（`milestones: 2/2`），并以 `status: 已完成` 结束本任务。
+- **复评或换量提案**：无。
+- **向主 agent 提过的问题及得到的回答**：无（设计决定 `D-01`–`D-06` 与验收契约清晰完备，无未决歧义）。

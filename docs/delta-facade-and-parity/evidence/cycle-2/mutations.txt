@@ -1,0 +1,54 @@
+# M-02-S1 Real Code Mutation Positive/Negative Self-Check
+
+## Mutation 1: Skip scope.dispose() on round 255 in 2048-round stress test (Perceus leak check)
+[fluxionlab/delta] test parity_stress_test.mbt:988 ("stress: 2048-round deterministic Perceus zero-leak gate across all 9 subpackages, QueueScheduler, and timer cancellation") failed: src/parity_stress_test.mbt:46:3-46:35@fluxionlab/delta FAILED: `76 != 0`
+diff:
+-76 +0
+Total tests: 23, passed: 22, failed: 1.
+Mutation 1 exit code: 2
+Total tests: 23, passed: 23, failed: 0.
+Mutation 1 restored exit code: 0
+
+## Mutation 2: Disable cancel_box_timer in src/time/rx_time.mbt (timer leak check)
+[fluxionlab/delta] test parity_stress_test.mbt:389 ("parity(coverage.spec.ts): RxTime simplify, atom operands, eq, subscribe, destroy") failed: src/parity_stress_test.mbt:442:5-442:40@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test parity_stress_test.mbt:689 ("e2e: 9-subpackage composite pipeline with O(|Delta|) counts, 0 unrelated selection triggers, RxTime flip, and zero leaks") failed: src/parity_stress_test.mbt:940:5-940:40@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test parity_stress_test.mbt:988 ("stress: 2048-round deterministic Perceus zero-leak gate across all 9 subpackages, QueueScheduler, and timer cancellation") failed: src/parity_stress_test.mbt:1142:11-1142:46@fluxionlab/delta FAILED: `4 != 2`
+diff:
+-4 +2
+[fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") failed: src/delta_test.mbt:429:3-429:45@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+Total tests: 23, passed: 19, failed: 4.
+Mutation 2 exit code: 2
+Total tests: 23, passed: 23, failed: 0.
+Mutation 2 restored exit code: 0
+
+## Mutation 3: Force FallbackFullRecompute on ListPatch::Reorder in src/list_ops/map.mbt (O(|Delta|) check)
+[fluxionlab/delta] test parity_stress_test.mbt:63 ("parity(miscellaneous.spec.ts): rx_list_computed -> filter -> map, sort_self -> map, and map -> sort_self -> splice") failed: src/parity_stress_test.mbt:100:5-100:29@fluxionlab/delta FAILED: `10 != 5`
+diff:
+-10 +5
+[fluxionlab/delta] test parity_stress_test.mbt:689 ("e2e: 9-subpackage composite pipeline with O(|Delta|) counts, 0 unrelated selection triggers, RxTime flip, and zero leaks") failed: src/parity_stress_test.mbt:915:5-915:28@fluxionlab/delta FAILED: `11 != 0`
+diff:
+-11 +0
+[fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") failed: src/delta_test.mbt:755:5-755:28@fluxionlab/delta FAILED: `50 != 0`
+diff:
+-50 +0
+Total tests: 23, passed: 20, failed: 3.
+Mutation 3 exit code: 2
+Total tests: 23, passed: 23, failed: 0.
+Mutation 3 restored exit code: 0
+
+## Mutation 4: Omit maybe_auto_reset(0) on ListPatch::Clear in src/selection/index_key_selection.mbt (parity C-14/C-24 check)
+[fluxionlab/delta] test parity_stress_test.mbt:555 ("parity(coverage.spec.ts): index_key_selection auto_reset, index-0 unshift/shift/clear, and create_selections dispose") failed: src/parity_stress_test.mbt:583:5-583:39@fluxionlab/delta FAILED: `2 != 0`
+diff:
+-2 +0
+Total tests: 23, passed: 22, failed: 1.
+Mutation 4 exit code: 2
+Total tests: 23, passed: 23, failed: 0.
+Mutation 4 restored exit code: 0
+
+Summary: M1=2 M2=2 M3=2 M4=2 (all runtime test failures exit=2; all restored 23/23 passed).

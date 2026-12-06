@@ -136,3 +136,72 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `11 分钟`。
 - **下一步**：交由主 agent 派发 `cycle 1` 独立验收者复验 `M-01`。
+
+
+### c1 · 主 agent（派发 `c=1` 验收者）
+- **核对**：`M-01-S1` 工作者已留下代码检查点 `6fe1334` 与文档证据提交 `2619c4e`（工作树干净），`M-01` 已标 `待审`，验收记录末尾已写明完整「工作者提案」，`evidence/cycle-1/` 含 `gates.txt`、`mbti_audit.txt`、`mutations.txt`。
+- **派发对象**：验收者（圈编号 `c=1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c1 · 验收者（`M-01` 验收）
+
+- **角色与模型**：验收者（`cycle 1`） · Gemini 4 Neon / High
+- **结论**：**接受**（`M-01` 标为 `已完成`，`milestones: 1/2`，`current-milestone: M-02`，`cycle: 1/3`，`next-step: M-02-S1`；进度量由 `未完成里程碑数(down): 2, 1` 按设计第 6 节约定换量为 `M-02 交付清单剩余项(down): 4`，理由：`M-02` 为最后一个里程碑，按 4 项具体交付物计量可更清晰反映剩余工作）。
+- **上一轮预期核对**（核对 `d1` 独立评审写下的 `M-01-S1` 三条预期及做法偏离）：
+  - **预期 1（`bash scripts/ci.sh` 与 `moon test --target all --release` 在独立干净克隆零警告全绿，`moon test -p fluxionlab/delta --target native -v` 显式列出并执行 `README.mbt.md` doctest，销毁后 `RetainedDiagnostics::is_clean() == true`）**：**命中**——在独立干净克隆 `/tmp/delta_q07_c1_verify`（检出代码检查点 `6fe1334cdb6318392ddbab911567202fa8c996e6`）完整实测：`src/README.mbt.md -> ../README.mbt.md` 软链完整；`bash scripts/ci.sh` 六段零警告全绿（`native`/`js`/`wasm-gc` 均 `464/464 passed`）；`moon test -p fluxionlab/delta --target native/js/wasm-gc -v` 全部 `10/10 passed` 显式列出并执行 `README.mbt.md` 全部 4 组 doctest；`moon test --target all --release` 四目标（`wasm`/`wasm-gc`/`js`/`native`）均 `464/464 passed`；独立篡改 `README.mbt.md` 断言以 exit `2` 失败并还原通过；全部测试末尾断言 `rt.diagnostics().is_clean()`。
+  - **预期 2（`src/pkg.generated.mbti` 100% 导出 9 子包公开类型/错误/Trait/自由函数无内部泄漏；`src/delta_test.mbt` 仅导入 `@delta` 且验证 `ListChain` 100 项增量计数不退化与 `rx_list_computed` 单次求值/`QueueScheduler`/独立与外层销毁零残留）**：**命中**——独立脚本解析 9 份 `src/*/pkg.generated.mbti` 与 `src/pkg.generated.mbti`，确认值 `34/34`、类型 `35/35` + 错误 `1/1`（`CoreError`）、Trait `2/2`（`Scheduler`/`Clock`）100% 覆盖且 `0` 遗漏、`0` 内部类型泄漏（根包新增 16 项为 `D-01` 14 构造器 + `chain` + `version`，`ListChain` 含全部 31 透传方法）；无子包反向依赖；`src/delta_test.mbt` 与 `README.mbt.md` 仅引用 `@delta`；在干净克隆增补对抗探针实测 `rx_list_computed` 在 `autorun` 内不泄漏依赖、`QueueScheduler` 多写合批单次求值、内部资源清理、多次 `force_recompute` 与 `ListChain` 调度器透传均在三后端全绿并 `is_clean() == true`。
+  - **预期 3（`evidence/cycle-1/` 留存 ≥3 组真实代码变异正负对照且 `/Users/camus/Work/axii/data0` `git diff --stat` 为空）**：**命中**——`docs/delta-facade-and-parity/evidence/cycle-1/mutations.txt` 留存 4 组真实变异正负对照记录；`git -C /Users/camus/Work/axii/data0 diff --stat` 为空。
+  - **偏离核对**：工作者与 `d1` 独立评审均无偏离。
+  - **估算核对（`cycle 1` 核对点）**：工作者实测 `~11 分钟`（预计 `10–15 分钟`）、验收者实测 `~3 分钟`（预计 `~5 分钟`），与前序实测基线高度吻合，维持总圈数估算 `C = 3`。
+- **本轮写下的预期与预计投入**（针对 `M-02-S1` / `cycle 2`）：
+  - 预期 1：`docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 逐项覆盖 `miscellaneous.spec.ts` 与 `coverage.spec.ts` 全部同步用例并映射到真实测试名，且 `src/parity_stress_test.mbt` 仅导入 `@delta`。
+  - 预期 2：`src/parity_stress_test.mbt` 在独立干净克隆经 `bash scripts/ci.sh` 与 `moon test --target all --release` 全目标零警告通过，包含 9 子包端到端复合流水线（显式增量计数 + 选区非相关项 `0` 误触发 + `RxTime` 翻转 + 销毁归零）与 ≥2,000 轮确定性 Perceus 零泄漏压测（含 `QueueScheduler` 与未到期定时器取消，阶段与终态 `active_* == 0`、`pending_count() == 0`）。
+  - 预期 3：`docs/delta-facade-and-parity/evidence/cycle-2/` 留存 ≥3 组真实代码变异正负对照记录，`git diff --exit-code -- '*.mbti'` 零漂移，且 `/Users/camus/Work/axii/data0` `git diff --stat` 为空。
+  - 预计投入：`1 步`（工作者约 `12–18 分钟` + 验收者约 `5–7 分钟`，费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 复验提交：`6fe1334cdb6318392ddbab911567202fa8c996e6`（干净克隆 `/tmp/delta_q07_c1_verify`，验收完毕已清理）
+  - 更新后设计文档与状态头：`docs/delta-facade-and-parity/delta-facade-and-parity.md`
+  - 更新后验收记录：`docs/delta-facade-and-parity/delta-facade-and-parity-acceptance.md`
+  - 核对证据：`docs/delta-facade-and-parity/evidence/cycle-1/{gates.txt,mbti_audit.txt,mutations.txt}`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `3 分钟`。
+- **下一步**：交主 agent 派发新工作者执行 `M-02-S1`（全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁，退休 `R-05`）。
+
+
+### c1 -> c2 · 主 agent（处理 `c=1` 验收结论并派发 `M-02-S1` 工作者）
+- **验收结论摘要**：`接受`（3/3 预期命中，0 阻塞缺陷，0 验证缺口，独立对抗探针与 `README.mbt.md` 负例均符合契约；`M-01` 标为 `已完成`，`milestones: 1/2`；`cycle: 1/3`；`progress` 记录 `1` 后换量为 `M-02 交付清单剩余项(down): 2, 1 || 4`；`current-milestone: M-02`；`next-step: M-02-S1`）。
+- **状态核对**：状态头 `next-step: M-02-S1` 与验收记录「下一步要达成的结果」完全一致。
+- **派发对象**：工作者（`M-02-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c2 · 工作者（`M-02-S1`）
+
+- **角色与模型**：工作者（`M-02-S1`） · Gemini 4 Neon / High
+- **结论**：完成 `M-02-S1` 全部 4 项交付物（`parity_audit.md` 31/31 条逐项审计、`src/parity_stress_test.mbt` 13 条仅经 `@delta` 的同步回归 / 9 子包端到端复合流水线 / 2,048 轮确定性 Perceus 零泄漏压测、全量门禁与 `--target all --release` 零警告通过、4 组真实代码变异正负对照自查），已提交代码检查点 `52052df119c31190c64ec9cc4570f84813cde171`，在设计文档将 `M-02` 标为 `待审` 并在验收记录末尾写明「工作者提案」，交由 `cycle 2` 独立验收者复验并判定。
+- **上一轮预期核对**（核对 `cycle 1` 验收者写下的 `M-02-S1` 三条预期，供 `cycle 2` 验收者独立复核）：
+  - **预期 1（`parity_audit.md` 逐项覆盖 `miscellaneous.spec.ts` 与 `coverage.spec.ts` 全部同步用例并映射到真实测试名，且 `src/parity_stress_test.mbt` 仅导入 `@delta`）**：工作者自验通过（`31/31` 条全覆盖：完整同步 `18` + 混合同步子集 `6` + 纯非目标 `7`，无子包隐藏同步缺陷；`src/parity_stress_test.mbt` 零非 `@delta` 引用；证据：`evidence/cycle-2/parity_audit.md`、`evidence/cycle-2/gates.txt`），待验收者独立判定。
+  - **预期 2（`src/parity_stress_test.mbt` 经 `bash scripts/ci.sh` 与 `moon test --target all --release` 全目标零警告通过，含 9 子包端到端复合流水线与 ≥2,000 轮 Perceus 压测）**：工作者自验通过（`bash scripts/ci.sh` 三后端 `477/477 passed` 零警告，`moon test -p fluxionlab/delta --target native -v` `23/23 passed` 显式含 `README.mbt.md` 4 组 doctest 与 `parity_stress_test.mbt` 13 组测试，`moon test --target all --release` 四目标 `477/477 passed`；证据：`evidence/cycle-2/gates.txt`），待验收者在干净克隆独立判定。
+  - **预期 3（`evidence/cycle-2/` 留存 ≥3 组真实代码变异正负对照记录、`.mbti` 零漂移且 `data0` `git diff --stat` 为空）**：工作者自验通过（4 组真实变异全部以 exit `2` 运行时拦截并在还原后 `23/23` 通过；`.mbti` 零漂移；`data0` `git diff --stat` 为空；证据：`evidence/cycle-2/mutations.txt`、`evidence/cycle-2/gates.txt`），待验收者独立判定。
+- **本轮预期与预计投入**：
+  - （工作者不判定结论；交由 `cycle 2` 独立验收者在干净克隆独立复验并给出最终判定。）
+- **做法偏离**：无。
+- **证据位置**：
+  - 代码检查点提交：`52052df119c31190c64ec9cc4570f84813cde171`
+  - 逐项同步审计矩阵：`docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md`
+  - 全量门禁与只读核验：`docs/delta-facade-and-parity/evidence/cycle-2/gates.txt`
+  - 4 组真实代码变异自查：`docs/delta-facade-and-parity/evidence/cycle-2/mutations.txt`
+  - 工作者提案：`docs/delta-facade-and-parity/delta-facade-and-parity-acceptance.md`（「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `11 分钟`。
+- **下一步**：交由主 agent 派发 `cycle 2` 独立验收者复验 `M-02` 与全任务终态。

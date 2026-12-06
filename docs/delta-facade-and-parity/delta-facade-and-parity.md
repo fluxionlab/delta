@@ -1,13 +1,13 @@
 ```text
 status: 实现中
 design-round: 1/3
-cycle: 0/3
-current-milestone: M-01
-milestones: 0/2
+cycle: 1/3
+current-milestone: M-02
+milestones: 1/2
 risks: 4/5
-progress: 未完成里程碑数(down): 2
+progress: M-02 交付清单剩余项(down): 2, 1 || 4
 reentries: 0
-next-step: M-01-S1
+next-step: M-02-S1
 ```
 
 # `delta-facade-and-parity` 设计文档
@@ -136,7 +136,7 @@ next-step: M-01-S1
 
 ## 6. 圈计划
 
-### `M-01`（`待审`）：根包统一对外门面、双轨链式扩展与 `README.mbt.md` 可执行文档（竖切片）
+### `M-01`（`已完成`）：根包统一对外门面、双轨链式扩展与 `README.mbt.md` 可执行文档（竖切片）
 
 - **可观察结果**：
   1. 根包 `src/` 导入全部 9 个子包，完整重导出全部公开类型、错误、Trait 与自由函数，提供精简便捷构造器（含 `rx_list_computed`）及完整的 `#valtype ListChain[T]` 链式扩展方法；
@@ -160,7 +160,7 @@ next-step: M-01-S1
 - **初始步划分**：
   - `M-01-S1`：在 `src/` 完成 9 子包聚合重导出、便捷构造器、`#valtype ListChain[T]`、仅导入 `@delta` 的契约测试 `src/delta_test.mbt`、以及 `README.mbt.md` + `src/README.mbt.md` 软链可执行文档；执行 `moon info && moon fmt`、全量门禁与 ≥3 组变异自查，提交检查点并标 `M-01` 为 `待审`。
 
-### `M-02`（`开放`）：全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁
+### `M-02`（`待审`）：全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁
 
 - **可观察结果**：
   1. 在 `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 产出对照 `coverage.spec.ts` 与 `miscellaneous.spec.ts` 的逐项同步语义审计矩阵；
