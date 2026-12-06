@@ -1,0 +1,153 @@
+=== HEAD & origin/main ===
+0264603a6af43bbb62d282796eb88c963435e831
+9e26194da13fc79755bb19abe8d4195e57aed1fe
+
+=== Full CI Gate: bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 70 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 6 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 12 tasks, now up to date
+Finished. moon: ran 12 tasks, now up to date
+Finished. moon: ran 12 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 387, passed: 387, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 387, passed: 387, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 387, passed: 387, failed: 0.
+==> All delta CI gates passed.
+
+=== Package-level list_ops test counts (all 3 targets) ===
+Total tests: 62, passed: 62, failed: 0.
+Total tests: 62, passed: 62, failed: 0.
+Total tests: 62, passed: 62, failed: 0.
+
+=== Boundary Check: git diff --name-only origin/main...HEAD -- src/ ===
+src/list_ops/concat.mbt
+src/list_ops/concat_test.mbt
+src/list_ops/filter.mbt
+src/list_ops/filter_test.mbt
+src/list_ops/find.mbt
+src/list_ops/find_test.mbt
+src/list_ops/helpers.mbt
+src/list_ops/list_ops_wbtest.mbt
+src/list_ops/map.mbt
+src/list_ops/map_test.mbt
+src/list_ops/moon.pkg
+src/list_ops/pipeline_stress_test.mbt
+src/list_ops/pkg.generated.mbti
+src/list_ops/reduce.mbt
+src/list_ops/reduce_test.mbt
+src/list_ops/slice.mbt
+src/list_ops/slice_test.mbt
+src/list_ops/spec_alignment_test.mbt
+src/list_ops/to_sorted.mbt
+src/list_ops/to_sorted_test.mbt
+
+=== Boundary Check: git diff --name-only origin/main...HEAD ===
+docs/delta-list-operators/delta-list-operators-acceptance.md
+docs/delta-list-operators/delta-list-operators-review.md
+docs/delta-list-operators/delta-list-operators-task.md
+docs/delta-list-operators/delta-list-operators.md
+docs/delta-list-operators/evidence/cycle-1/accept_c1.txt
+docs/delta-list-operators/evidence/cycle-1/ci_and_boundary.txt
+docs/delta-list-operators/evidence/cycle-1/mutation_self_check.txt
+docs/delta-list-operators/evidence/cycle-2/accept_c2.txt
+docs/delta-list-operators/evidence/cycle-2/ci_and_boundary.txt
+docs/delta-list-operators/evidence/cycle-2/mutation_self_check.txt
+docs/delta-list-operators/evidence/cycle-3/accept_c3.txt
+docs/delta-list-operators/evidence/cycle-3/ci_and_boundary.txt
+docs/delta-list-operators/evidence/cycle-3/mutation_self_check.txt
+docs/delta-list-operators/evidence/cycle-4/mutation_self_check.txt
+docs/delta-list-operators/evidence/cycle-4/rxlist_spec_alignment.md
+docs/delta-list-operators/evidence/d0/baseline_ci.txt
+docs/delta-list-operators/evidence/d0/d0_experiments.txt
+docs/delta-list-operators/evidence/d1/d1_find_glitch_probe.txt
+docs/delta-list-operators/evidence/snapshots/design-d1/delta-list-operators-review.md
+docs/delta-list-operators/evidence/snapshots/design-d1/delta-list-operators.md
+docs/delta-list-operators/retro.md
+src/list_ops/concat.mbt
+src/list_ops/concat_test.mbt
+src/list_ops/filter.mbt
+src/list_ops/filter_test.mbt
+src/list_ops/find.mbt
+src/list_ops/find_test.mbt
+src/list_ops/helpers.mbt
+src/list_ops/list_ops_wbtest.mbt
+src/list_ops/map.mbt
+src/list_ops/map_test.mbt
+src/list_ops/moon.pkg
+src/list_ops/pipeline_stress_test.mbt
+src/list_ops/pkg.generated.mbti
+src/list_ops/reduce.mbt
+src/list_ops/reduce_test.mbt
+src/list_ops/slice.mbt
+src/list_ops/slice_test.mbt
+src/list_ops/spec_alignment_test.mbt
+src/list_ops/to_sorted.mbt
+src/list_ops/to_sorted_test.mbt
+
+=== src/list_ops/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/list",
+}
+
+=== src/list_ops/pkg.generated.mbti ===
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/list_ops"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/patch",
+}
+
+// Values
+pub fn[T] concat(@list.RxList[T], Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] concat_all(@core.Runtime, Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] every(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[T] filter(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @list.RxList[T]
+
+pub fn[T] find(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T] find_index(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Int32]
+
+pub fn[T] find_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T, U] map(@list.RxList[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> @list.RxList[U]
+
+pub fn[T, U] map_with_index(@list.RxList[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], MapContext) -> U) -> @list.RxList[U]
+
+pub fn[T, U : Eq] reduce_to_atom(@list.RxList[T], U, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T, U] reduce_to_atom_with_eq(@list.RxList[T], U, eq~ : (U, U) -> Bool, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T] slice(@list.RxList[T], start? : Int32, end? : Int32, scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] some(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[T] to_sorted(@list.RxList[T], scheduler? : &@core.Scheduler, (T, T) -> Int32) -> @list.RxList[T]
+
+// Errors
+
+// Types and methods
+pub struct MapContext {
+  // private fields
+}
+pub fn MapContext::on_cleanup(Self, () -> Unit) -> Unit
+pub fn MapContext::scope(Self) -> @core.OwnerScope
+
+// Type aliases
+
+// Traits
+
+=== Read-only reference /Users/camus/Work/axii/data0 tracked diff ===
+?? .cursor/
+?? prompt/
