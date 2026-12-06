@@ -314,3 +314,117 @@ test "wb: derived RxList to_array and each track iterate_sig without allocating 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: stress >=100 dynamic RxList nodes keep fast paths clean and clear all internal maps on disposal" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let fast_lists : Array[RxList[Int32]] = []
+  let watched_lists : Array[RxList[Int32]] = []
+  let derived_lists : Array[RxList[Int32]] = []
+  let partial_scope = root.with_scope(fn() { rt.create_scope() })
+
+  // 20 fast-path mutable lists + 20 fast-path derived lists + 20 watched lists + 60 watchers (>120 nodes)
+  root.with_scope(fn() {
+    for i = 0; i < 20; i = i + 1 {
+      let src = RxList::new(rt, [i, i + 1])
+      fast_lists.push(src)
+      let der = RxList::derived(
+        rt,
+        compute=fn(ctx, _w) {
+          ctx.track_channel_same(src.patch_channel())
+          src.peek_array().map(fn(x) { x * 2 })
+        },
+        apply_patch=fn(_ctx, w, patches) {
+          for p_i = 0; p_i < patches.length(); p_i = p_i + 1 {
+            match patches[p_i] {
+              Splice(start~, delete_count~, deleted=_, inserted~) =>
+                ignore(
+                  w.splice(
+                    start,
+                    delete_count,
+                    inserted=inserted.map(fn(x) { x * 2 }),
+                  ),
+                )
+              Clear(deleted=_) => w.clear()
+              _ => return @patch.PatchApplyResult::FallbackFullRecompute
+            }
+          }
+          @patch.PatchApplyResult::Applied
+        },
+      )
+      derived_lists.push(der)
+      // Track to_array + each without touching at(i): must keep index_sigs empty!
+      ignore(
+        @core.autorun(rt, fn() {
+          ignore(der.to_array())
+          der.each(fn(_v, _idx) { () })
+        }),
+      )
+    }
+  })
+
+  // 20 watched lists (10 in partial_scope, 10 in root) with sparse at(0)/at(2) and length()
+  for i = 0; i < 20; i = i + 1 {
+    let sc = if i < 10 { partial_scope } else { root }
+    let l = sc.with_scope(fn() {
+      let l = RxList::new(rt, [10, 20, 30, 40])
+      let c0 = @core.Computed::new(rt, fn() { l.at(0) })
+      let c2 = @core.Computed::new(rt, fn() { l.at(2) })
+      let cl = @core.Computed::new(rt, fn() { l.length().get() })
+      ignore(c0.get())
+      ignore(c2.get())
+      ignore(cl.get())
+      l
+    })
+    watched_lists.push(l)
+  }
+
+  assert_true(rt.diagnostics().total_active_nodes() >= 100)
+
+  // Hammer fast-path lists with append, splice-clear, and clear: index_sigs must stay 0
+  for i = 0; i < fast_lists.length(); i = i + 1 {
+    fast_lists[i].push(100 + i)
+    fast_lists[i].push_all([200 + i, 300 + i])
+    fast_lists[i].clear()
+    fast_lists[i].push_all([1, 2, 3])
+    assert_eq(fast_lists[i].index_sigs.length(), 0)
+    assert_eq(derived_lists[i].index_sigs.length(), 0)
+    assert_true(fast_lists[i].length_atom.val is None)
+    assert_true(derived_lists[i].length_atom.val is None)
+    assert_eq(derived_lists[i].peek_array(), [2, 4, 6])
+  }
+
+  // Hammer watched lists
+  for i = 0; i < watched_lists.length(); i = i + 1 {
+    watched_lists[i].set(1, 99)
+    watched_lists[i].push(50)
+    assert_eq(watched_lists[i].index_sigs.length(), 2)
+    assert_true(watched_lists[i].length_atom.val is Some(_))
+  }
+
+  // Partial scope disposal immediately clears internal maps of its 10 watched lists
+  partial_scope.dispose()
+  for i = 0; i < 10; i = i + 1 {
+    assert_false(watched_lists[i].is_alive())
+    assert_eq(watched_lists[i].index_sigs.length(), 0)
+    assert_true(watched_lists[i].length_atom.val is None)
+  }
+  for i = 10; i < 20; i = i + 1 {
+    assert_true(watched_lists[i].is_alive())
+    assert_eq(watched_lists[i].index_sigs.length(), 2)
+  }
+
+  // Full root disposal clears everything with zero Arena residue
+  root.dispose()
+  for i = 0; i < derived_lists.length(); i = i + 1 {
+    assert_true(derived_lists[i].force_recompute_fn.val is None)
+    assert_eq(derived_lists[i].index_sigs.length(), 0)
+    assert_eq(fast_lists[i].patch_channel().subscriber_count(), 0)
+  }
+  for i = 10; i < 20; i = i + 1 {
+    assert_eq(watched_lists[i].index_sigs.length(), 0)
+    assert_true(watched_lists[i].length_atom.val is None)
+  }
+  assert_true(rt.diagnostics().is_clean())
+}

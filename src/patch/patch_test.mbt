@@ -1366,6 +1366,393 @@ test "DEF-01: PatchChannel detached via without_owner and top-level unowned surv
 }
 
 ///|
+test "parity: nested batch coalescing, force_recompute + emit batch order, idempotent dispose on_cleanup, and inner computed teardown" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let state = Ref(10)
+  let compute_runs = Ref(0)
+  let patch_batches : Array[Array[Int32]] = []
+  let cleanup_runs = Ref(0)
+  let replace_log : Array[(Int32, Int32)] = []
+  let inner_computeds : Array[@core.Computed[Int32]] = []
+  let (ch, inner_atom, pc) = root.with_scope(fn() {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let inner_atom = @core.Atom::new(rt, 1)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        ctx.track_channel_same(ch)
+        ctx.on_cleanup(fn() { cleanup_runs.val += 1 })
+        // Inner computed owned by eval_scope must be destroyed on fallback & dispose
+        let ic = @core.Computed::new(rt, fn() { inner_atom.get() * 10 })
+        inner_computeds.push(ic)
+        state.val + ic.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        patch_batches.push(patches.copy())
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        @patch.PatchOutcome::Applied(acc)
+      },
+      on_replace=fn(old_v, new_v) { replace_log.push((old_v, new_v)) },
+    )
+    (ch, inner_atom, pc)
+  })
+  assert_eq(compute_runs.val, 1)
+  assert_eq(pc.get(), 20)
+  assert_eq(pc.phase(), @patch.PatchPhase::Patch)
+  assert_eq(inner_computeds.length(), 1)
+  assert_true(inner_computeds[0].is_alive())
+
+  // 1. Nested batch coalesces multiple emits and flushes ONLY at the outer boundary
+  let observed_during_batch : Array[Int32] = []
+  rt.batch(fn() {
+    state.val += 2
+    ch.emit(2)
+    observed_during_batch.push(pc.peek())
+    rt.batch(fn() {
+      state.val += 3
+      ch.emit(3)
+      observed_during_batch.push(pc.peek())
+    })
+    // Inner batch exited, outer still open: must NOT have flushed yet
+    observed_during_batch.push(pc.peek())
+    state.val += 5
+    ch.emit(5)
+  })
+  assert_eq(observed_during_batch, [20, 20, 20])
+  assert_eq(patch_batches, [[2, 3, 5]])
+  assert_eq(pc.get(), 30)
+  assert_eq(compute_runs.val, 1)
+
+  // 2. Same-batch force_recompute() BEFORE emit() skips stale apply_patch and rebuilds once
+  let prev_batches = patch_batches.length()
+  rt.batch(fn() {
+    pc.force_recompute()
+    state.val = 100
+    ch.emit(999)
+  })
+  assert_eq(patch_batches.length(), prev_batches)
+  assert_eq(compute_runs.val, 2)
+  assert_eq(cleanup_runs.val, 1)
+  assert_false(inner_computeds[0].is_alive())
+  assert_eq(inner_computeds.length(), 2)
+  assert_true(inner_computeds[1].is_alive())
+  assert_eq(pc.get(), 110)
+  assert_eq(replace_log, [(30, 110)])
+
+  // 3. Same-batch emit() BEFORE force_recompute() also skips stale apply_patch
+  rt.batch(fn() {
+    state.val = 200
+    ch.emit(888)
+    pc.force_recompute()
+  })
+  assert_eq(patch_batches.length(), prev_batches)
+  assert_eq(compute_runs.val, 3)
+  assert_eq(cleanup_runs.val, 2)
+  assert_false(inner_computeds[1].is_alive())
+  assert_eq(inner_computeds.length(), 3)
+  assert_true(inner_computeds[2].is_alive())
+  assert_eq(pc.get(), 210)
+  assert_eq(replace_log, [(30, 110), (110, 210)])
+
+  // 4. Clean force_recompute() when no patches are pending still runs full recompute
+  inner_atom.set(2)
+  pc.force_recompute()
+  assert_eq(compute_runs.val, 4)
+  assert_eq(cleanup_runs.val, 3)
+  assert_false(inner_computeds[2].is_alive())
+  assert_true(inner_computeds[3].is_alive())
+  assert_eq(pc.get(), 220)
+
+  // 5. Idempotent dispose fires on_cleanup exactly once and destroys inner computed;
+  //    subsequent force_recompute() and upstream emits are no-ops
+  pc.dispose()
+  assert_false(pc.is_alive())
+  assert_false(inner_computeds[3].is_alive())
+  assert_eq(cleanup_runs.val, 4)
+  assert_eq(ch.subscriber_count(), 0)
+  pc.dispose()
+  assert_eq(cleanup_runs.val, 4)
+  pc.force_recompute()
+  ch.emit(123)
+  assert_eq(compute_runs.val, 4)
+  assert_eq(patch_batches.length(), prev_batches)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+fn stress_lcg_next(seed : Ref[Int32]) -> Int32 {
+  let next = (seed.val.to_int64() * 1103515245L + 12345L) & 0x7fffffffL
+  seed.val = next.to_int()
+  seed.val
+}
+
+///|
+test "stress: >=100 dynamic PatchChannel and PatchableComputed graph with fallback, mid-run teardown, and zero residue" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let q = @core.QueueScheduler::new()
+  let seed = Ref(20261206)
+
+  // Plain oracle state for 8 root channels + 8 fallback atoms + 8 signal_with atoms
+  let ch_sums : Array[Int32] = [0, 0, 0, 0, 0, 0, 0, 0]
+  let fb_vals : Array[Int32] = [1, 2, 3, 4, 5, 6, 7, 8]
+  let with_vals : Array[Int32] = [10, 10, 10, 10, 10, 10, 10, 10]
+  let channels : Array[@patch.PatchChannel[Int32]] = []
+  let fb_atoms : Array[@core.Atom[Int32]] = []
+  let with_atoms : Array[@core.Atom[Int32]] = []
+  let l1_pcs : Array[@patch.PatchableComputed[Int32, Int32]] = []
+  let l2_pcs : Array[@patch.PatchableComputed[Int32, Int32]] = []
+  let l3_comps : Array[@core.Computed[Int32]] = []
+  let l3_autorun_vals : Array[Int32] = []
+  let on_patch_totals : Array[Int32] = [0, 0, 0, 0, 0, 0, 0, 0]
+  let item_cleanups = Ref(0)
+  let item_created = Ref(0)
+
+  // Permanent branch + detachable dynamic branch
+  let branch_a = root.with_scope(fn() { rt.create_scope() })
+  let branch_b = Ref(root.with_scope(fn() { rt.create_scope() }))
+
+  root.with_scope(fn() {
+    for i = 0; i < 8; i = i + 1 {
+      let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+      channels.push(ch)
+      fb_atoms.push(@core.Atom::new(rt, fb_vals[i]))
+      with_atoms.push(@core.Atom::new(rt, with_vals[i]))
+      let idx = i
+      ignore(
+        ch.on_patch(fn(ps) {
+          for k = 0; k < ps.length(); k = k + 1 {
+            on_patch_totals[idx] += ps[k]
+          }
+        }),
+      )
+      ignore(ch.on_patch(scheduler=q, fn(_ps) { () }))
+    }
+  })
+
+  // Layer 1 (24 PatchableComputed nodes): 16 in branch_a, 8 in branch_b
+  for i = 0; i < 24; i = i + 1 {
+    let idx = i
+    let ch_idx = i % 8
+    let fb_idx = (i + 3) % 8
+    let target_scope = if i < 16 { branch_a } else { branch_b.val }
+    let pc = target_scope.with_scope(fn() {
+      let use_q = idx % 6 == 0
+      let build = fn(ctx : @patch.PatchTrackContext[Int32]) -> Int32 {
+        ctx.track_channel_same(channels[ch_idx])
+        ctx.track_atom_fallback(fb_atoms[fb_idx])
+        ctx.track_atom_with(with_atoms[ch_idx], fn() { 0 })
+        item_created.val += 1
+        ctx.on_cleanup(fn() { item_cleanups.val += 1 })
+        ch_sums[ch_idx] +
+        fb_atoms[fb_idx].peek() * 10 +
+        with_atoms[ch_idx].peek()
+      }
+      let apply = fn(
+        _ctx : @patch.PatchTrackContext[Int32],
+        cur : Int32,
+        patches : Array[Int32],
+      ) -> @patch.PatchOutcome[Int32] {
+        for k = 0; k < patches.length(); k = k + 1 {
+          if patches[k] == -999 {
+            return @patch.PatchOutcome::FallbackFullRecompute
+          }
+        }
+        let next = ch_sums[ch_idx] +
+          fb_atoms[fb_idx].peek() * 10 +
+          with_atoms[ch_idx].peek()
+        if next == cur {
+          @patch.PatchOutcome::Unchanged
+        } else {
+          @patch.PatchOutcome::Applied(next)
+        }
+      }
+      if use_q {
+        @patch.PatchableComputed::new(
+          rt,
+          compute=build,
+          apply_patch=apply,
+          scheduler=q,
+        )
+      } else {
+        @patch.PatchableComputed::new(rt, compute=build, apply_patch=apply)
+      }
+    })
+    l1_pcs.push(pc)
+  }
+
+  // Layer 2 (24 chained PatchableComputed nodes) + Layer 3 (32 Computed + 16 autorun)
+  for i = 0; i < 24; i = i + 1 {
+    let idx = i
+    let target_scope = if i < 16 { branch_a } else { branch_b.val }
+    let pc2 = target_scope.with_scope(fn() {
+      @patch.PatchableComputed::new(
+        rt,
+        compute=fn(ctx) {
+          ctx.track_signal_with(l1_pcs[idx].signal_id(), fn() {
+            l1_pcs[idx].peek()
+          })
+          item_created.val += 1
+          ctx.on_cleanup(fn() { item_cleanups.val += 1 })
+          l1_pcs[idx].peek() + idx
+        },
+        apply_patch=fn(_ctx, _cur, patches) {
+          @patch.PatchOutcome::Applied(patches[patches.length() - 1] + idx)
+        },
+      )
+    })
+    l2_pcs.push(pc2)
+    let c = target_scope.with_scope(fn() {
+      @core.Computed::new(rt, fn() { pc2.get() * 2 })
+    })
+    l3_comps.push(c)
+    if i < 16 {
+      let slot = l3_autorun_vals.length()
+      l3_autorun_vals.push(0)
+      branch_a.with_scope(fn() {
+        ignore(@core.autorun(rt, fn() { l3_autorun_vals[slot] = c.get() }))
+      })
+    }
+  }
+  // Extra 16 Computed combining pairs of Layer-1 & Layer-2 nodes in branch_a
+  for i = 0; i < 16; i = i + 1 {
+    let idx = i
+    let c = branch_a.with_scope(fn() {
+      @core.Computed::new(rt, fn() {
+        l1_pcs[idx].get() + l2_pcs[(idx + 1) % 16].get()
+      })
+    })
+    l3_comps.push(c)
+  }
+
+  // Total logical reactive objects:
+  // 8 channels + 16 atoms + 16 on_patch + 24 l1 + 24 l2 + 40 computed + 16 autorun = 144 (>= 100)
+  let logical_nodes = channels.length() +
+    fb_atoms.length() +
+    with_atoms.length() +
+    16 +
+    l1_pcs.length() +
+    l2_pcs.length() +
+    l3_comps.length() +
+    l3_autorun_vals.length()
+  assert_true(logical_nodes >= 100)
+  assert_true(rt.diagnostics().total_active_nodes() >= 100)
+
+  // 30 deterministic rounds of mixed emissions, batches, fallbacks, force_recompute, and mid-run teardown/rebuild
+  for round = 0; round < 30; round = round + 1 {
+    let r1 = stress_lcg_next(seed)
+    let ch_i = r1 % 8
+    let fb_i = stress_lcg_next(seed) % 8
+    let delta = stress_lcg_next(seed) % 11 - 5
+    match round % 6 {
+      0 => {
+        ch_sums[ch_i] += delta
+        channels[ch_i].emit(delta)
+      }
+      1 =>
+        rt.batch(fn() {
+          ch_sums[ch_i] += delta
+          channels[ch_i].emit(delta)
+          let d2 = delta + 1
+          ch_sums[ch_i] += d2
+          channels[ch_i].emit(d2)
+          with_vals[ch_i] += 1
+          with_atoms[ch_i].set(with_vals[ch_i])
+        })
+      2 =>
+        // Concurrent channel emit + fallback atom write inside nested batch
+        rt.batch(fn() {
+          ch_sums[ch_i] += delta
+          channels[ch_i].emit(delta)
+          rt.batch(fn() {
+            fb_vals[fb_i] += 1
+            fb_atoms[fb_i].set(fb_vals[fb_i])
+          })
+        })
+      3 => {
+        // Trigger FallbackFullRecompute sentinel
+        ch_sums[ch_i] += -999
+        channels[ch_i].emit(-999)
+      }
+      4 => {
+        // emit_batch + force_recompute
+        ch_sums[ch_i] += 3
+        channels[ch_i].emit_batch([1, 2])
+        l1_pcs[round % 16].force_recompute()
+      }
+      _ => q.flush()
+    }
+    if round == 14 {
+      // Mid-run partial teardown of branch_b (8 l1 + 8 l2 + 8 computed)
+      branch_b.val.dispose()
+      for i = 16; i < 24; i = i + 1 {
+        assert_false(l1_pcs[i].is_alive())
+        assert_false(l2_pcs[i].is_alive())
+      }
+      // Rebuild a fresh dynamic branch_b with 24 new nodes under root
+      let fresh = root.with_scope(fn() { rt.create_scope() })
+      branch_b.val = fresh
+      for i = 0; i < 8; i = i + 1 {
+        let ch_idx = i
+        fresh.with_scope(fn() {
+          let p = @patch.PatchableComputed::new(
+            rt,
+            compute=fn(ctx) {
+              ctx.track_channel_same(channels[ch_idx])
+              item_created.val += 1
+              ctx.on_cleanup(fn() { item_cleanups.val += 1 })
+              ch_sums[ch_idx]
+            },
+            apply_patch=fn(_ctx, _cur, _ps) {
+              @patch.PatchOutcome::Applied(ch_sums[ch_idx])
+            },
+          )
+          let c = @core.Computed::new(rt, fn() { p.get() + 1 })
+          ignore(@core.autorun(rt, fn() { ignore(c.get()) }))
+        })
+      }
+    }
+  }
+  q.flush()
+
+  // Verify exact oracle consistency for all surviving branch_a nodes
+  for i = 0; i < 16; i = i + 1 {
+    let ch_idx = i % 8
+    let fb_idx = (i + 3) % 8
+    let expected_l1 = ch_sums[ch_idx] + fb_vals[fb_idx] * 10 + with_vals[ch_idx]
+    let expected_l2 = expected_l1 + i
+    assert_eq(l1_pcs[i].get(), expected_l1)
+    assert_eq(l2_pcs[i].get(), expected_l2)
+    assert_eq(l3_comps[i].get(), expected_l2 * 2)
+    assert_eq(l3_autorun_vals[i], expected_l2 * 2)
+  }
+
+  // Tear down root and assert strict zero residue across all diagnostics & channels
+  root.dispose()
+  q.flush()
+  for i = 0; i < channels.length(); i = i + 1 {
+    assert_false(channels[i].is_alive())
+    assert_eq(channels[i].subscriber_count(), 0)
+  }
+  assert_eq(item_cleanups.val, item_created.val)
+  let diag = rt.diagnostics()
+  assert_true(diag.is_clean())
+  assert_eq(diag.active_scopes, 0)
+  assert_eq(diag.active_atoms, 0)
+  assert_eq(diag.active_computeds, 0)
+  assert_eq(diag.active_custom_signals, 0)
+  assert_eq(diag.active_effects, 0)
+  assert_eq(diag.active_edges, 0)
+}
+
+///|
 test "panic track_channel across different runtimes aborts" {
   let rt1 = @core.Runtime::new()
   let rt2 = @core.Runtime::new()
