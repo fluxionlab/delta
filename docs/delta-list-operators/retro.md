@@ -309,3 +309,27 @@
 - **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
 - **用量**：待返回
 - **状态**：已派发
+
+---
+
+## c4 · 工作者（`M-04-S1`：规格全量对照、≥100 项级联压测、合并 `origin/main` 与 PR #3 合入）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（步 `M-04-S1`，新起独立会话）
+- **结论**：完成 `M-04-S1` 全部 4 项收口与合入清单：产出 `/Users/camus/Work/axii/data0/__tests__/rxList.spec.ts` 全部 `65` 条用例逐项对照表（归属 `src/list_ops/` 的 `46` 条同步用例 `46/46` 对齐），新增 `src/list_ops/spec_alignment_test.mbt`（+5）与 `src/list_ops/pipeline_stress_test.mbt`（+2，含 120 项 11 算子级联 80 步线性参考模型压测与严格 $O(|\Delta|)/O(\log N)/O(0)$ 复杂度断言及零残留验证），完成 3 组真实代码变异自查并还原全绿；合并最新 `origin/main`（`9e26194` -> `0264603`，零冲突），本地完整 `bash scripts/ci.sh` 六段全绿（全仓三后端 `387/387 passed`，其中 `list_ops` `62/62 passed`，零警告，`.mbti` 零漂移）；通过 **PR #3**（`https://github.com/fluxionlab/delta/pull/3`）`gh pr merge --merge` 合入 `origin/main`（`mergeCommit: ea8b5631a0e256ef328d34bceb60c87caa5dd560`），`M-04` 已标为 `待审`，移交 `c=4` 验收者在 `origin/main` 干净克隆独立核验。
+- **上一轮预期核对**（自查对照 `c=3` 验收记录写下的 `M-04-S1` 预期）：
+  - 预期 1（PR 通过 `gh pr merge --merge` 合入 `origin/main`、`bash scripts/ci.sh` 六段全绿、测试总数增加且零残留）：工作者自验通过（PR #3 已 `MERGED` 至 `ea8b563`，本地全仓三后端 `387/387 passed`、`list_ops` `62/62 passed`），待 `c=4` 验收者在 `origin/main` 干净克隆独立裁定。
+  - 预期 2（合入的 `src/` 改动仅含 `src/list_ops/`、`/Users/camus/Work/axii/data0` 零修改）：工作者自验通过（证据：`ci_and_boundary.txt`、`pr_merge.txt`）。
+  - 预期 3（`evidence/cycle-4/` 证据齐全、验收记录含完整「工作者提案」且 `M-04` 标 `待审`）：已完成。
+- **本轮预期与预计投入**：由 `c=4` 验收者在 `origin/main` 干净克隆独立核验并作最终判定；本步无新增决定。
+- **做法偏离**：无。
+- **证据位置**：
+  - 代码检查点：`9b74722`（`src/list_ops/{spec_alignment_test,pipeline_stress_test}.mbt`）
+  - 合并 `origin/main` 与 PR #3 合入：`0264603`、`ff6e266`、PR #3 `mergeCommit: ea8b5631a0e256ef328d34bceb60c87caa5dd560`
+  - 规格对照表：`docs/delta-list-operators/evidence/cycle-4/rxlist_spec_alignment.md`
+  - 3 组代码变异自查：`docs/delta-list-operators/evidence/cycle-4/mutation_self_check.txt`
+  - 全量 CI 与强隔离边界核查：`docs/delta-list-operators/evidence/cycle-4/ci_and_boundary.txt`
+  - PR #3 合入记录：`docs/delta-list-operators/evidence/cycle-4/pr_merge.txt`
+  - 工作者提案：`docs/delta-list-operators/delta-list-operators-acceptance.md`（「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `8 分钟`。
+- **下一步**：交由主 agent 派发 `c=4` 验收者在 `origin/main` 干净克隆上独立核验 `M-04` 及最终完成状态。

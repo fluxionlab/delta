@@ -1,0 +1,32 @@
+=== gh pr view 3 ===
+{"baseRefName":"main","headRefName":"delta-list-operators","mergeCommit":{"oid":"ea8b5631a0e256ef328d34bceb60c87caa5dd560"},"mergedAt":"2026-12-06T13:47:21Z","number":3,"state":"MERGED","url":"https://github.com/fluxionlab/delta/pull/3"}
+
+=== origin/main HEAD ===
+ea8b563 Merge pull request #3 from fluxionlab/delta-list-operators
+ff6e266 docs(delta-list-operators): record post-merge CI and boundary evidence for M-04-S1
+
+=== Verify branch code checkpoint is ancestor of origin/main ===
+ANCESTOR_CHECK_OK: 9b74722 is in origin/main
+ANCESTOR_CHECK_OK: ff6e266 is in origin/main
+
+=== Verify src/ files added in PR #3 merge commit ===
+src/list_ops/concat.mbt
+src/list_ops/concat_test.mbt
+src/list_ops/filter.mbt
+src/list_ops/filter_test.mbt
+src/list_ops/find.mbt
+src/list_ops/find_test.mbt
+src/list_ops/helpers.mbt
+src/list_ops/list_ops_wbtest.mbt
+src/list_ops/map.mbt
+src/list_ops/map_test.mbt
+src/list_ops/moon.pkg
+src/list_ops/pipeline_stress_test.mbt
+src/list_ops/pkg.generated.mbti
+src/list_ops/reduce.mbt
+src/list_ops/reduce_test.mbt
+src/list_ops/slice.mbt
+src/list_ops/slice_test.mbt
+src/list_ops/spec_alignment_test.mbt
+src/list_ops/to_sorted.mbt
+src/list_ops/to_sorted_test.mbt

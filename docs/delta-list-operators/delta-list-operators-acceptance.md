@@ -42,4 +42,21 @@
 
 ## 工作者提案
 
-（待 `M-04-S1` 工作者填写）
+- **本步完成内容（`M-04-S1`）**：
+  1. **规格对照与缺口补齐（R-07 / 核心目标 3）**：逐条核查 `/Users/camus/Work/axii/data0/__tests__/rxList.spec.ts` 全部 `65` 条测试用例（含 `46` 条归属 `src/list_ops/` 同步用例、`19` 条范围外用例），在 `docs/delta-list-operators/evidence/cycle-4/rxlist_spec_alignment.md` 产出完整 65 行逐条对照表，并新增 `src/list_ops/spec_alignment_test.mbt`（`5` 项测试）补齐全部细分同步行为（`skip_item_effect=true` 零 Effect 清理、`push_all + splice(0, max_i32)` `before_patch` 载荷、`unshift_all + splice` 双重清理、`reposition(limit=2)` 多元素块移动、`show_more` 驱动 `RxList::derived` 级联全算子链、`filter` 空表 `push`/`unshift`/后缀 `splice`、`find` 与 `some` 静态与响应式条件、`concat` 空表与 `slice` 全部重叠/半替换/全替换序列），实现 `46/46`（100%）同步规格对齐。
+  2. **≥100 项全算子级联流水线压测与复杂度界（R-07 / R-06）**：新增 `src/list_ops/pipeline_stress_test.mbt`（`2` 项测试），构建 120 项 `src_main` + 12 项 `src_side` 覆盖全部 11 类算子 / 14 项公开 API 的级联流水线（`RxList -> filter -> map_with_index -> to_sorted -> map(skip_item_effect=true) -> slice -> concat/concat_all -> reduce_to_atom/reduce_to_atom_with_eq/find_index/find/find_with_eq/some/every`），执行 80 步覆盖 `push`/`unshift`/`splice`/`set`/`swap`/`reposition(limit=3)`/`sort_self`/`clear`/`replace_data` 及外部/元素内部响应式信号并发 `batch` 的高强度变更，每步与独立线性参考模型 100% 匹配、验证 120 项级联下严格 $O(|\Delta|)/O(\log N)/O(0)$ 增量调用界，且 `OwnerScope::dispose()` 后 `RetainedDiagnostics::is_clean() == true`。
+  3. **真实代码变异自查**：对新增测试执行 3 组真实代码变异（`M1` 破坏 `to_sorted` 稳定决胜、`M2` 破坏 `reduce_to_atom` 尾部追加快路径、`M3` 破坏 `map` `on_cleanup` 回调），分别被 `pipeline_stress_test.mbt` 与 `spec_alignment_test.mbt` 稳定拒绝，还原后 `src/list_ops/` 三后端 `62/62 passed`（证据：`docs/delta-list-operators/evidence/cycle-4/mutation_self_check.txt`）。
+  4. **合并最新 `origin/main`、强隔离边界核查、全量 CI 与 PR 合入 `main`（R-08 / R-06 / C-03）**：
+     - 执行 `git fetch origin && git merge --no-edit origin/main`（无冲突合入 Q-04/Q-05 最新 `origin/main` `9e26194`，合入提交 `0264603`）；
+     - 合并后本地完整执行 `bash scripts/ci.sh` 六段门禁全绿：`moon fmt --check` 通过、`.mbti` 零漂移、`moon check --deny-warn` 三后端零警告、`moon test` 三后端（`native`/`js`/`wasm-gc`）全仓均 **`387/387 passed`**（其中 `src/list_ops/` 为 **`62/62 passed`**，较 `c=3` `55` 项增加 `+7` 项；证据：`docs/delta-list-operators/evidence/cycle-4/ci_and_boundary.txt`）；
+     - 强隔离边界复核：`git diff --name-only origin/main...HEAD -- src/` 与 PR 合入差异均严格仅含 `src/list_ops/` 下 `20` 个文件，`src/list_ops/moon.pkg` 仅导入 `core`/`patch`/`list`，`src/list_ops/pkg.generated.mbti` 仅导出 14 项公开函数与 `MapContext` 无私有类型泄漏，`/Users/camus/Work/axii/data0` 零跟踪改动；
+     - 已推送 `origin delta-list-operators`（代码检查点 `9b74722`、合并+CI 证据 `ff6e266`），创建并合入 **PR #3**（`https://github.com/fluxionlab/delta/pull/3`，`state: MERGED`，`mergeCommit: ea8b5631a0e256ef328d34bceb60c87caa5dd560`，证据：`docs/delta-list-operators/evidence/cycle-4/pr_merge.txt`）。
+- **实际投入**：约 `8 分钟`（费用 `0 美元`）。
+- **对照预期的完成情况**（自查，正式结论由 `c=4` 验收者独立判定）：
+  - 预期 1（PR 已通过 `gh pr merge --merge` 合入 `origin/main`，全量 `bash scripts/ci.sh` 六段全绿，测试数较 `c=3` 增加且零残留）：已达成（PR #3 `MERGED` 至 `ea8b563`，本地全仓三后端 `387/387 passed`、`list_ops` `62/62 passed`，待 `c=4` 验收者在 `origin/main` 干净克隆独立复验）。
+  - 预期 2（合入的 `src/` 变更仅含 `src/list_ops/`，`/Users/camus/Work/axii/data0` 零修改）：已达成（证据：`ci_and_boundary.txt`、`pr_merge.txt`）。
+  - 预期 3（`evidence/cycle-4/` 含对照表、CI/边界、PR 合入与变异自查证据，验收记录含完整「工作者提案」且 `M-04` 标 `待审`）：已达成。
+- **进度量本步值及来源**：`M-04 清单项剩余数(down)` 自评 `4 -> 0`（4 项收口与合入清单全部交付并留存证据于 `docs/delta-list-operators/evidence/cycle-4/`，正式记账由 `c=4` 验收者独立复核）。
+- **下一步提案及理由**：将 `M-04` 标记为 `待审`，移交 `c=4` 独立验收者在 `origin/main`（`ea8b563`）干净克隆上独立运行 `bash scripts/ci.sh` 并核验 PR #3 合入边界、对照表与最终完成条件；若全部通过，则退休 `R-06`、标 `M-04` 为 `已完成` 并将任务状态推进至 `已完成`。
+- **复评或换量提案**：无（进展与估算一致，无阻塞或决定证伪）。
+- **向主 agent 提过的问题及得到的回答**：无（本步所有不变量与边界在设计与验收记录中均明确无歧义）。
