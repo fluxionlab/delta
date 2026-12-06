@@ -1,13 +1,231 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "fluxionlab/delta"
 
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/list_ops",
+  "fluxionlab/delta/map",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/selection",
+  "fluxionlab/delta/set",
+  "fluxionlab/delta/time",
+}
+
 // Values
+pub fn[T : Eq] atom(@core.Runtime, T) -> @core.Atom[T]
+
+pub fn[T] atom_with_eq(@core.Runtime, T, (T, T) -> Bool) -> @core.Atom[T]
+
+pub fn autorun(@core.Runtime, () -> Unit) -> @core.EffectHandle
+
+pub fn autorun_with_options(@core.Runtime, scheduler? : &@core.Scheduler, (@core.TrackContext) -> Unit) -> @core.EffectHandle
+
+pub fn[T] batch(@core.Runtime, () -> T raise?) -> T raise?
+
+pub fn[T] chain(@list.RxList[T]) -> ListChain[T]
+
+pub fn[T : Eq] computed(@core.Runtime, () -> T) -> @core.Computed[T]
+
+pub fn[T] computed_with_eq(@core.Runtime, () -> T, (T, T) -> Bool) -> @core.Computed[T]
+
+pub fn[T] concat(@list.RxList[T], Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] concat_all(@core.Runtime, Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] create_index_key_selection(@list.RxList[T], @selection.SelectionSource[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selection(@list.RxList[T], @selection.SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(@selection.SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
+
+pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] every(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[T] filter(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @list.RxList[T]
+
+pub fn[T] find(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T] find_index(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Int32]
+
+pub fn[T] find_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T] fixed_atom(T) -> @core.Atom[T]
+
+pub fn[T, K : Hash + Eq] group_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, @list.RxList[T]]
+
+pub fn[T : Eq, K : Hash + Eq] index_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T, K : Hash + Eq] index_by_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T] lazy_atom(() -> T) -> @core.Atom[T]
+
+pub fn[T, U] map(@list.RxList[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> @list.RxList[U]
+
+pub fn[T, U] map_with_index(@list.RxList[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], @list_ops.MapContext) -> U) -> @list.RxList[U]
+
+pub fn[T] on_change(@core.Runtime, @core.Atom[T], (T, T) -> Unit) -> @core.EffectHandle
+
+pub fn once(@core.Runtime, () -> Bool) -> @core.EffectHandle
+
+pub fn once_with_options(@core.Runtime, scheduler? : &@core.Scheduler, (@core.TrackContext) -> Bool) -> @core.EffectHandle
+
+pub fn[T, U : Eq] reduce_to_atom(@list.RxList[T], U, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T, U] reduce_to_atom_with_eq(@list.RxList[T], U, eq~ : (U, U) -> Bool, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T] rx_list(@core.Runtime, Array[T]) -> @list.RxList[T]
+
+pub fn[T] rx_list_computed(@core.Runtime, scheduler? : &@core.Scheduler, () -> Array[T]) -> @list.RxList[T]
+
+pub fn[T] rx_list_empty(@core.Runtime) -> @list.RxList[T]
+
+pub fn[K : Hash + Eq, V : Eq] rx_map(@core.Runtime, Array[(K, V)]) -> @map.RxMap[K, V]
+
+pub fn[K : Hash + Eq, V : Eq] rx_map_empty(@core.Runtime) -> @map.RxMap[K, V]
+
+pub fn[T : Hash + Eq] rx_set(@core.Runtime, Array[T]) -> @set.RxSet[T]
+
+pub fn[T : Hash + Eq] rx_set_empty(@core.Runtime) -> @set.RxSet[T]
+
+pub fn rx_time(@core.Runtime, &@time.Clock) -> @time.RxTime
+
+pub fn[T] slice(@list.RxList[T], start? : Int32, end? : Int32, scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] some(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
+pub fn[K : Hash + Eq, V : Eq] to_map(@list.RxList[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[K : Hash + Eq, V] to_map_with_eq(@list.RxList[(K, V)], eq~ : (V, V) -> Bool, scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[T : Hash + Eq] to_set(@list.RxList[T], scheduler? : &@core.Scheduler) -> @set.RxSet[T]
+
+pub fn[T] to_sorted(@list.RxList[T], scheduler? : &@core.Scheduler, (T, T) -> Int32) -> @list.RxList[T]
+
+pub fn[T] untrack(@core.Runtime, () -> T raise?) -> T raise?
+
 pub fn version() -> String
 
 // Errors
 
 // Types and methods
+pub struct ListChain[T] {
+  // private fields
+}
+pub fn[T] ListChain::at(Self[T], Int32) -> T?
+pub fn[T] ListChain::concat(Self[T], Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> Self[T]
+pub fn[T] ListChain::create_index_key_selection(Self[T], @selection.SelectionSource[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T] ListChain::create_multi_index_key_selection(Self[T], @set.RxSet[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T : Hash + Eq] ListChain::create_multi_selection(Self[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T : Hash + Eq] ListChain::create_selection(Self[T], @selection.SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T : Hash + Eq] ListChain::create_selections(Self[T], Array[(@selection.SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
+pub fn[T] ListChain::create_single_index_key_selection(Self[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T : Hash + Eq] ListChain::create_single_selection(Self[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+pub fn[T] ListChain::every(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+pub fn[T] ListChain::filter(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> Self[T]
+pub fn[T] ListChain::find(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+pub fn[T] ListChain::find_index(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Int32]
+pub fn[T] ListChain::find_with_eq(Self[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+pub fn[T, K : Hash + Eq] ListChain::group_by(Self[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, @list.RxList[T]]
+pub fn[T : Eq, K : Hash + Eq] ListChain::index_by(Self[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+pub fn[T, K : Hash + Eq] ListChain::index_by_with_eq(Self[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+pub fn[T] ListChain::length(Self[T]) -> @core.Atom[Int32]
+pub fn[T] ListChain::list(Self[T]) -> @list.RxList[T]
+pub fn[T, U] ListChain::map(Self[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> Self[U]
+pub fn[T, U] ListChain::map_with_index(Self[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], @list_ops.MapContext) -> U) -> Self[U]
+pub fn[T] ListChain::peek_array(Self[T]) -> Array[T]
+pub fn[T, U : Eq] ListChain::reduce_to_atom(Self[T], U, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+pub fn[T, U] ListChain::reduce_to_atom_with_eq(Self[T], U, eq~ : (U, U) -> Bool, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+pub fn[T] ListChain::slice(Self[T], start? : Int32, end? : Int32, scheduler? : &@core.Scheduler) -> Self[T]
+pub fn[T] ListChain::some(Self[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+pub fn[T] ListChain::to_array(Self[T]) -> Array[T]
+pub fn[K : Hash + Eq, V : Eq] ListChain::to_map(Self[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+pub fn[K : Hash + Eq, V] ListChain::to_map_with_eq(Self[(K, V)], eq~ : (V, V) -> Bool, scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+pub fn[T : Hash + Eq] ListChain::to_set(Self[T], scheduler? : &@core.Scheduler) -> @set.RxSet[T]
+pub fn[T] ListChain::to_sorted(Self[T], scheduler? : &@core.Scheduler, (T, T) -> Int32) -> Self[T]
 
 // Type aliases
+pub using @core {type Atom}
+
+pub using @core {type Computed}
+
+pub using @core {type CoreError}
+
+pub using @core {type EffectHandle}
+
+pub using @core {type EffectId}
+
+pub using @patch {type ListPatch}
+
+pub using @list_ops {type MapContext}
+
+pub using @patch {type MapPatch}
+
+pub using @core {type OwnerScope}
+
+pub using @patch {type PatchApplyResult}
+
+pub using @patch {type PatchChannel}
+
+pub using @patch {type PatchOutcome}
+
+pub using @patch {type PatchPhase}
+
+pub using @patch {type PatchSubscription}
+
+pub using @patch {type PatchTrackContext}
+
+pub using @patch {type PatchableComputed}
+
+pub using @core {type QueueScheduler}
+
+pub using @patch {type ReorderInfo}
+
+pub using @patch {type ReorderKind}
+
+pub using @core {type RetainedDiagnostics}
+
+pub using @core {type Runtime}
+
+pub using @list {type RxList}
+
+pub using @list {type RxListWriter}
+
+pub using @map {type RxMap}
+
+pub using @map {type RxMapWriter}
+
+pub using @set {type RxSet}
+
+pub using @set {type RxSetWriter}
+
+pub using @time {type RxTime}
+
+pub using @core {type ScopeId}
+
+pub using @selection {type SelectionSource}
+
+pub using @patch {type SetPatch}
+
+pub using @core {type SignalId}
+
+pub using @core {type SyncScheduler}
+
+pub using @time {type TimerId}
+
+pub using @core {type TrackContext}
+
+pub using @time {type VirtualClock}
+
+pub using @time {trait Clock}
+
+pub using @core {trait Scheduler}
 
 // Traits
