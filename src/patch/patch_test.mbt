@@ -1,0 +1,1171 @@
+///|
+struct NonEqPayload {
+  tag : String
+}
+
+///|
+enum CombinedPatch {
+  FromList(@patch.ListPatch[Int32])
+  FromMap(@patch.MapPatch[String, Int32])
+  OffsetChanged(Int32)
+}
+
+///|
+test "ADT: ReorderKind and ReorderInfo boundaries and defensive copy" {
+  // Empty moves
+  let empty = @patch.ReorderInfo::from_moves(Reorder, [])
+  assert_eq(empty.kind, @patch.ReorderKind::Reorder)
+  assert_eq(empty.moves, [])
+  assert_eq(empty.affected_range, None)
+  assert_eq(empty.moved_count, 0)
+  assert_eq(empty.new_index_of(0), None)
+  assert_eq(empty.start, None)
+  assert_eq(empty.new_start, None)
+  assert_eq(empty.limit, None)
+
+  // Identity permutation: old_to_new populated, affected_range None, moved_count 0
+  let ident = @patch.ReorderInfo::from_moves(Sort, [(0, 0), (1, 1), (2, 2)])
+  assert_eq(ident.kind, @patch.ReorderKind::Sort)
+  assert_eq(ident.affected_range, None)
+  assert_eq(ident.moved_count, 0)
+  assert_eq(ident.new_index_of(0), Some(0))
+  assert_eq(ident.new_index_of(2), Some(2))
+  assert_eq(ident.new_index_of(3), None)
+
+  // Swap with block metadata and defensive copy check
+  let input_moves : Array[(Int32, Int32)] = [(1, 3), (2, 4), (3, 1), (4, 2)]
+  let swap_info = @patch.ReorderInfo::from_moves(
+    Swap,
+    input_moves,
+    start=1,
+    new_start=3,
+    limit=2,
+  )
+  input_moves.push((9, 9))
+  assert_eq(swap_info.moves.length(), 4)
+  assert_eq(swap_info.kind, @patch.ReorderKind::Swap)
+  assert_eq(swap_info.affected_range, Some((1, 4)))
+  assert_eq(swap_info.moved_count, 4)
+  assert_eq(swap_info.new_index_of(1), Some(3))
+  assert_eq(swap_info.new_index_of(4), Some(2))
+  assert_eq(swap_info.start, Some(1))
+  assert_eq(swap_info.new_start, Some(3))
+  assert_eq(swap_info.limit, Some(2))
+
+  // Reposition with mixed moved & stationary pairs
+  let repo = @patch.ReorderInfo::from_moves(
+    Reposition,
+    [(0, 0), (3, 1), (1, 2), (2, 3)],
+    start=3,
+    new_start=1,
+    limit=1,
+  )
+  assert_eq(repo.kind, @patch.ReorderKind::Reposition)
+  assert_eq(repo.affected_range, Some((1, 3)))
+  assert_eq(repo.moved_count, 3)
+  assert_eq(repo.new_index_of(0), Some(0))
+  assert_eq(repo.new_index_of(3), Some(1))
+}
+
+///|
+test "ADT: ListPatch, MapPatch, SetPatch, PatchPhase, PatchOutcome, PatchApplyResult" {
+  // ListPatch all 5 variants + equality + payload inspection
+  let reorder = @patch.ReorderInfo::from_moves(Swap, [(0, 1), (1, 0)])
+  let list_patches : Array[@patch.ListPatch[Int32]] = [
+    @patch.ListPatch::Splice(start=1, delete_count=2, deleted=[10, 20], inserted=[
+      30,
+    ]),
+    @patch.ListPatch::SetAt(index=0, old_value=1, new_value=2),
+    @patch.ListPatch::ReplaceAll(old_items=[1, 2], new_items=[3, 4, 5]),
+    @patch.ListPatch::Clear(deleted=[3, 4, 5]),
+    @patch.ListPatch::Reorder(reorder),
+  ]
+  let tags : Array[String] = []
+  for i = 0; i < list_patches.length(); i = i + 1 {
+    match list_patches[i] {
+      Splice(start~, delete_count~, deleted~, inserted~) => {
+        assert_eq(start, 1)
+        assert_eq(delete_count, 2)
+        assert_eq(deleted, [10, 20])
+        assert_eq(inserted, [30])
+        tags.push("splice")
+      }
+      SetAt(index~, old_value~, new_value~) => {
+        assert_eq(index, 0)
+        assert_eq(old_value, 1)
+        assert_eq(new_value, 2)
+        tags.push("set_at")
+      }
+      ReplaceAll(old_items~, new_items~) => {
+        assert_eq(old_items, [1, 2])
+        assert_eq(new_items, [3, 4, 5])
+        tags.push("replace_all")
+      }
+      Clear(deleted~) => {
+        assert_eq(deleted, [3, 4, 5])
+        tags.push("clear")
+      }
+      Reorder(info) => {
+        assert_eq(info, reorder)
+        tags.push("reorder")
+      }
+    }
+  }
+  assert_eq(tags, ["splice", "set_at", "replace_all", "clear", "reorder"])
+
+  // Generic payload does not require Eq
+  let non_eq_patch : @patch.ListPatch[NonEqPayload] = @patch.ListPatch::SetAt(
+    index=0,
+    old_value={ tag: "old", },
+    new_value={ tag: "new", },
+  )
+  match non_eq_patch {
+    SetAt(old_value~, new_value~, ..) => {
+      assert_eq(old_value.tag, "old")
+      assert_eq(new_value.tag, "new")
+    }
+    _ => fail("expected SetAt")
+  }
+
+  // MapPatch all 5 variants
+  let map_patches : Array[@patch.MapPatch[String, Int32]] = [
+    @patch.MapPatch::Add(key="a", value=1),
+    @patch.MapPatch::Update(key="a", old_value=1, new_value=2),
+    @patch.MapPatch::Delete(key="a", old_value=2),
+    @patch.MapPatch::Replace(added=[("b", 10)], updated=[("c", 1, 2)], deleted=[
+      ("d", 9),
+    ]),
+    @patch.MapPatch::Clear(deleted=[("b", 10), ("c", 2)]),
+  ]
+  let mtags : Array[String] = []
+  for i = 0; i < map_patches.length(); i = i + 1 {
+    match map_patches[i] {
+      Add(key~, value~) => {
+        assert_eq(key, "a")
+        assert_eq(value, 1)
+        mtags.push("add")
+      }
+      Update(key~, old_value~, new_value~) => {
+        assert_eq(key, "a")
+        assert_eq(old_value, 1)
+        assert_eq(new_value, 2)
+        mtags.push("update")
+      }
+      Delete(key~, old_value~) => {
+        assert_eq(key, "a")
+        assert_eq(old_value, 2)
+        mtags.push("delete")
+      }
+      Replace(added~, updated~, deleted~) => {
+        assert_eq(added, [("b", 10)])
+        assert_eq(updated, [("c", 1, 2)])
+        assert_eq(deleted, [("d", 9)])
+        mtags.push("replace")
+      }
+      Clear(deleted~) => {
+        assert_eq(deleted, [("b", 10), ("c", 2)])
+        mtags.push("clear")
+      }
+    }
+  }
+  assert_eq(mtags, ["add", "update", "delete", "replace", "clear"])
+
+  // SetPatch all 3 variants
+  let set_patches : Array[@patch.SetPatch[Int32]] = [
+    @patch.SetPatch::Add(1),
+    @patch.SetPatch::Delete(1),
+    @patch.SetPatch::Replace(added=[2, 3], deleted=[4]),
+  ]
+  let stags : Array[String] = []
+  for i = 0; i < set_patches.length(); i = i + 1 {
+    match set_patches[i] {
+      Add(v) => {
+        assert_eq(v, 1)
+        stags.push("add")
+      }
+      Delete(v) => {
+        assert_eq(v, 1)
+        stags.push("delete")
+      }
+      Replace(added~, deleted~) => {
+        assert_eq(added, [2, 3])
+        assert_eq(deleted, [4])
+        stags.push("replace")
+      }
+    }
+  }
+  assert_eq(stags, ["add", "delete", "replace"])
+
+  // PatchPhase, PatchOutcome, PatchApplyResult
+  assert_eq(@patch.PatchPhase::FullRecompute, @patch.PatchPhase::FullRecompute)
+  assert_true(@patch.PatchPhase::FullRecompute != @patch.PatchPhase::Patch)
+  assert_eq(@patch.PatchOutcome::Applied(42), @patch.PatchOutcome::Applied(42))
+  assert_true(
+    (@patch.PatchOutcome::Unchanged : @patch.PatchOutcome[Int32]) !=
+    @patch.PatchOutcome::FallbackFullRecompute,
+  )
+  assert_eq(@patch.PatchApplyResult::Applied, @patch.PatchApplyResult::Applied)
+  assert_true(
+    @patch.PatchApplyResult::Applied !=
+    @patch.PatchApplyResult::FallbackFullRecompute,
+  )
+}
+
+///|
+test "PatchChannel: multi-subscriber batch coalescing, emit_batch, scheduler, and clean disposal" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch_opt : @patch.PatchChannel[Int32]? = None
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ch_opt = Some(ch)
+    assert_true(ch.is_alive())
+    assert_true(physical_equal(ch.runtime(), rt))
+    assert_eq(ch.subscriber_count(), 0)
+
+    let seen_a : Array[Array[Int32]] = []
+    let seen_b : Array[Array[Int32]] = []
+    let sched = @core.QueueScheduler::new()
+    let sub_a = ch.on_patch(fn(ps) { seen_a.push(ps) })
+    let sub_b = ch.on_patch(scheduler=sched, fn(ps) { seen_b.push(ps) })
+    assert_true(sub_a.is_alive())
+    assert_true(sub_b.is_alive())
+    assert_eq(ch.subscriber_count(), 2)
+
+    // Batch coalescing preserves FIFO order
+    rt.batch(fn() {
+      ch.emit(1)
+      ch.emit(2)
+      ch.emit(3)
+    })
+    assert_eq(seen_a, [[1, 2, 3]])
+    assert_eq(seen_b, [])
+
+    // emit_batch coalesces; empty emit_batch is a no-op
+    ch.emit_batch([])
+    ch.emit_batch([4, 5])
+    assert_eq(seen_a, [[1, 2, 3], [4, 5]])
+    assert_eq(seen_b, [])
+    sched.flush()
+    assert_eq(seen_b, [[1, 2, 3, 4, 5]])
+
+    // Early individual disposal unsubscribes immediately
+    sub_a.dispose()
+    assert_false(sub_a.is_alive())
+    assert_eq(ch.subscriber_count(), 1)
+    ch.emit(6)
+    assert_eq(seen_a, [[1, 2, 3], [4, 5]])
+    // Disposing scheduled sub before flush suppresses delivery
+    sub_b.dispose()
+    assert_eq(ch.subscriber_count(), 0)
+    sched.flush()
+    assert_eq(seen_b, [[1, 2, 3, 4, 5]])
+
+    // Disposing channel makes emit and on_patch safe zero-allocation no-ops
+    ch.dispose()
+    assert_false(ch.is_alive())
+    let diag_before = rt.diagnostics()
+    let dead_sub = ch.on_patch(fn(_ps) { () })
+    assert_false(dead_sub.is_alive())
+    dead_sub.dispose()
+    ch.emit(99)
+    ch.emit_batch([100])
+    assert_eq(rt.diagnostics(), diag_before)
+  })
+  root.dispose()
+  assert_eq(ch_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchChannel: re-entrant emit and self-dispose inside on_patch handler" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let seen : Array[Array[Int32]] = []
+  let sub_ref : Ref[@patch.PatchSubscription?] = Ref(None)
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let sub = ch.on_patch(fn(ps) {
+      seen.push(ps)
+      if ps == [1] {
+        ch.emit(2)
+      } else if ps == [2] {
+        match sub_ref.val {
+          Some(s) => s.dispose()
+          None => ()
+        }
+        ch.emit(3)
+      }
+    })
+    sub_ref.val = Some(sub)
+    ch.emit(1)
+    assert_eq(seen, [[1], [2]])
+    assert_false(sub.is_alive())
+    assert_eq(ch.subscriber_count(), 0)
+  })
+  sub_ref.val = None
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: FullRecompute -> Patch, Applied / Unchanged / FallbackFullRecompute, dynamic dep switch" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch_a_opt : @patch.PatchChannel[Int32]? = None
+  let mut ch_b_opt : @patch.PatchChannel[Int32]? = None
+  root.with_scope(() => {
+    let ch_a : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let ch_b : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ch_a_opt = Some(ch_a)
+    ch_b_opt = Some(ch_b)
+    let use_b = @core.Atom::new(rt, false)
+    let base = @core.Atom::new(rt, 10)
+    let cleanups : Array[String] = []
+    let replaces : Array[(Int32, Int32)] = []
+    let compute_runs : Ref[Int32] = Ref(0)
+    let apply_runs : Ref[Int32] = Ref(0)
+    let observed_phases : Array[@patch.PatchPhase] = []
+    let ctx_checks_ok : Ref[Bool] = Ref(true)
+
+    let pc_ref : Ref[@patch.PatchableComputed[Int32, Int32]?] = Ref(None)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        let gen = compute_runs.val
+        match pc_ref.val {
+          Some(p) => observed_phases.push(p.phase())
+          None => ()
+        }
+        if !physical_equal(ctx.runtime(), rt) || !ctx.scope().is_alive() {
+          ctx_checks_ok.val = false
+        }
+        ctx.on_cleanup(fn() { cleanups.push("c1-gen\{gen}") })
+        ctx.on_cleanup(fn() { cleanups.push("c2-gen\{gen}") })
+        if use_b.peek() {
+          ctx.track_channel_same(ch_b)
+        } else {
+          ctx.track_channel_same(ch_a)
+        }
+        base.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_runs.val += 1
+        let mut delta : Int32 = 0
+        for i = 0; i < patches.length(); i = i + 1 {
+          if patches[i] < 0 {
+            return @patch.PatchOutcome::FallbackFullRecompute
+          }
+          delta += patches[i]
+        }
+        if delta == 0 {
+          @patch.PatchOutcome::Unchanged
+        } else {
+          @patch.PatchOutcome::Applied(cur + delta)
+        }
+      },
+      on_replace=fn(old_v, new_v) { replaces.push((old_v, new_v)) },
+    )
+    pc_ref.val = Some(pc)
+
+    // Initial state
+    assert_true(ctx_checks_ok.val)
+    assert_true(pc.is_alive())
+    assert_eq(pc.phase(), @patch.PatchPhase::Patch)
+    assert_eq(pc.peek(), 10)
+    assert_eq(pc.raw(), 10)
+    assert_eq(compute_runs.val, 1)
+    assert_eq(apply_runs.val, 0)
+    assert_eq(replaces, [])
+    assert_eq(ch_a.subscriber_count(), 1)
+    assert_eq(ch_b.subscriber_count(), 0)
+
+    // Downstream Computed & autorun track pc.get()
+    let downstream_runs : Ref[Int32] = Ref(0)
+    let doubled = @core.Computed::new(rt, fn() {
+      downstream_runs.val += 1
+      pc.get() * 2
+    })
+    let autorun_seen : Array[Int32] = []
+    ignore(@core.autorun(rt, fn() { autorun_seen.push(doubled.get()) }))
+    assert_eq(doubled.peek(), 20)
+    assert_eq(downstream_runs.val, 1)
+    assert_eq(autorun_seen, [20])
+
+    // Batch patch -> Applied
+    rt.batch(fn() {
+      ch_a.emit(3)
+      ch_a.emit(4)
+    })
+    assert_eq(pc.peek(), 17)
+    assert_eq(apply_runs.val, 1)
+    assert_eq(compute_runs.val, 1)
+    assert_eq(downstream_runs.val, 2)
+    assert_eq(autorun_seen, [20, 34])
+
+    // Unchanged short-circuits downstream notification
+    ch_a.emit(0)
+    assert_eq(pc.peek(), 17)
+    assert_eq(apply_runs.val, 2)
+    assert_eq(downstream_runs.val, 2)
+    assert_eq(autorun_seen, [20, 34])
+
+    // FallbackFullRecompute switches active channel from ch_a to ch_b
+    use_b.set(true)
+    base.set(100)
+    ch_a.emit(-1)
+    assert_eq(pc.peek(), 100)
+    assert_eq(pc.phase(), @patch.PatchPhase::Patch)
+    assert_eq(observed_phases, [@patch.PatchPhase::FullRecompute])
+    assert_eq(compute_runs.val, 2)
+    assert_eq(apply_runs.val, 3)
+    assert_eq(cleanups, ["c2-gen1", "c1-gen1"])
+    assert_eq(replaces, [(17, 100)])
+    assert_eq(ch_a.subscriber_count(), 0)
+    assert_eq(ch_b.subscriber_count(), 1)
+    assert_eq(autorun_seen, [20, 34, 200])
+
+    // Emitting on old channel ch_a does nothing; emitting on ch_b applies incrementally
+    ch_a.emit(50)
+    assert_eq(pc.peek(), 100)
+    assert_eq(apply_runs.val, 3)
+    ch_b.emit(5)
+    assert_eq(pc.peek(), 105)
+    assert_eq(apply_runs.val, 4)
+    assert_eq(autorun_seen, [20, 34, 200, 210])
+
+    pc_ref.val = None
+  })
+  root.dispose()
+  assert_eq(ch_a_opt.unwrap().subscriber_count(), 0)
+  assert_eq(ch_b_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: concurrent batch PatchChannel + fallback Atom/Computed skips stale apply_patch with zero residual wave" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch_opt : @patch.PatchChannel[Int32]? = None
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ch_opt = Some(ch)
+    let factor = @core.Atom::new(rt, 2)
+    let derived_factor = @core.Computed::new(rt, fn() { factor.get() * 10 })
+    let fixed_atom = @core.Atom::fixed(7)
+    let lazy_atom = @core.Atom::from_lazy(fn() { 3 })
+
+    let compute_runs : Ref[Int32] = Ref(0)
+    let apply_runs : Ref[Int32] = Ref(0)
+    let replace_runs : Ref[Int32] = Ref(0)
+    let downstream_runs : Ref[Int32] = Ref(0)
+
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        ctx.track_channel_same(ch)
+        ctx.track_computed_fallback(derived_factor)
+        // Fixed & Lazy atoms must be safe no-ops
+        ctx.track_atom_fallback(fixed_atom)
+        ctx.track_atom_with(lazy_atom, fn() { 999 })
+        derived_factor.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_runs.val += 1
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+      on_replace=fn(_old, _next) { replace_runs.val += 1 },
+    )
+
+    let out : Array[Int32] = []
+    ignore(
+      @core.autorun(rt, fn() {
+        downstream_runs.val += 1
+        out.push(pc.get())
+      }),
+    )
+    assert_eq(pc.peek(), 20)
+    assert_eq(out, [20])
+
+    // Concurrent patch + Computed-propagated fallback in one batch
+    rt.batch(fn() {
+      ch.emit(5)
+      factor.set(4)
+      ch.emit(6)
+    })
+    assert_eq(pc.peek(), 40)
+    assert_eq(apply_runs.val, 0)
+    assert_eq(compute_runs.val, 2)
+    assert_eq(replace_runs.val, 1)
+    assert_eq(downstream_runs.val, 2)
+    assert_eq(out, [20, 40])
+
+    // Batch with patch + force_recompute + subsequent patch: 0 apply_patch, 1 recompute
+    rt.batch(fn() {
+      ch.emit(1)
+      pc.force_recompute()
+      ch.emit(2)
+    })
+    assert_eq(pc.peek(), 40)
+    assert_eq(apply_runs.val, 0)
+    assert_eq(compute_runs.val, 3)
+    assert_eq(replace_runs.val, 2)
+    assert_eq(downstream_runs.val, 3)
+
+    // Subsequent pure patch works normally
+    ch.emit(3)
+    assert_eq(pc.peek(), 43)
+    assert_eq(apply_runs.val, 1)
+    assert_eq(compute_runs.val, 3)
+    assert_eq(out, [20, 40, 40, 43])
+
+    // force_recompute outside batch runs synchronously; on disposed is no-op
+    pc.force_recompute()
+    assert_eq(pc.peek(), 40)
+    assert_eq(compute_runs.val, 4)
+    pc.dispose()
+    pc.force_recompute()
+    assert_eq(compute_runs.val, 4)
+    assert_eq(ch.subscriber_count(), 0)
+  })
+  root.dispose()
+  assert_eq(ch_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: track_signal_with coalescing with PatchChannel and fallback preemption" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let bonus = @core.Atom::new(rt, 0)
+    let bonus_x2 = @core.Computed::new(rt, fn() { bonus.get() * 2 })
+    let reset_sig = rt.create_custom_signal()
+    let apply_batches : Array[Array[Int32]] = []
+    let compute_runs : Ref[Int32] = Ref(0)
+
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        ctx.track_channel_same(ch)
+        ctx.track_computed_with(bonus_x2, fn() { bonus_x2.peek() })
+        ctx.track_signal_fallback(reset_sig)
+        bonus_x2.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_batches.push(patches)
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    assert_eq(pc.peek(), 0)
+
+    // Standalone track_computed_with triggers apply_patch
+    bonus.set(5)
+    assert_eq(pc.peek(), 10)
+    assert_eq(apply_batches, [[10]])
+
+    // Coalesce PatchChannel + track_computed_with in one batch
+    rt.batch(fn() {
+      ch.emit(3)
+      bonus.set(7)
+    })
+    assert_eq(pc.peek(), 27)
+    assert_eq(apply_batches, [[10], [3, 14]])
+    assert_eq(compute_runs.val, 1)
+
+    // Fallback signal preempts both PatchChannel and track_computed_with in same batch
+    rt.batch(fn() {
+      ch.emit(100)
+      bonus.set(10)
+      rt.notify_signal(reset_sig)
+    })
+    assert_eq(pc.peek(), 20)
+    assert_eq(compute_runs.val, 2)
+    assert_eq(apply_batches.length(), 2)
+  })
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: incremental dependency addition inside apply_patch" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch2_opt : @patch.PatchChannel[Int32]? = None
+  root.with_scope(() => {
+    let ch1 : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let ch2 : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ch2_opt = Some(ch2)
+    let cleanups : Array[String] = []
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch1)
+        0
+      },
+      apply_patch=fn(ctx, cur, patches) {
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          let p = patches[i]
+          if p == 99 {
+            // Incrementally attach ch2 and a child cleanup during Patch phase
+            ctx.track_channel_same(ch2)
+            ctx.on_cleanup(fn() { cleanups.push("inc-cleanup") })
+          } else if p < 0 {
+            return @patch.PatchOutcome::FallbackFullRecompute
+          } else {
+            acc += p
+          }
+        }
+        Applied(acc)
+      },
+    )
+    assert_eq(ch2.subscriber_count(), 0)
+    ch1.emit(99)
+    assert_eq(ch2.subscriber_count(), 1)
+    ch2.emit(7)
+    assert_eq(pc.peek(), 7)
+    // Fallback recompute tears down incrementally added subscription & cleanup
+    ch1.emit(-1)
+    assert_eq(pc.peek(), 0)
+    assert_eq(ch2.subscriber_count(), 0)
+    assert_eq(cleanups, ["inc-cleanup"])
+  })
+  root.dispose()
+  assert_eq(ch2_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: QueueScheduler deferral, coalescing, clear recovery, and pre-flush dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 10)
+    let sched = @core.QueueScheduler::new()
+    let apply_batches : Array[Array[Int32]] = []
+    let compute_runs : Ref[Int32] = Ref(0)
+
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      scheduler=sched,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        fb.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_batches.push(patches)
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    assert_eq(pc.peek(), 10)
+    assert_eq(sched.pending_count(), 0)
+
+    // Multiple emits coalesce into a single scheduled run
+    ch.emit(1)
+    ch.emit(2)
+    assert_eq(pc.peek(), 10)
+    assert_eq(sched.pending_count(), 1)
+    sched.flush()
+    assert_eq(pc.peek(), 13)
+    assert_eq(apply_batches, [[1, 2]])
+
+    // Concurrent emit + fallback before flush skips apply_patch
+    ch.emit(50)
+    fb.set(20)
+    assert_eq(pc.peek(), 13)
+    sched.flush()
+    assert_eq(pc.peek(), 20)
+    assert_eq(compute_runs.val, 2)
+    assert_eq(apply_batches.length(), 1)
+
+    // QueueScheduler::clear drops pending run, next emit re-schedules cleanly
+    ch.emit(5)
+    assert_eq(sched.pending_count(), 1)
+    sched.clear()
+    assert_eq(sched.pending_count(), 0)
+    ch.emit(6)
+    assert_eq(sched.pending_count(), 1)
+    sched.flush()
+    assert_eq(pc.peek(), 31)
+    assert_eq(apply_batches, [[1, 2], [5, 6]])
+
+    // Dispose before flush suppresses scheduled run
+    ch.emit(100)
+    pc.dispose()
+    assert_eq(ch.subscriber_count(), 0)
+    sched.flush()
+    assert_eq(pc.peek(), 31)
+    assert_eq(apply_batches.length(), 2)
+  })
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: multi-source heterogeneous channels and chained propagation" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut list_ch_opt : @patch.PatchChannel[@patch.ListPatch[Int32]]? = None
+  let mut map_ch_opt : @patch.PatchChannel[@patch.MapPatch[String, Int32]]? = None
+  let mut mid_ch_opt : @patch.PatchChannel[Int32]? = None
+  root.with_scope(() => {
+    let list_ch : @patch.PatchChannel[@patch.ListPatch[Int32]] = @patch.PatchChannel::new(
+      rt,
+    )
+    let map_ch : @patch.PatchChannel[@patch.MapPatch[String, Int32]] = @patch.PatchChannel::new(
+      rt,
+    )
+    let offset = @core.Atom::new(rt, 0)
+    let mid_ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    list_ch_opt = Some(list_ch)
+    map_ch_opt = Some(map_ch)
+    mid_ch_opt = Some(mid_ch)
+
+    // Stage 1: heterogeneous multi-source PatchableComputed
+    let stage1 = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel(list_ch, fn(lp) { CombinedPatch::FromList(lp) })
+        ctx.track_channel(map_ch, fn(mp) { CombinedPatch::FromMap(mp) })
+        ctx.track_atom_with(offset, fn() {
+          CombinedPatch::OffsetChanged(offset.peek())
+        })
+        offset.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        let mut next = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          match patches[i] {
+            FromList(Splice(inserted~, ..)) =>
+              for j = 0; j < inserted.length(); j = j + 1 {
+                next += inserted[j]
+              }
+            FromList(Clear(..)) =>
+              return @patch.PatchOutcome::FallbackFullRecompute
+            FromList(_) => ()
+            FromMap(Add(value~, ..)) => next += value
+            FromMap(Update(old_value~, new_value~, ..)) =>
+              next += new_value - old_value
+            FromMap(_) => ()
+            OffsetChanged(v) => next += v
+          }
+        }
+        let delta = next - cur
+        if delta != 0 {
+          mid_ch.emit(delta)
+          Applied(next)
+        } else {
+          Unchanged
+        }
+      },
+      on_replace=fn(_old, new_v) { mid_ch.emit(new_v - 999999) },
+    )
+
+    // Stage 2: chained downstream PatchableComputed listening to mid_ch
+    let stage2_applies : Ref[Int32] = Ref(0)
+    let stage2_computes : Ref[Int32] = Ref(0)
+    let stage2 = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        stage2_computes.val += 1
+        ctx.track_channel_same(mid_ch)
+        stage1.peek() * 10
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        stage2_applies.val += 1
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          if patches[i] < -100000 {
+            return @patch.PatchOutcome::FallbackFullRecompute
+          }
+          acc += patches[i] * 10
+        }
+        Applied(acc)
+      },
+    )
+
+    let observed : Array[Int32] = []
+    ignore(@core.autorun(rt, fn() { observed.push(stage2.get()) }))
+    assert_eq(stage1.peek(), 0)
+    assert_eq(stage2.peek(), 0)
+    assert_eq(observed, [0])
+
+    // Coalesce heterogeneous sources in one batch
+    rt.batch(fn() {
+      list_ch.emit(
+        @patch.ListPatch::Splice(start=0, delete_count=0, deleted=[], inserted=[
+          2, 3,
+        ]),
+      )
+      map_ch.emit(@patch.MapPatch::Add(key="k", value=4))
+      offset.set(1)
+    })
+    // stage1: 0 + 2 + 3 + 4 + 1 = 10 -> mid_ch emits +10 -> stage2: 100
+    assert_eq(stage1.peek(), 10)
+    assert_eq(stage2.peek(), 100)
+    assert_eq(stage2_applies.val, 1)
+    assert_eq(stage2_computes.val, 1)
+    assert_eq(observed, [0, 100])
+
+    // Fallback in stage1 cascades via mid_ch into stage2 fallback
+    list_ch.emit(@patch.ListPatch::Clear(deleted=[2, 3]))
+    assert_eq(stage1.peek(), 1)
+    assert_eq(stage2.peek(), 10)
+    assert_eq(stage2_computes.val, 2)
+    assert_eq(observed, [0, 100, 10])
+  })
+  root.dispose()
+  assert_eq(list_ch_opt.unwrap().subscriber_count(), 0)
+  assert_eq(map_ch_opt.unwrap().subscriber_count(), 0)
+  assert_eq(mid_ch_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: adversarial cleanup disposing upstream, re-entrant emit/fallback/dispose, and autorun ownership" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 1. Cleanup disposes upstream channel; pc stays alive and does not subscribe to dead channel
+  root.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 1)
+    let dispose_up : Ref[Bool] = Ref(false)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        ctx.on_cleanup(fn() { if dispose_up.val { ch.dispose() } })
+        fb.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) { Applied(cur + patches.length()) },
+    )
+    assert_eq(ch.subscriber_count(), 1)
+    dispose_up.val = true
+    fb.set(2)
+    assert_true(pc.is_alive())
+    assert_false(ch.is_alive())
+    assert_eq(ch.subscriber_count(), 0)
+    assert_eq(pc.peek(), 2)
+  })
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 2. Re-entrant emit and re-entrant fallback inside apply_patch converge sequentially
+  let root2 = rt.create_scope()
+  root2.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 100)
+    let seen : Array[Array[Int32]] = []
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        fb.peek()
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        seen.push(patches)
+        if patches == [1] {
+          ch.emit(2)
+          Applied(cur + 1)
+        } else if patches == [2] {
+          fb.set(200)
+          Applied(cur + 2)
+        } else {
+          Applied(cur)
+        }
+      },
+    )
+    ch.emit(1)
+    assert_eq(seen, [[1], [2]])
+    assert_eq(pc.peek(), 200)
+  })
+  root2.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 3. Re-entrant self-dispose inside apply_patch suppresses output notification
+  let root3 = rt.create_scope()
+  let pc3_ref : Ref[@patch.PatchableComputed[Int32, Int32]?] = Ref(None)
+  root3.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        10
+      },
+      apply_patch=fn(_ctx, cur, _patches) {
+        match pc3_ref.val {
+          Some(p) => p.dispose()
+          None => ()
+        }
+        Applied(cur + 1)
+      },
+    )
+    pc3_ref.val = Some(pc)
+    let out_runs : Ref[Int32] = Ref(0)
+    ignore(
+      @core.autorun(rt, fn() {
+        out_runs.val += 1
+        ignore(pc.get())
+      }),
+    )
+    assert_eq(out_runs.val, 1)
+    ch.emit(1)
+    assert_false(pc.is_alive())
+    assert_eq(pc.peek(), 10)
+    assert_eq(out_runs.val, 1)
+    assert_eq(ch.subscriber_count(), 0)
+  })
+  pc3_ref.val = None
+  root3.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 4. PatchableComputed created inside autorun does not leak tracking and auto-disposes on rerun
+  let root4 = rt.create_scope()
+  root4.with_scope(() => {
+    let outer = @core.Atom::new(rt, 1)
+    let inner_fb = @core.Atom::new(rt, 10)
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let outer_runs : Ref[Int32] = Ref(0)
+    let inner_vals : Array[Int32] = []
+    ignore(
+      @core.autorun(rt, fn() {
+        outer_runs.val += 1
+        let o = outer.get()
+        let pc = @patch.PatchableComputed::new(
+          rt,
+          compute=fn(ctx) {
+            ctx.track_channel_same(ch)
+            // Reading inner_fb.get() inside compute must be untracked by outer autorun!
+            o + inner_fb.get()
+          },
+          apply_patch=fn(_ctx, cur, patches) { Applied(cur + patches.length()) },
+        )
+        inner_vals.push(pc.peek())
+      }),
+    )
+    assert_eq(outer_runs.val, 1)
+    assert_eq(ch.subscriber_count(), 1)
+    // Mutating inner_fb must NOT trigger outer autorun (compute ran under untrack)
+    inner_fb.set(20)
+    assert_eq(outer_runs.val, 1)
+    // Mutating outer disposes previous PatchableComputed and creates a fresh one
+    outer.set(2)
+    assert_eq(outer_runs.val, 2)
+    assert_eq(ch.subscriber_count(), 1)
+    assert_eq(inner_vals, [11, 22])
+  })
+  root4.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "PatchableComputed: signal_id, scope, runtime, initial-compute emit, post-dispose get, batch-mid creation, and diamond convergence" {
+  let rt = @core.Runtime::new()
+
+  // 1. signal_id(), scope(), runtime(), ch.signal_id(), and dual track_channel on same channel
+  let root1 = rt.create_scope()
+  let scope_cleanup_ran : Ref[Bool] = Ref(false)
+  root1.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    assert_true(rt.is_signal_alive(ch.signal_id()))
+    let pc1 = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel(ch, fn(x) { x })
+        ctx.track_channel(ch, fn(x) { x * 10 })
+        0
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    assert_true(physical_equal(pc1.runtime(), rt))
+    assert_true(pc1.scope().is_alive())
+    pc1.scope().on_cleanup(fn() { scope_cleanup_ran.val = true })
+    assert_eq(ch.subscriber_count(), 2)
+
+    // Downstream pc2 tracks pc1.signal_id() via track_signal_fallback AND ch directly (diamond)
+    let pc2 = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        ctx.track_signal_fallback(pc1.signal_id())
+        pc1.peek() + 100
+      },
+      apply_patch=fn(_ctx, cur, patches) { Applied(cur + patches.length()) },
+    )
+    assert_eq(pc2.peek(), 100)
+    ch.emit(3)
+    // pc1: 0 + 3 + 30 = 33; pc2 converges via pc1.signal_id() fallback to 133
+    assert_eq(pc1.peek(), 33)
+    assert_eq(pc2.peek(), 133)
+
+    // Reading pc1.get() after pc1.dispose() inside autorun returns cached value and creates no edge
+    pc1.dispose()
+    assert_true(scope_cleanup_ran.val)
+    assert_false(pc1.scope().is_alive())
+    let dead_read : Ref[Int32] = Ref(0)
+    let eff = @core.autorun(rt, fn() { dead_read.val = pc1.get() })
+    assert_eq(dead_read.val, 33)
+    eff.dispose()
+    ch.dispose()
+    assert_false(rt.is_signal_alive(ch.signal_id()))
+  })
+  root1.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 2. Patch emitted during initial compute(ctx) is not stranded
+  let root2 = rt.create_scope()
+  root2.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let emitted_once : Ref[Bool] = Ref(false)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        if !emitted_once.val {
+          emitted_once.val = true
+          ch.emit(5)
+        }
+        10
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    assert_eq(pc.peek(), 15)
+  })
+  root2.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 3. Disposing parent scope inside initial compute(ctx) still keeps peek() total and leaves zero residue
+  let root3 = rt.create_scope()
+  let mut pc3_opt : @patch.PatchableComputed[Int32, Int32]? = None
+  root3.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        root3.dispose()
+        77
+      },
+      apply_patch=fn(_ctx, cur, _patches) { Applied(cur) },
+    )
+    pc3_opt = Some(pc)
+  })
+  let pc3 = pc3_opt.unwrap()
+  assert_false(pc3.is_alive())
+  assert_eq(pc3.peek(), 77)
+  assert_eq(pc3.get(), 77)
+  assert_true(rt.diagnostics().is_clean())
+
+  // 4. PatchableComputed created mid-batch ignores pre-construction emits and receives post-construction emits
+  let root4 = rt.create_scope()
+  root4.with_scope(() => {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let seen : Array[Array[Int32]] = []
+    let mut pc_opt : @patch.PatchableComputed[Int32, Int32]? = None
+    rt.batch(fn() {
+      ch.emit(1)
+      let pc = @patch.PatchableComputed::new(
+        rt,
+        compute=fn(ctx) {
+          ctx.track_channel_same(ch)
+          100
+        },
+        apply_patch=fn(_ctx, cur, patches) {
+          seen.push(patches)
+          let mut acc = cur
+          for i = 0; i < patches.length(); i = i + 1 {
+            acc += patches[i]
+          }
+          Applied(acc)
+        },
+      )
+      pc_opt = Some(pc)
+      ch.emit(2)
+    })
+    assert_eq(seen, [[2]])
+    assert_eq(pc_opt.unwrap().peek(), 102)
+  })
+  root4.dispose()
+  assert_true(rt.diagnostics().is_clean())
+
+  // 5. QueueScheduler + force_recompute defers and executes once on flush
+  let root5 = rt.create_scope()
+  root5.with_scope(() => {
+    let sched = @core.QueueScheduler::new()
+    let base = @core.Atom::new(rt, 1)
+    let compute_runs : Ref[Int32] = Ref(0)
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      scheduler=sched,
+      compute=fn(_ctx) {
+        compute_runs.val += 1
+        base.peek() * 10
+      },
+      apply_patch=fn(_ctx, cur, _patches : Array[Int32]) { Applied(cur) },
+    )
+    assert_eq(pc.peek(), 10)
+    assert_eq(compute_runs.val, 1)
+    base.set(2)
+    pc.force_recompute()
+    assert_eq(pc.peek(), 10)
+    assert_eq(sched.pending_count(), 1)
+    sched.flush()
+    assert_eq(pc.peek(), 20)
+    assert_eq(compute_runs.val, 2)
+  })
+  root5.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "panic track_channel across different runtimes aborts" {
+  let rt1 = @core.Runtime::new()
+  let rt2 = @core.Runtime::new()
+  let ch2 : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt2)
+  ignore(
+    @patch.PatchableComputed::new(
+      rt1,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch2)
+        0
+      },
+      apply_patch=fn(_ctx, cur, _patches) { Applied(cur) },
+    ),
+  )
+}

@@ -1,0 +1,261 @@
+///|
+test "wb: PatchChannel subs list, alive flags, and zero residue on all disposal paths" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch_opt : PatchChannel[Int32]? = None
+  let mut sub1_opt : PatchSubscription? = None
+  let mut sub2_opt : PatchSubscription? = None
+  let log1 : Array[Array[Int32]] = []
+  let log2 : Array[Array[Int32]] = []
+  root.with_scope(() => {
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    ch_opt = Some(ch)
+    sub1_opt = Some(ch.on_patch(fn(ps) { log1.push(ps) }))
+    sub2_opt = Some(ch.on_patch(fn(ps) { log2.push(ps) }))
+    assert_eq(ch.subs.length(), 2)
+    assert_true(ch.subs[0].alive)
+    assert_true(ch.subs[1].alive)
+    ch.emit(1)
+    assert_eq(log1, [[1]])
+    assert_eq(log2, [[1]])
+    // Disposing sub1 marks its PatchSub dead and removes it immediately.
+    let old_sub0 = ch.subs[0]
+    sub1_opt.unwrap().dispose()
+    assert_false(old_sub0.alive)
+    assert_eq(ch.subs.length(), 1)
+    assert_eq(ch.subscriber_count(), 1)
+    ch.emit(2)
+    assert_eq(log1, [[1]])
+    assert_eq(log2, [[1], [2]])
+    // Disposing channel clears all remaining subs and marks them dead.
+    let old_sub1 = ch.subs[0]
+    ch.dispose()
+    assert_false(old_sub1.alive)
+    assert_eq(ch.subs.length(), 0)
+    assert_false(ch.is_alive())
+  })
+  assert_true(sub2_opt.unwrap().is_alive())
+  root.dispose()
+  assert_false(sub2_opt.unwrap().is_alive())
+  assert_eq(ch_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: eval_scope replacement on fallback and zero orphan scope when cleanup disposes self" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mut ch_opt : PatchChannel[Int32]? = None
+  let mut pc_opt : PatchableComputed[Int32, Int32]? = None
+  let mut fb_opt : @core.Atom[Int32]? = None
+  let self_ref : Ref[PatchableComputed[Int32, Int32]?] = Ref(None)
+  let dispose_on_cleanup : Ref[Bool] = Ref(false)
+  let compute_runs : Ref[Int32] = Ref(0)
+  root.with_scope(() => {
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 1)
+    ch_opt = Some(ch)
+    fb_opt = Some(fb)
+    let pc = PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_runs.val += 1
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        ctx.on_cleanup(fn() {
+          if dispose_on_cleanup.val {
+            match self_ref.val {
+              Some(p) => p.dispose()
+              None => ()
+            }
+          }
+        })
+        fb.peek() * 10
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    self_ref.val = Some(pc)
+    pc_opt = Some(pc)
+    let eval1 = pc.state.eval_scope.unwrap()
+    assert_true(eval1.is_alive())
+    assert_eq(pc.peek(), 10)
+    // Normal fallback recompute replaces eval_scope cleanly.
+    fb.set(2)
+    let eval2 = pc.state.eval_scope.unwrap()
+    assert_false(eval1.is_alive())
+    assert_true(eval2.is_alive())
+    assert_true(eval1.id() != eval2.id())
+    assert_eq(pc.peek(), 20)
+    assert_eq(compute_runs.val, 2)
+    assert_eq(ch.subscriber_count(), 1)
+    // Now trigger fallback where old eval_scope cleanup disposes self.
+    dispose_on_cleanup.val = true
+    fb.set(3)
+    assert_false(pc.is_alive())
+    assert_false(eval2.is_alive())
+    assert_true(pc.state.eval_scope is None)
+    assert_true(pc.state.pending.is_empty())
+    assert_false(pc.state.needs_full.val)
+    // Must not have executed compute a 3rd time or leaked a new eval_scope.
+    assert_eq(compute_runs.val, 2)
+    assert_eq(ch.subscriber_count(), 0)
+    // Cached value remains readable after disposal.
+    assert_eq(pc.peek(), 20)
+  })
+  // Break test-local reference before disposing root.
+  self_ref.val = None
+  assert_eq(fb_opt.unwrap().peek(), 3)
+  assert_eq(pc_opt.unwrap().peek(), 20)
+  root.dispose()
+  assert_eq(ch_opt.unwrap().subscriber_count(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: stale emit during eval_scope cleanup does not leak into pending or trigger apply_patch" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let apply_calls : Ref[Int32] = Ref(0)
+  let compute_calls : Ref[Int32] = Ref(0)
+  let emit_in_cleanup : Ref[Bool] = Ref(false)
+  let mut pc_opt : PatchableComputed[Int32, Int32]? = None
+  root.with_scope(() => {
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 1)
+    let pc = PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_calls.val += 1
+        // Register channel FIRST, then user cleanup AFTER it.
+        // Because cleanups run LIFO, user cleanup executes BEFORE remove_patch_sub!
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        ctx.on_cleanup(fn() {
+          if emit_in_cleanup.val {
+            emit_in_cleanup.val = false
+            ch.emit(999)
+          }
+        })
+        fb.peek() * 100
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_calls.val += 1
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    pc_opt = Some(pc)
+    assert_eq(pc.peek(), 100)
+    emit_in_cleanup.val = true
+    fb.set(2)
+    // Stale 999 emitted during cleanup must be dropped, never applied.
+    assert_eq(pc.peek(), 200)
+    assert_eq(compute_calls.val, 2)
+    assert_eq(apply_calls.val, 0)
+    assert_true(pc.state.pending.is_empty())
+    assert_false(pc.state.needs_full.val)
+    // Subsequent real patch still works normally.
+    ch.emit(5)
+    assert_eq(pc.peek(), 205)
+    assert_eq(apply_calls.val, 1)
+  })
+  assert_eq(pc_opt.unwrap().peek(), 205)
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: detached PatchableComputed (without_owner) preserves depth ordering and zero residue" {
+  let rt = @core.Runtime::new()
+  let apply_calls : Ref[Int32] = Ref(0)
+  let compute_calls : Ref[Int32] = Ref(0)
+  let (ch, fb, pc) = rt.without_owner(fn() {
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    let fb = @core.Atom::new(rt, 1)
+    let pc = PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        compute_calls.val += 1
+        ctx.track_channel_same(ch)
+        ctx.track_atom_fallback(fb)
+        fb.peek() * 10
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        apply_calls.val += 1
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    (ch, fb, pc)
+  })
+  rt.batch(fn() {
+    ch.emit(7)
+    fb.set(3)
+  })
+  assert_eq(pc.peek(), 30)
+  assert_eq(compute_calls.val, 2)
+  assert_eq(apply_calls.val, 0)
+  pc.dispose()
+  assert_eq(ch.subscriber_count(), 0)
+  ch.dispose()
+  fb.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: mid-emit subscriber disposal via map_patch skips dead sibling safely" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let pc2_ref : Ref[PatchableComputed[Int32, Int32]?] = Ref(None)
+  let sub2_map_calls : Ref[Int32] = Ref(0)
+  root.with_scope(() => {
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    let pc1 = PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel(ch, fn(p) {
+          match pc2_ref.val {
+            Some(p2) => p2.dispose()
+            None => ()
+          }
+          p
+        })
+        0
+      },
+      apply_patch=fn(_ctx, cur, patches) { Applied(cur + patches.length()) },
+    )
+    let pc2 = PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel(ch, fn(p) {
+          sub2_map_calls.val += 1
+          p
+        })
+        0
+      },
+      apply_patch=fn(_ctx, cur, patches) { Applied(cur + patches.length()) },
+    )
+    pc2_ref.val = Some(pc2)
+    assert_eq(ch.subscriber_count(), 2)
+    ch.emit(42)
+    assert_eq(pc1.peek(), 1)
+    assert_false(pc2.is_alive())
+    assert_eq(sub2_map_calls.val, 0)
+    assert_eq(ch.subscriber_count(), 1)
+  })
+  pc2_ref.val = None
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

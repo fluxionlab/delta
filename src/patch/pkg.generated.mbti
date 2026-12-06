@@ -1,0 +1,131 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/patch"
+
+import {
+  "fluxionlab/delta/core",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ListPatch[T] {
+  Splice(start~ : Int32, delete_count~ : Int32, deleted~ : Array[T], inserted~ : Array[T])
+  SetAt(index~ : Int32, old_value~ : T, new_value~ : T)
+  ReplaceAll(old_items~ : Array[T], new_items~ : Array[T])
+  Clear(deleted~ : Array[T])
+  Reorder(ReorderInfo)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MapPatch[K, V] {
+  Add(key~ : K, value~ : V)
+  Update(key~ : K, old_value~ : V, new_value~ : V)
+  Delete(key~ : K, old_value~ : V)
+  Replace(added~ : Array[(K, V)], updated~ : Array[(K, V, V)], deleted~ : Array[(K, V)])
+  Clear(deleted~ : Array[(K, V)])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PatchApplyResult {
+  Applied
+  FallbackFullRecompute
+}
+
+pub struct PatchChannel[P] {
+  // private fields
+}
+pub fn[P] PatchChannel::dispose(Self[P]) -> Unit
+pub fn[P] PatchChannel::emit(Self[P], P) -> Unit
+pub fn[P] PatchChannel::emit_batch(Self[P], Array[P]) -> Unit
+pub fn[P] PatchChannel::is_alive(Self[P]) -> Bool
+pub fn[P] PatchChannel::new(@core.Runtime) -> Self[P]
+pub fn[P] PatchChannel::on_patch(Self[P], scheduler? : &@core.Scheduler, (Array[P]) -> Unit) -> PatchSubscription
+pub fn[P] PatchChannel::runtime(Self[P]) -> @core.Runtime
+pub fn[P] PatchChannel::signal_id(Self[P]) -> @core.SignalId
+pub fn[P] PatchChannel::subscriber_count(Self[P]) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PatchOutcome[T] {
+  Applied(T)
+  Unchanged
+  FallbackFullRecompute
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PatchPhase {
+  FullRecompute
+  Patch
+}
+
+pub struct PatchSubscription {
+  // private fields
+}
+pub fn PatchSubscription::dispose(Self) -> Unit
+pub fn PatchSubscription::is_alive(Self) -> Bool
+
+pub struct PatchTrackContext[P] {
+  // private fields
+}
+pub fn[P] PatchTrackContext::on_cleanup(Self[P], () -> Unit) -> Unit
+pub fn[P] PatchTrackContext::runtime(Self[P]) -> @core.Runtime
+pub fn[P] PatchTrackContext::scope(Self[P]) -> @core.OwnerScope
+pub fn[P, V] PatchTrackContext::track_atom_fallback(Self[P], @core.Atom[V]) -> Unit
+pub fn[P, V] PatchTrackContext::track_atom_with(Self[P], @core.Atom[V], () -> P) -> Unit
+pub fn[P, U] PatchTrackContext::track_channel(Self[P], PatchChannel[U], (U) -> P) -> Unit
+pub fn[P] PatchTrackContext::track_channel_same(Self[P], PatchChannel[P]) -> Unit
+pub fn[P, V] PatchTrackContext::track_computed_fallback(Self[P], @core.Computed[V]) -> Unit
+pub fn[P, V] PatchTrackContext::track_computed_with(Self[P], @core.Computed[V], () -> P) -> Unit
+pub fn[P] PatchTrackContext::track_signal_fallback(Self[P], @core.SignalId) -> Unit
+pub fn[P] PatchTrackContext::track_signal_with(Self[P], @core.SignalId, () -> P) -> Unit
+
+pub struct PatchableComputed[T, P] {
+  // private fields
+}
+pub fn[T, P] PatchableComputed::dispose(Self[T, P]) -> Unit
+pub fn[T, P] PatchableComputed::force_recompute(Self[T, P]) -> Unit
+pub fn[T, P] PatchableComputed::get(Self[T, P]) -> T
+pub fn[T, P] PatchableComputed::is_alive(Self[T, P]) -> Bool
+pub fn[T, P] PatchableComputed::new(@core.Runtime, compute~ : (PatchTrackContext[P]) -> T, apply_patch~ : (PatchTrackContext[P], T, Array[P]) -> PatchOutcome[T], on_replace? : (T, T) -> Unit, scheduler? : &@core.Scheduler) -> Self[T, P]
+pub fn[T, P] PatchableComputed::peek(Self[T, P]) -> T
+pub fn[T, P] PatchableComputed::phase(Self[T, P]) -> PatchPhase
+pub fn[T, P] PatchableComputed::raw(Self[T, P]) -> T
+pub fn[T, P] PatchableComputed::runtime(Self[T, P]) -> @core.Runtime
+pub fn[T, P] PatchableComputed::scope(Self[T, P]) -> @core.OwnerScope
+pub fn[T, P] PatchableComputed::signal_id(Self[T, P]) -> @core.SignalId
+
+#derive(Eq, @debug.Debug)
+pub struct ReorderInfo {
+  kind : ReorderKind
+  moves : Array[(Int32, Int32)]
+  affected_range : (Int32, Int32)?
+  moved_count : Int32
+  old_to_new : Map[Int32, Int32]
+  start : Int32?
+  new_start : Int32?
+  limit : Int32?
+}
+pub fn ReorderInfo::from_moves(ReorderKind, Array[(Int32, Int32)], start? : Int32, new_start? : Int32, limit? : Int32) -> Self
+pub fn ReorderInfo::new_index_of(Self, Int32) -> Int32?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReorderKind {
+  Reorder
+  Reposition
+  Swap
+  Sort
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SetPatch[T] {
+  Add(T)
+  Delete(T)
+  Replace(added~ : Array[T], deleted~ : Array[T])
+}
+
+// Type aliases
+
+// Traits
