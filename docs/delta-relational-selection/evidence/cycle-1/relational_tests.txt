@@ -1,0 +1,99 @@
+=== native ===
+./_build/native/debug/test/relational/relational.blackbox_test.exe relational_test.mbt:0-23
+./_build/native/debug/test/relational/relational.whitebox_test.exe relational_wbtest.mbt:0-6
+[fluxionlab/delta] test relational/relational_test.mbt:22 ("group_by: rxList.spec.ts core scenarios with source order and empty bucket disposal") ok
+[fluxionlab/delta] test relational/relational_test.mbt:104 ("group_by: rxList.spec.ts non-exist key reactivity and push/unshift source order") ok
+[fluxionlab/delta] test relational/relational_test.mbt:156 ("group_by: same-key Splice/SetAt preserve bucket identity and dispose old item_scope") ok
+[fluxionlab/delta] test relational/relational_test.mbt:212 ("group_by: Reorder calls get_key 0 times, emits 0 MapPatch, forwards induced reorder only to affected buckets") ok
+[fluxionlab/delta] test relational/relational_test.mbt:289 ("group_by: Clear, ReplaceAll, duplicates without Eq, dynamic Atom/Computed keys, and same-batch delete+key change") ok
+[fluxionlab/delta] test relational/relational_test.mbt:410 ("group_by: QueueScheduler delayed flush (both orders) and mid-flight dispose zero leak") ok
+[fluxionlab/delta] test relational/relational_test.mbt:456 ("group_by: N=100 incremental O(|delta|) get_key count invariant") ok
+[fluxionlab/delta] test relational/relational_test.mbt:503 ("index_by: rxList.spec.ts core scenarios, in-place same-key Update, and 0-call delete/reorder") ok
+[fluxionlab/delta] test relational/relational_test.mbt:609 ("index_by: custom key function, index_by_with_eq non-Eq value, QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:665 ("panic: index_by duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:675 ("panic: index_by duplicate key on splice against live key") ok
+[fluxionlab/delta] test relational/relational_test.mbt:687 ("panic: index_by duplicate key among spliced inserted items") ok
+[fluxionlab/delta] test relational/relational_test.mbt:699 ("panic: index_by duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:711 ("panic: index_by duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:723 ("to_map_with_eq: rxList.spec.ts list to map with index atom exact map_runs (5 -> 9 -> 11 -> 14)") ok
+[fluxionlab/delta] test relational/relational_test.mbt:791 ("to_map & to_map_with_eq: all 5 ListPatch variants, non-Eq Atom[Bool], QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:881 ("panic: to_map duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:894 ("panic: to_map duplicate key on Splice") ok
+[fluxionlab/delta] test relational/relational_test.mbt:909 ("panic: to_map duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:924 ("panic: to_map duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:936 ("to_set: rxList.spec.ts, multiset duplicate counting, net-zero Splice, all 5 patches, QueueScheduler, and N=100") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1057 ("group_by: dynamically created bucket survives deletion of its creator item; mixed-key Splice and SetAt migration") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1124 ("index_by, to_map, to_set: key-swap Splice slot alignment and partial net-delta Splice") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:2 ("wb: splice_array covers empty, append, grow, shrink, replace, and clear") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:19 ("wb: apply_reorder handles empty, swap, rotation, and full reversal") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:32 ("wb: find_bucket_insert_pos binary search and O(1) fast paths") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:60 ("wb: group_by immediate empty bucket scope disposal and force_recompute zero leak") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:104 ("wb: index_by, to_map, to_set force_recompute and disposed-source safety") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:155 ("wb: mid-patch disposal inside on_change does not panic or leak") ok
+Total tests: 29, passed: 29, failed: 0.
+=== js ===
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/relational/relational.blackbox_test.js relational_test.mbt:0-23
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/relational/relational.whitebox_test.js relational_wbtest.mbt:0-6
+[fluxionlab/delta] test relational/relational_test.mbt:22 ("group_by: rxList.spec.ts core scenarios with source order and empty bucket disposal") ok
+[fluxionlab/delta] test relational/relational_test.mbt:104 ("group_by: rxList.spec.ts non-exist key reactivity and push/unshift source order") ok
+[fluxionlab/delta] test relational/relational_test.mbt:156 ("group_by: same-key Splice/SetAt preserve bucket identity and dispose old item_scope") ok
+[fluxionlab/delta] test relational/relational_test.mbt:212 ("group_by: Reorder calls get_key 0 times, emits 0 MapPatch, forwards induced reorder only to affected buckets") ok
+[fluxionlab/delta] test relational/relational_test.mbt:289 ("group_by: Clear, ReplaceAll, duplicates without Eq, dynamic Atom/Computed keys, and same-batch delete+key change") ok
+[fluxionlab/delta] test relational/relational_test.mbt:410 ("group_by: QueueScheduler delayed flush (both orders) and mid-flight dispose zero leak") ok
+[fluxionlab/delta] test relational/relational_test.mbt:456 ("group_by: N=100 incremental O(|delta|) get_key count invariant") ok
+[fluxionlab/delta] test relational/relational_test.mbt:503 ("index_by: rxList.spec.ts core scenarios, in-place same-key Update, and 0-call delete/reorder") ok
+[fluxionlab/delta] test relational/relational_test.mbt:609 ("index_by: custom key function, index_by_with_eq non-Eq value, QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:665 ("panic: index_by duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:675 ("panic: index_by duplicate key on splice against live key") ok
+[fluxionlab/delta] test relational/relational_test.mbt:687 ("panic: index_by duplicate key among spliced inserted items") ok
+[fluxionlab/delta] test relational/relational_test.mbt:699 ("panic: index_by duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:711 ("panic: index_by duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:723 ("to_map_with_eq: rxList.spec.ts list to map with index atom exact map_runs (5 -> 9 -> 11 -> 14)") ok
+[fluxionlab/delta] test relational/relational_test.mbt:791 ("to_map & to_map_with_eq: all 5 ListPatch variants, non-Eq Atom[Bool], QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:881 ("panic: to_map duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:894 ("panic: to_map duplicate key on Splice") ok
+[fluxionlab/delta] test relational/relational_test.mbt:909 ("panic: to_map duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:924 ("panic: to_map duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:936 ("to_set: rxList.spec.ts, multiset duplicate counting, net-zero Splice, all 5 patches, QueueScheduler, and N=100") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1057 ("group_by: dynamically created bucket survives deletion of its creator item; mixed-key Splice and SetAt migration") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1124 ("index_by, to_map, to_set: key-swap Splice slot alignment and partial net-delta Splice") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:2 ("wb: splice_array covers empty, append, grow, shrink, replace, and clear") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:19 ("wb: apply_reorder handles empty, swap, rotation, and full reversal") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:32 ("wb: find_bucket_insert_pos binary search and O(1) fast paths") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:60 ("wb: group_by immediate empty bucket scope disposal and force_recompute zero leak") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:104 ("wb: index_by, to_map, to_set force_recompute and disposed-source safety") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:155 ("wb: mid-patch disposal inside on_change does not panic or leak") ok
+Total tests: 29, passed: 29, failed: 0.
+=== wasm-gc ===
+moonrun '--test-args=relational_test.mbt:0-23' ./_build/wasm-gc/debug/test/relational/relational.blackbox_test.wasm --
+moonrun '--test-args=relational_wbtest.mbt:0-6' ./_build/wasm-gc/debug/test/relational/relational.whitebox_test.wasm --
+[fluxionlab/delta] test relational/relational_test.mbt:22 ("group_by: rxList.spec.ts core scenarios with source order and empty bucket disposal") ok
+[fluxionlab/delta] test relational/relational_test.mbt:104 ("group_by: rxList.spec.ts non-exist key reactivity and push/unshift source order") ok
+[fluxionlab/delta] test relational/relational_test.mbt:156 ("group_by: same-key Splice/SetAt preserve bucket identity and dispose old item_scope") ok
+[fluxionlab/delta] test relational/relational_test.mbt:212 ("group_by: Reorder calls get_key 0 times, emits 0 MapPatch, forwards induced reorder only to affected buckets") ok
+[fluxionlab/delta] test relational/relational_test.mbt:289 ("group_by: Clear, ReplaceAll, duplicates without Eq, dynamic Atom/Computed keys, and same-batch delete+key change") ok
+[fluxionlab/delta] test relational/relational_test.mbt:410 ("group_by: QueueScheduler delayed flush (both orders) and mid-flight dispose zero leak") ok
+[fluxionlab/delta] test relational/relational_test.mbt:456 ("group_by: N=100 incremental O(|delta|) get_key count invariant") ok
+[fluxionlab/delta] test relational/relational_test.mbt:503 ("index_by: rxList.spec.ts core scenarios, in-place same-key Update, and 0-call delete/reorder") ok
+[fluxionlab/delta] test relational/relational_test.mbt:609 ("index_by: custom key function, index_by_with_eq non-Eq value, QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:665 ("panic: index_by duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:675 ("panic: index_by duplicate key on splice against live key") ok
+[fluxionlab/delta] test relational/relational_test.mbt:687 ("panic: index_by duplicate key among spliced inserted items") ok
+[fluxionlab/delta] test relational/relational_test.mbt:699 ("panic: index_by duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:711 ("panic: index_by duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:723 ("to_map_with_eq: rxList.spec.ts list to map with index atom exact map_runs (5 -> 9 -> 11 -> 14)") ok
+[fluxionlab/delta] test relational/relational_test.mbt:791 ("to_map & to_map_with_eq: all 5 ListPatch variants, non-Eq Atom[Bool], QueueScheduler, and N=100 push") ok
+[fluxionlab/delta] test relational/relational_test.mbt:881 ("panic: to_map duplicate key on init") ok
+[fluxionlab/delta] test relational/relational_test.mbt:894 ("panic: to_map duplicate key on Splice") ok
+[fluxionlab/delta] test relational/relational_test.mbt:909 ("panic: to_map duplicate key on SetAt") ok
+[fluxionlab/delta] test relational/relational_test.mbt:924 ("panic: to_map duplicate key on ReplaceAll") ok
+[fluxionlab/delta] test relational/relational_test.mbt:936 ("to_set: rxList.spec.ts, multiset duplicate counting, net-zero Splice, all 5 patches, QueueScheduler, and N=100") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1057 ("group_by: dynamically created bucket survives deletion of its creator item; mixed-key Splice and SetAt migration") ok
+[fluxionlab/delta] test relational/relational_test.mbt:1124 ("index_by, to_map, to_set: key-swap Splice slot alignment and partial net-delta Splice") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:2 ("wb: splice_array covers empty, append, grow, shrink, replace, and clear") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:19 ("wb: apply_reorder handles empty, swap, rotation, and full reversal") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:32 ("wb: find_bucket_insert_pos binary search and O(1) fast paths") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:60 ("wb: group_by immediate empty bucket scope disposal and force_recompute zero leak") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:104 ("wb: index_by, to_map, to_set force_recompute and disposed-source safety") ok
+[fluxionlab/delta] test relational/relational_wbtest.mbt:155 ("wb: mid-patch disposal inside on_change does not panic or leak") ok
+Total tests: 29, passed: 29, failed: 0.

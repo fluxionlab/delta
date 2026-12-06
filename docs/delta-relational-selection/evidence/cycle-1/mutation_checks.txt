@@ -1,0 +1,105 @@
+============================================================
+MUTATION: M1: group_by omit empty-bucket scope.dispose() in Splice
+TARGET: src/relational/group_by.mbt
+--- Diff ---
+--- /tmp/delta_mut_bak_14731.mbt	2026-12-06 22:33:13
++++ src/relational/group_by.mbt	2026-12-06 22:33:13
+@@ -401,7 +401,6 @@
+                       if bucket.slots.is_empty() {
+                         buckets.remove(k)
+                         writer.delete(k)
+-                        bucket.scope.dispose()
+                       } else {
+                         reindex_bucket_slots(bucket.slots, first_pos)
+                         ignore(bucket.list.splice(first_pos, del_cnt))
+--- Mutated Test Run (expect FAIL) ---
+[fluxionlab/delta] test relational/relational_test.mbt:22 ("group_by: rxList.spec.ts core scenarios with source order and empty bucket disposal") failed: src/relational/relational_test.mbt:97:3-97:43@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test relational/relational_wbtest.mbt:60 ("wb: group_by immediate empty bucket scope disposal and force_recompute zero leak") failed: src/relational/relational_wbtest.mbt:78:3-78:36@fluxionlab/delta FAILED: `true` is not false
+Total tests: 29, passed: 27, failed: 2.
+EXPECTED FAIL: Mutation 'M1: group_by omit empty-bucket scope.dispose() in Splice' rejected by contract tests.
+--- Restored Test Run (expect PASS) ---
+Total tests: 29, passed: 29, failed: 0.
+RESTORED PASS: 'M1: group_by omit empty-bucket scope.dispose() in Splice' restored cleanly.
+============================================================
+MUTATION: M2: group_by omit dispose_group_slot(old_slot) in SetAt
+TARGET: src/relational/group_by.mbt
+--- Diff ---
+--- /tmp/delta_mut_bak_14731.mbt	2026-12-06 22:33:16
++++ src/relational/group_by.mbt	2026-12-06 22:33:16
+@@ -435,7 +435,7 @@
+             let old_slot = all_slots[index]
+             let old_key_opt = old_slot.key
+             let old_bucket_pos = old_slot.bucket_pos
+-            dispose_group_slot(old_slot)
++            ignore(old_slot)
+             if !writer.is_alive() {
+               return @patch.PatchApplyResult::Applied
+             }
+--- Mutated Test Run (expect FAIL) ---
+[fluxionlab/delta] test relational/relational_test.mbt:156 ("group_by: same-key Splice/SetAt preserve bucket identity and dispose old item_scope") failed: src/relational/relational_test.mbt:190:3-190:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+Total tests: 29, passed: 28, failed: 1.
+EXPECTED FAIL: Mutation 'M2: group_by omit dispose_group_slot(old_slot) in SetAt' rejected by contract tests.
+--- Restored Test Run (expect PASS) ---
+Total tests: 29, passed: 29, failed: 0.
+RESTORED PASS: 'M2: group_by omit dispose_group_slot(old_slot) in SetAt' restored cleanly.
+============================================================
+MUTATION: M3: index_by same-key SetAt emits Delete+Add instead of in-place Update
+TARGET: src/relational/index_by.mbt
+--- Diff ---
+--- /tmp/delta_mut_bak_14731.mbt	2026-12-06 22:33:18
++++ src/relational/index_by.mbt	2026-12-06 22:33:18
+@@ -86,6 +86,7 @@
+             let old_key = slot_keys[index]
+             let new_key = get_key(new_value)
+             if new_key == old_key {
++              writer.delete(old_key)
+               writer.set(new_key, new_value)
+             } else {
+               if writer.peek_has(new_key) {
+--- Mutated Test Run (expect FAIL) ---
+[fluxionlab/delta] test relational/relational_test.mbt:503 ("index_by: rxList.spec.ts core scenarios, in-place same-key Update, and 0-call delete/reorder") failed: src/relational/relational_test.mbt:540:3-540:33@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test relational/relational_test.mbt:609 ("index_by: custom key function, index_by_with_eq non-Eq value, QueueScheduler, and N=100 push") failed: src/relational/relational_test.mbt:635:3-635:28@fluxionlab/delta FAILED: `2 != 0`
+diff:
+-2 +0
+Total tests: 29, passed: 27, failed: 2.
+EXPECTED FAIL: Mutation 'M3: index_by same-key SetAt emits Delete+Add instead of in-place Update' rejected by contract tests.
+--- Restored Test Run (expect PASS) ---
+Total tests: 29, passed: 29, failed: 0.
+RESTORED PASS: 'M3: index_by same-key SetAt emits Delete+Add instead of in-place Update' restored cleanly.
+============================================================
+MUTATION: M4: to_set deletes immediately when delta < 0 ignoring remaining duplicates
+TARGET: src/relational/to_set.mbt
+--- Diff ---
+--- /tmp/delta_mut_bak_14731.mbt	2026-12-06 22:33:20
++++ src/relational/to_set.mbt	2026-12-06 22:33:20
+@@ -72,11 +72,9 @@
+               }
+               let old_c = counts.get(x).unwrap_or(0)
+               let new_c = old_c + delta
+-              if new_c <= 0 {
++              if delta < 0 {
+                 counts.remove(x)
+-                if old_c > 0 {
+-                  writer.delete(x)
+-                }
++                writer.delete(x)
+               } else {
+                 counts.set(x, new_c)
+                 if old_c == 0 {
+--- Mutated Test Run (expect FAIL) ---
+[fluxionlab/delta] test relational/relational_test.mbt:936 ("to_set: rxList.spec.ts, multiset duplicate counting, net-zero Splice, all 5 patches, QueueScheduler, and N=100") failed: src/relational/relational_test.mbt:974:3-974:42@fluxionlab/delta FAILED: `3 != 2`
+diff:
+-3 +2
+[fluxionlab/delta] test relational/relational_test.mbt:1124 ("index_by, to_map, to_set: key-swap Splice slot alignment and partial net-delta Splice") failed: src/relational/relational_test.mbt:1174:3-1174:32@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test relational/relational_wbtest.mbt:104 ("wb: index_by, to_map, to_set force_recompute and disposed-source safety") failed: src/relational/relational_wbtest.mbt:126:3-126:36@fluxionlab/delta FAILED: `false` is not true
+Total tests: 29, passed: 26, failed: 3.
+EXPECTED FAIL: Mutation 'M4: to_set deletes immediately when delta < 0 ignoring remaining duplicates' rejected by contract tests.
+--- Restored Test Run (expect PASS) ---
+Total tests: 29, passed: 29, failed: 0.
+RESTORED PASS: 'M4: to_set deletes immediately when delta < 0 ignoring remaining duplicates' restored cleanly.

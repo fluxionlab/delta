@@ -1,0 +1,41 @@
+=== [1] Format & Info & Check (--deny-warn) across native, js, wasm-gc ===
+Finished. moon: ran 76 tasks, now up to date
+Finished. moon: ran 20 tasks, now up to date
+Finished. moon: ran 27 tasks, now up to date
+Finished. moon: ran 27 tasks, now up to date
+Finished. moon: ran 27 tasks, now up to date
+=== [2] Positive Probe Tests across native, js, wasm-gc ===
+./_build/native/debug/test/relational/relational.blackbox_test.exe probe_test.mbt:0-1
+[fluxionlab/delta] test relational/probe_test.mbt:8 ("d0_probe_r01_r02_group_by_dynamic_bucket_disposal_and_batch_order") ok
+Total tests: 1, passed: 1, failed: 0.
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/relational/relational.blackbox_test.js probe_test.mbt:0-1
+[fluxionlab/delta] test relational/probe_test.mbt:8 ("d0_probe_r01_r02_group_by_dynamic_bucket_disposal_and_batch_order") ok
+Total tests: 1, passed: 1, failed: 0.
+moonrun '--test-args=probe_test.mbt:0-1' ./_build/wasm-gc/debug/test/relational/relational.blackbox_test.wasm --
+[fluxionlab/delta] test relational/probe_test.mbt:8 ("d0_probe_r01_r02_group_by_dynamic_bucket_disposal_and_batch_order") ok
+Total tests: 1, passed: 1, failed: 0.
+./_build/native/debug/test/selection/selection.blackbox_test.exe probe_test.mbt:0-1
+[fluxionlab/delta] test selection/probe_test.mbt:2 ("d0_probe_r03_selection_o1_100_items_batch_coalesce_auto_reset_and_to_map") ok
+Total tests: 1, passed: 1, failed: 0.
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/selection/selection.blackbox_test.js probe_test.mbt:0-1
+[fluxionlab/delta] test selection/probe_test.mbt:2 ("d0_probe_r03_selection_o1_100_items_batch_coalesce_auto_reset_and_to_map") ok
+Total tests: 1, passed: 1, failed: 0.
+moonrun '--test-args=probe_test.mbt:0-1' ./_build/wasm-gc/debug/test/selection/selection.blackbox_test.wasm --
+[fluxionlab/delta] test selection/probe_test.mbt:2 ("d0_probe_r03_selection_o1_100_items_batch_coalesce_auto_reset_and_to_map") ok
+Total tests: 1, passed: 1, failed: 0.
+=== [3] Unit Cost Sampling (5 runs of targeted test on native) ===
+Total tests: 1, passed: 1, failed: 0. real 0.03 user 0.02 sys 0.02 (run=1)
+Total tests: 1, passed: 1, failed: 0. real 0.03 user 0.02 sys 0.02 (run=2)
+Total tests: 1, passed: 1, failed: 0. real 0.03 user 0.02 sys 0.02 (run=3)
+Total tests: 1, passed: 1, failed: 0. real 0.03 user 0.02 sys 0.02 (run=4)
+Total tests: 1, passed: 1, failed: 0. real 0.03 user 0.02 sys 0.02 (run=5)
+=== [4] Negative Control 1 (R-02-neg: omit bucket.scope.dispose()) ===
+[fluxionlab/delta] test relational/probe_test.mbt:8 ("d0_probe_r01_r02_group_by_dynamic_bucket_disposal_and_batch_order") failed: src/relational/probe_test.mbt:38:5-38:40@fluxionlab/delta FAILED: `true` is not false
+Total tests: 1, passed: 0, failed: 1.
+EXPECTED FAIL: R-02 negative control rejected leaked bucket scope.
+=== [5] Negative Control 2 (R-03-neg: touch unrelated indicator on switch) ===
+[fluxionlab/delta] test selection/probe_test.mbt:2 ("d0_probe_r03_selection_o1_100_items_batch_coalesce_auto_reset_and_to_map") failed: src/selection/probe_test.mbt:34:5-34:31@fluxionlab/delta FAILED: `200 != 102`
+diff:
+-200 +102
+Total tests: 1, passed: 0, failed: 1.
+EXPECTED FAIL: R-03 negative control rejected unrelated-item O(N) trigger.

@@ -1,0 +1,58 @@
+=== [1] Check (--deny-warn) across native, js, wasm-gc ===
+Finished. moon: ran 73 tasks, now up to date
+Finished. moon: ran 18 tasks, now up to date
+Finished. moon: ran 25 tasks, now up to date
+Finished. moon: ran 25 tasks, now up to date
+Finished. moon: ran 25 tasks, now up to date
+=== [2] Positive d1 Experiments (B-01 & B-02) across native, js, wasm-gc ===
+./_build/native/debug/test/selection/selection.blackbox_test.exe d1_probe_test.mbt:0-3
+[fluxionlab/delta] test selection/d1_probe_test.mbt:2 ("d1_exp1_b01_d05_concurrent_batch_single_auto_reset_all_patch_paths") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:94 ("d1_exp2_b01_d06_concurrent_batch_single_auto_reset") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:148 ("d1_exp3_b02_d06_oob_index_splice_no_panic") ok
+Total tests: 3, passed: 3, failed: 0.
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/selection/selection.blackbox_test.js d1_probe_test.mbt:0-3
+[fluxionlab/delta] test selection/d1_probe_test.mbt:2 ("d1_exp1_b01_d05_concurrent_batch_single_auto_reset_all_patch_paths") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:94 ("d1_exp2_b01_d06_concurrent_batch_single_auto_reset") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:148 ("d1_exp3_b02_d06_oob_index_splice_no_panic") ok
+Total tests: 3, passed: 3, failed: 0.
+moonrun '--test-args=d1_probe_test.mbt:0-3' ./_build/wasm-gc/debug/test/selection/selection.blackbox_test.wasm --
+[fluxionlab/delta] test selection/d1_probe_test.mbt:2 ("d1_exp1_b01_d05_concurrent_batch_single_auto_reset_all_patch_paths") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:94 ("d1_exp2_b01_d06_concurrent_batch_single_auto_reset") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:148 ("d1_exp3_b02_d06_oob_index_splice_no_panic") ok
+Total tests: 3, passed: 3, failed: 0.
+=== [3] Negative Control B-01-neg (old d0 bug: applied_single=None without reconcile) ===
+./_build/native/debug/test/selection/selection.blackbox_test.exe d1_probe_test.mbt:0-3
+[fluxionlab/delta] test selection/d1_probe_test.mbt:2 ("d1_exp1_b01_d05_concurrent_batch_single_auto_reset_all_patch_paths") failed: src/selection/d1_probe_test.mbt:19:5-19:75@fluxionlab/delta FAILED: `[true, false] != [false, false]`
+diff:
+[-true +false, false]
+[fluxionlab/delta] test selection/d1_probe_test.mbt:94 ("d1_exp2_b01_d06_concurrent_batch_single_auto_reset") ok
+[fluxionlab/delta] test selection/d1_probe_test.mbt:148 ("d1_exp3_b02_d06_oob_index_splice_no_panic") ok
+Total tests: 3, passed: 2, failed: 1.
+EXPECTED FAIL: B-01-neg caught stale true indicator on item 0.
+=== [4] Negative Control B-02-neg (old d0 bug: omit s < old_len guard) ===
+./_build/native/debug/test/selection/selection.blackbox_test.exe d1_probe_test.mbt:0-3
+PanicError
+    at @moonbitlang/core/array.Array::at[@fluxionlab/delta/core.Atom[Bool]] (/Users/camus/.moon/lib/core/builtin/array.mbt:1062)
+    at @fluxionlab/delta/selection.probe_create_index_key_selection.inner[Int].anon(l358) (/private/tmp/delta_q06_d1_probe/src/selection/d1_probe.mbt:419)
+    at @fluxionlab/delta/list.RxList::derived[(Int, @fluxionlab/delta/core.Atom[Bool]), @fluxionlab/delta/selection.ProbeIdxPatch[Int]].anon(l229) (/private/tmp/delta_q06_d1_probe/src/list/derived.mbt:229)
+    at @fluxionlab/delta/core.Runtime::batch[@fluxionlab/delta/patch.PatchApplyResult] (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:320)
+    at @fluxionlab/delta/list.RxList::derived[(Int, @fluxionlab/delta/core.Atom[Bool]), @fluxionlab/delta/selection.ProbeIdxPatch[Int]].anon(l225) (/private/tmp/delta_q06_d1_probe/src/list/derived.mbt:229)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.ProbeIdxPatch[Int]].anon(l363) (/private/tmp/delta_q06_d1_probe/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/private/tmp/delta_q06_d1_probe/src/core/scope.mbt:43)
+    at @fluxionlab/delta/core.OwnerScope::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/private/tmp/delta_q06_d1_probe/src/core/scope.mbt:118)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.ProbeIdxPatch[Int]].anon(l362) (/private/tmp/delta_q06_d1_probe/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::untrack[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:286)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.ProbeIdxPatch[Int]].anon(l319) (/private/tmp/delta_q06_d1_probe/src/patch/computed.mbt:362)
+    at @fluxionlab/delta/core.Runtime::run_effect_guarded (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:1386)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:1676)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1476) (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:1476)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/private/tmp/delta_q06_d1_probe/src/core/runtime.mbt:303)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /private/tmp/delta_q06_d1_probe/_build/native/debug/test/selection/selection.blackbox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /private/tmp/delta_q06_d1_probe/src/selection/d1_probe_test.mbt:148 "d1_exp3_b02_d06_oob_index_splice_no_panic"
+EXPECTED FAIL: B-02-neg caught OOB panic on indicators[shifted].

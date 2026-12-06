@@ -1,0 +1,26 @@
+=== Git Baseline ===
+e5e7a8ea1aff4cd6931f7f44defcc8c399d1249c
+## main...origin/main
+?? docs/delta-relational-selection/
+=== data0 Read-Only Check ===
+?? .cursor/
+?? prompt/
+=== Baseline CI ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 387, passed: 387, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 387, passed: 387, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 387, passed: 387, failed: 0.
+==> All delta CI gates passed.
+real 0.51
+user 1.80
+sys 0.48
