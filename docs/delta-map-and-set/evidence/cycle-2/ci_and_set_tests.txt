@@ -1,0 +1,146 @@
+=== moon test -p fluxionlab/delta/set --target native -v ===
+./_build/native/debug/test/set/set.blackbox_test.exe set_test.mbt:0-25
+./_build/native/debug/test/set/set.whitebox_test.exe set_wbtest.mbt:0-7
+[fluxionlab/delta] test set/set_test.mbt:2 ("constructors, dedup init, defensive copies, peek reads, and idempotent dispose") ok
+[fluxionlab/delta] test set/set_test.mbt:58 ("add, delete, clear, replace exact SetPatch emissions, retained order, and short-circuiting") ok
+[fluxionlab/delta] test set/set_test.mbt:121 ("fine-grained has(v): 0 unrelated recomputes, absent watch, replace and clear precision") ok
+[fluxionlab/delta] test set/set_test.mbt:205 ("regression: first reading has/size/to_list inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:281 ("regression: first reading has/size/to_list inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:337 ("to_list incremental patches, same-batch replace + add/delete/clear, mid-batch init, and rebuild") ok
+[fluxionlab/delta] test set/set_test.mbt:429 ("rxSet.spec.ts alignment: basic, has, difference, intersection, union, symmetricDifference, isSubsetOf, isSupersetOf, isDisjointFrom") ok
+[fluxionlab/delta] test set/set_test.mbt:551 ("set algebra: dual-source same-batch interleaving, chained/diamond derivations, and self-operations") ok
+[fluxionlab/delta] test set/set_test.mbt:649 ("boolean predicates: early cutoff zero-recompute, self-operations, and disposed source sets") ok
+[fluxionlab/delta] test set/set_test.mbt:745 ("boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch") ok
+[fluxionlab/delta] test set/set_test.mbt:854 ("boolean predicates: all 4 lifecycle modes zero-residue across is_subset_of, is_superset_of, is_disjoint_from") ok
+[fluxionlab/delta] test set/set_test.mbt:951 ("RxSet::derived, RxSetWriter all methods, fallback, force_recompute, and QueueScheduler") ok
+[fluxionlab/delta] test set/set_test.mbt:1075 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:1192 ("panic: readonly derived RxSet rejects add") ok
+[fluxionlab/delta] test set/set_test.mbt:1208 ("panic: readonly derived RxSet rejects delete") ok
+[fluxionlab/delta] test set/set_test.mbt:1224 ("panic: readonly derived RxSet rejects clear") ok
+[fluxionlab/delta] test set/set_test.mbt:1240 ("panic: readonly derived RxSet rejects replace") ok
+[fluxionlab/delta] test set/set_test.mbt:1256 ("panic: union result is readonly and rejects mutation") ok
+[fluxionlab/delta] test set/set_test.mbt:1268 ("panic: union rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1277 ("panic: intersection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1286 ("panic: difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1295 ("panic: symmetric_difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1304 ("panic: is_subset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1313 ("panic: is_superset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1322 ("panic: is_disjoint_from rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate item_atoms or lazy views") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:52 ("wb: to_array and each inside tracking never allocate item_atoms") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:104 ("wb: sparse item_atoms allocation, absent-item tracking, external dispose rebuild, and cleanup") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:168 ("wb: teardown reentrancy accessing has/size/to_list leaks zero slots") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:195 ("wb: derived RxSet clears force_recompute_fn and phase_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:247 ("wb: 100-element set algebra operators stay in Patch phase with compute_count == 1") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:376 ("wb: to_list force_recompute stays consistent and never allocates item_atoms") ok
+Total tests: 32, passed: 32, failed: 0.
+=== moon test -p fluxionlab/delta/set --target js -v ===
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/set/set.blackbox_test.js set_test.mbt:0-25
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/set/set.whitebox_test.js set_wbtest.mbt:0-7
+[fluxionlab/delta] test set/set_test.mbt:2 ("constructors, dedup init, defensive copies, peek reads, and idempotent dispose") ok
+[fluxionlab/delta] test set/set_test.mbt:58 ("add, delete, clear, replace exact SetPatch emissions, retained order, and short-circuiting") ok
+[fluxionlab/delta] test set/set_test.mbt:121 ("fine-grained has(v): 0 unrelated recomputes, absent watch, replace and clear precision") ok
+[fluxionlab/delta] test set/set_test.mbt:205 ("regression: first reading has/size/to_list inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:281 ("regression: first reading has/size/to_list inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:337 ("to_list incremental patches, same-batch replace + add/delete/clear, mid-batch init, and rebuild") ok
+[fluxionlab/delta] test set/set_test.mbt:429 ("rxSet.spec.ts alignment: basic, has, difference, intersection, union, symmetricDifference, isSubsetOf, isSupersetOf, isDisjointFrom") ok
+[fluxionlab/delta] test set/set_test.mbt:551 ("set algebra: dual-source same-batch interleaving, chained/diamond derivations, and self-operations") ok
+[fluxionlab/delta] test set/set_test.mbt:649 ("boolean predicates: early cutoff zero-recompute, self-operations, and disposed source sets") ok
+[fluxionlab/delta] test set/set_test.mbt:745 ("boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch") ok
+[fluxionlab/delta] test set/set_test.mbt:854 ("boolean predicates: all 4 lifecycle modes zero-residue across is_subset_of, is_superset_of, is_disjoint_from") ok
+[fluxionlab/delta] test set/set_test.mbt:951 ("RxSet::derived, RxSetWriter all methods, fallback, force_recompute, and QueueScheduler") ok
+[fluxionlab/delta] test set/set_test.mbt:1075 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:1192 ("panic: readonly derived RxSet rejects add") ok
+[fluxionlab/delta] test set/set_test.mbt:1208 ("panic: readonly derived RxSet rejects delete") ok
+[fluxionlab/delta] test set/set_test.mbt:1224 ("panic: readonly derived RxSet rejects clear") ok
+[fluxionlab/delta] test set/set_test.mbt:1240 ("panic: readonly derived RxSet rejects replace") ok
+[fluxionlab/delta] test set/set_test.mbt:1256 ("panic: union result is readonly and rejects mutation") ok
+[fluxionlab/delta] test set/set_test.mbt:1268 ("panic: union rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1277 ("panic: intersection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1286 ("panic: difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1295 ("panic: symmetric_difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1304 ("panic: is_subset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1313 ("panic: is_superset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1322 ("panic: is_disjoint_from rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate item_atoms or lazy views") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:52 ("wb: to_array and each inside tracking never allocate item_atoms") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:104 ("wb: sparse item_atoms allocation, absent-item tracking, external dispose rebuild, and cleanup") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:168 ("wb: teardown reentrancy accessing has/size/to_list leaks zero slots") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:195 ("wb: derived RxSet clears force_recompute_fn and phase_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:247 ("wb: 100-element set algebra operators stay in Patch phase with compute_count == 1") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:376 ("wb: to_list force_recompute stays consistent and never allocates item_atoms") ok
+Total tests: 32, passed: 32, failed: 0.
+=== moon test -p fluxionlab/delta/set --target wasm-gc -v ===
+moonrun '--test-args=set_test.mbt:0-25' ./_build/wasm-gc/debug/test/set/set.blackbox_test.wasm --
+moonrun '--test-args=set_wbtest.mbt:0-7' ./_build/wasm-gc/debug/test/set/set.whitebox_test.wasm --
+[fluxionlab/delta] test set/set_test.mbt:2 ("constructors, dedup init, defensive copies, peek reads, and idempotent dispose") ok
+[fluxionlab/delta] test set/set_test.mbt:58 ("add, delete, clear, replace exact SetPatch emissions, retained order, and short-circuiting") ok
+[fluxionlab/delta] test set/set_test.mbt:121 ("fine-grained has(v): 0 unrelated recomputes, absent watch, replace and clear precision") ok
+[fluxionlab/delta] test set/set_test.mbt:205 ("regression: first reading has/size/to_list inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:281 ("regression: first reading has/size/to_list inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:337 ("to_list incremental patches, same-batch replace + add/delete/clear, mid-batch init, and rebuild") ok
+[fluxionlab/delta] test set/set_test.mbt:429 ("rxSet.spec.ts alignment: basic, has, difference, intersection, union, symmetricDifference, isSubsetOf, isSupersetOf, isDisjointFrom") ok
+[fluxionlab/delta] test set/set_test.mbt:551 ("set algebra: dual-source same-batch interleaving, chained/diamond derivations, and self-operations") ok
+[fluxionlab/delta] test set/set_test.mbt:649 ("boolean predicates: early cutoff zero-recompute, self-operations, and disposed source sets") ok
+[fluxionlab/delta] test set/set_test.mbt:745 ("boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch") ok
+[fluxionlab/delta] test set/set_test.mbt:854 ("boolean predicates: all 4 lifecycle modes zero-residue across is_subset_of, is_superset_of, is_disjoint_from") ok
+[fluxionlab/delta] test set/set_test.mbt:951 ("RxSet::derived, RxSetWriter all methods, fallback, force_recompute, and QueueScheduler") ok
+[fluxionlab/delta] test set/set_test.mbt:1075 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test set/set_test.mbt:1192 ("panic: readonly derived RxSet rejects add") ok
+[fluxionlab/delta] test set/set_test.mbt:1208 ("panic: readonly derived RxSet rejects delete") ok
+[fluxionlab/delta] test set/set_test.mbt:1224 ("panic: readonly derived RxSet rejects clear") ok
+[fluxionlab/delta] test set/set_test.mbt:1240 ("panic: readonly derived RxSet rejects replace") ok
+[fluxionlab/delta] test set/set_test.mbt:1256 ("panic: union result is readonly and rejects mutation") ok
+[fluxionlab/delta] test set/set_test.mbt:1268 ("panic: union rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1277 ("panic: intersection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1286 ("panic: difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1295 ("panic: symmetric_difference rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1304 ("panic: is_subset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1313 ("panic: is_superset_of rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_test.mbt:1322 ("panic: is_disjoint_from rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate item_atoms or lazy views") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:52 ("wb: to_array and each inside tracking never allocate item_atoms") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:104 ("wb: sparse item_atoms allocation, absent-item tracking, external dispose rebuild, and cleanup") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:168 ("wb: teardown reentrancy accessing has/size/to_list leaks zero slots") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:195 ("wb: derived RxSet clears force_recompute_fn and phase_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:247 ("wb: 100-element set algebra operators stay in Patch phase with compute_count == 1") ok
+[fluxionlab/delta] test set/set_wbtest.mbt:376 ("wb: to_list force_recompute stays consistent and never allocates item_atoms") ok
+Total tests: 32, passed: 32, failed: 0.
+=== bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 44 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 242, passed: 242, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 242, passed: 242, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 242, passed: 242, failed: 0.
+==> All delta CI gates passed.
+=== git status -sb ===
+## delta-map-and-set...origin/delta-map-and-set
+?? docs/delta-map-and-set/
+?? src/set/
+=== git -C /Users/camus/Work/axii/data0 diff --stat ===
+=== checkpoint commit ===
+d92241533e69486c8a20d0aacef3ce5f2f1f5f5e
+=== git diff --name-only origin/main...HEAD -- src/ ===
+src/map/derived.mbt
+src/map/map.mbt
+src/map/map_test.mbt
+src/map/map_wbtest.mbt
+src/map/moon.pkg
+src/map/pkg.generated.mbti
+src/map/views.mbt
+src/set/algebra.mbt
+src/set/derived.mbt
+src/set/moon.pkg
+src/set/pkg.generated.mbti
+src/set/set.mbt
+src/set/set_test.mbt
+src/set/set_wbtest.mbt

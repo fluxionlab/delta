@@ -1,0 +1,48 @@
+# M-03-S1 Mutation Self-Check Evidence (Cycle 3)
+
+Injected 3 targeted mutations into real src/map/ and src/set/ code in an isolated working copy, verified newly added M-03-S1 parity & >=100-node stress tests fail, and verified restored code passes.
+
+## M1: Omit key deletion in RxMap::replace_unchecked (src/map/map.mbt)
+[fluxionlab/delta] test map/map_test.mbt:110 ("set, delete, clear, replace exact MapPatch emissions and short-circuiting") failed: src/map/map_test.mbt:152:3-152:45@fluxionlab/delta FAILED: `[("b", 20), ("c", 30), ("d", 40)] != [("c", 30)]`
+diff:
+-[("b", 20), ("c", 30), ("d", 40)] +[("c", 30)]
+[fluxionlab/delta] test map/map_test.mbt:178 ("fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision") failed: src/map/map_test.mbt:247:3-247:28@fluxionlab/delta FAILED: `Some(20) != None`
+diff:
+-Some(20) +None
+[fluxionlab/delta] test map/map_test.mbt:691 ("same-batch replace followed by set/update/delete/clear keeps keys/values/entries exact without replay drift") failed: src/map/map_test.mbt:726:3-726:66@fluxionlab/delta FAILED: `[("b", 2), ("c", 300), ("d", 4), ("e", 5)] != [("c", 300), ("d", 4), ("e", 5)]`
+diff:
+-[("b", 2), ("c", 300), ("d", 4), ("e", 5)]
++[("c", 300), ("d", 4), ("e", 5)]
+[fluxionlab/delta] test map/map_test.mbt:828 ("RxMap::derived incremental patch, fallback recompute, force_recompute, custom scheduler, and no-glitch views") failed: src/map/map_test.mbt:906:3-906:62@fluxionlab/delta FAILED: `[("a", 50), ("c", 30), ("d", 60)] != [("a", 50), ("d", 60)]`
+diff:
+[("a", 50), -("c", 30) +("d", 60), -("d", 60)]
+[fluxionlab/delta] test map/map_test.mbt:1323 ("stress: >=100-node dynamic nested RxMap[K, RxList[T]] and view-chain graph tears down with zero residue") failed: src/map/map_test.mbt:1485:3-1485:33@fluxionlab/delta FAILED: `25 != 15`
+diff:
+-25 +15
+[fluxionlab/delta] test map/map_wbtest.mbt:58 ("wb: to_array and each inside tracking never allocate key_sigs") failed: src/map/map_wbtest.mbt:96:3-96:29@fluxionlab/delta FAILED: `93 != 3`
+diff:
+-93 +3
+Total tests: 23, passed: 17, failed: 6.
+M1_REJECTED_EXIT=2
+
+## M2: Omit wrapper_scope.dispose() in RxSet::derive_overlap_predicate (src/set/algebra.mbt)
+[fluxionlab/delta] test set/set_test.mbt:745 ("boolean predicates: B-01 same-scope derived diamond, symmetric diamond, and detached/paused pred zero glitch") failed: src/set/set_test.mbt:850:3-850:43@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test set/set_test.mbt:854 ("boolean predicates: all 4 lifecycle modes zero-residue across is_subset_of, is_superset_of, is_disjoint_from") failed: src/set/set_test.mbt:873:3-873:68@fluxionlab/delta FAILED: `36 != 9`
+diff:
+-36 +9
+[fluxionlab/delta] test set/set_test.mbt:1331 ("spec parity: disposed boolean predicates freeze value and stop internal updates, on_change unsubscribe") failed: src/set/set_test.mbt:1355:3-1355:67@fluxionlab/delta FAILED: `36 != 9`
+diff:
+-36 +9
+Total tests: 34, passed: 31, failed: 3.
+M2_REJECTED_EXIT=2
+
+## M3: Omit RxMap::sync_size() in RxMap::replace_unchecked (src/map/map.mbt)
+[fluxionlab/delta] test map/map_test.mbt:272 ("rxMap.spec.ts alignment: entries, keys, values, lazy map, iteration snapshot, chained views") failed: src/map/map_test.mbt:351:3-351:32@fluxionlab/delta FAILED: `3 != 0`
+diff:
+-3 +0
+Total tests: 23, passed: 22, failed: 1.
+M3_REJECTED_EXIT=2
+
+## Restored verification (map + set native)
+Total tests: 23, passed: 23, failed: 0.
+Total tests: 34, passed: 34, failed: 0.

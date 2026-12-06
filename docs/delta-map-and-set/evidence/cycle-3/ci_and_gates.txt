@@ -1,0 +1,50 @@
+# M-03-S1 Post-Merge Full CI & Isolation Boundary Evidence (Cycle 3)
+HEAD: dfd3eb7c9379e79faf670e4bf7ac66bba7b2408d
+origin/main: 1bd5591315ad0f42d9bd98e6f5a8c8a88f30b7dc
+
+=== bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+==> [4/6] Running test suite on native backend...
+Total tests: 325, passed: 325, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 325, passed: 325, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 325, passed: 325, failed: 0.
+==> All delta CI gates passed.
+
+=== git diff --name-only origin/main...HEAD ===
+src/map/derived.mbt
+src/map/map.mbt
+src/map/map_test.mbt
+src/map/map_wbtest.mbt
+src/map/moon.pkg
+src/map/pkg.generated.mbti
+src/map/views.mbt
+src/set/algebra.mbt
+src/set/derived.mbt
+src/set/moon.pkg
+src/set/pkg.generated.mbti
+src/set/set.mbt
+src/set/set_test.mbt
+src/set/set_wbtest.mbt
+
+=== git diff --name-only origin/main...HEAD -- src/ ===
+src/map/derived.mbt
+src/map/map.mbt
+src/map/map_test.mbt
+src/map/map_wbtest.mbt
+src/map/moon.pkg
+src/map/pkg.generated.mbti
+src/map/views.mbt
+src/set/algebra.mbt
+src/set/derived.mbt
+src/set/moon.pkg
+src/set/pkg.generated.mbti
+src/set/set.mbt
+src/set/set_test.mbt
+src/set/set_wbtest.mbt
+
+=== git -C /Users/camus/Work/axii/data0 diff --stat ===
+(empty means 0 modifications to read-only data0 reference)

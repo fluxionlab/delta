@@ -1,0 +1,19 @@
+# Independent Downstream Q-06 / Q-07 .mbti Contract Probe (Cycle 3)
+# Executed in isolated clean clone with external consumer package importing core/patch/list/map/set
+
+=== moon check --deny-warn (native, js, wasm-gc) ===
+
+=== moon test -p fluxionlab/delta/q06_q07_probe --target native -v ===
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:17 ("Q-06 + Q-07 probe: rxMap.spec.ts chained computed (RxMap.values() + RxSet selection) and facade re-export") ok
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:56 ("Q-06 probe: group_by (RxMap[K, RxList[T]] via derived_with_eq) + cross-RxMap/RxSet/RxList >=100-node dynamic graph") ok
+Total tests: 2, passed: 2, failed: 0.
+
+=== moon test -p fluxionlab/delta/q06_q07_probe --target js -v ===
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:17 ("Q-06 + Q-07 probe: rxMap.spec.ts chained computed (RxMap.values() + RxSet selection) and facade re-export") ok
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:56 ("Q-06 probe: group_by (RxMap[K, RxList[T]] via derived_with_eq) + cross-RxMap/RxSet/RxList >=100-node dynamic graph") ok
+Total tests: 2, passed: 2, failed: 0.
+
+=== moon test -p fluxionlab/delta/q06_q07_probe --target wasm-gc -v ===
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:17 ("Q-06 + Q-07 probe: rxMap.spec.ts chained computed (RxMap.values() + RxSet selection) and facade re-export") ok
+[fluxionlab/delta] test q06_q07_probe/probe_test.mbt:56 ("Q-06 probe: group_by (RxMap[K, RxList[T]] via derived_with_eq) + cross-RxMap/RxSet/RxList >=100-node dynamic graph") ok
+Total tests: 2, passed: 2, failed: 0.

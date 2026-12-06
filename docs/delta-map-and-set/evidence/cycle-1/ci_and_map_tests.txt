@@ -1,0 +1,110 @@
+=== moon test -p fluxionlab/delta/map --target native -v ===
+./_build/native/debug/test/map/map.blackbox_test.exe map_test.mbt:0-15
+./_build/native/debug/test/map/map.whitebox_test.exe map_wbtest.mbt:0-6
+[fluxionlab/delta] test map/map_test.mbt:23 ("constructors, last-wins init, defensive copies, custom eq, and non-Eq RxList values") ok
+[fluxionlab/delta] test map/map_test.mbt:110 ("set, delete, clear, replace exact MapPatch emissions and short-circuiting") ok
+[fluxionlab/delta] test map/map_test.mbt:178 ("fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision") ok
+[fluxionlab/delta] test map/map_test.mbt:272 ("rxMap.spec.ts alignment: entries, keys, values, lazy map, iteration snapshot, chained views") ok
+[fluxionlab/delta] test map/map_test.mbt:498 ("regression: first reading keys/values/entries/size inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:580 ("regression: first reading keys/values/entries/size inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:636 ("explicit view disposal rebuilds on demand, and disposed map views leave zero active Arena slots") ok
+[fluxionlab/delta] test map/map_test.mbt:691 ("same-batch replace followed by set/update/delete/clear keeps keys/values/entries exact without replay drift") ok
+[fluxionlab/delta] test map/map_test.mbt:828 ("RxMap::derived incremental patch, fallback recompute, force_recompute, custom scheduler, and no-glitch views") ok
+[fluxionlab/delta] test map/map_test.mbt:950 ("RxMap::derived_with_eq supports non-Eq RxList values and writer peek methods") ok
+[fluxionlab/delta] test map/map_test.mbt:1066 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:1162 ("panic: readonly derived RxMap rejects set") ok
+[fluxionlab/delta] test map/map_test.mbt:1178 ("panic: readonly derived RxMap rejects delete") ok
+[fluxionlab/delta] test map/map_test.mbt:1194 ("panic: readonly derived RxMap rejects clear") ok
+[fluxionlab/delta] test map/map_test.mbt:1210 ("panic: readonly derived RxMap rejects replace") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate key_sigs or lazy views") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:58 ("wb: to_array and each inside tracking never allocate key_sigs") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:110 ("wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:186 ("wb: teardown reentrancy accessing get/has/size/keys/values/entries leaks zero slots") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:221 ("wb: derived RxMap clears force_recompute_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:275 ("wb: derived RxMap to_array and each never allocate key_sigs, and view force_recompute stays consistent") ok
+Total tests: 21, passed: 21, failed: 0.
+=== moon test -p fluxionlab/delta/map --target js -v ===
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/map/map.blackbox_test.js map_test.mbt:0-15
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/map/map.whitebox_test.js map_wbtest.mbt:0-6
+[fluxionlab/delta] test map/map_test.mbt:23 ("constructors, last-wins init, defensive copies, custom eq, and non-Eq RxList values") ok
+[fluxionlab/delta] test map/map_test.mbt:110 ("set, delete, clear, replace exact MapPatch emissions and short-circuiting") ok
+[fluxionlab/delta] test map/map_test.mbt:178 ("fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision") ok
+[fluxionlab/delta] test map/map_test.mbt:272 ("rxMap.spec.ts alignment: entries, keys, values, lazy map, iteration snapshot, chained views") ok
+[fluxionlab/delta] test map/map_test.mbt:498 ("regression: first reading keys/values/entries/size inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:580 ("regression: first reading keys/values/entries/size inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:636 ("explicit view disposal rebuilds on demand, and disposed map views leave zero active Arena slots") ok
+[fluxionlab/delta] test map/map_test.mbt:691 ("same-batch replace followed by set/update/delete/clear keeps keys/values/entries exact without replay drift") ok
+[fluxionlab/delta] test map/map_test.mbt:828 ("RxMap::derived incremental patch, fallback recompute, force_recompute, custom scheduler, and no-glitch views") ok
+[fluxionlab/delta] test map/map_test.mbt:950 ("RxMap::derived_with_eq supports non-Eq RxList values and writer peek methods") ok
+[fluxionlab/delta] test map/map_test.mbt:1066 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:1162 ("panic: readonly derived RxMap rejects set") ok
+[fluxionlab/delta] test map/map_test.mbt:1178 ("panic: readonly derived RxMap rejects delete") ok
+[fluxionlab/delta] test map/map_test.mbt:1194 ("panic: readonly derived RxMap rejects clear") ok
+[fluxionlab/delta] test map/map_test.mbt:1210 ("panic: readonly derived RxMap rejects replace") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate key_sigs or lazy views") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:58 ("wb: to_array and each inside tracking never allocate key_sigs") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:110 ("wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:186 ("wb: teardown reentrancy accessing get/has/size/keys/values/entries leaks zero slots") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:221 ("wb: derived RxMap clears force_recompute_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:275 ("wb: derived RxMap to_array and each never allocate key_sigs, and view force_recompute stays consistent") ok
+Total tests: 21, passed: 21, failed: 0.
+=== moon test -p fluxionlab/delta/map --target wasm-gc -v ===
+moonrun '--test-args=map_test.mbt:0-15' ./_build/wasm-gc/debug/test/map/map.blackbox_test.wasm --
+moonrun '--test-args=map_wbtest.mbt:0-6' ./_build/wasm-gc/debug/test/map/map.whitebox_test.wasm --
+[fluxionlab/delta] test map/map_test.mbt:23 ("constructors, last-wins init, defensive copies, custom eq, and non-Eq RxList values") ok
+[fluxionlab/delta] test map/map_test.mbt:110 ("set, delete, clear, replace exact MapPatch emissions and short-circuiting") ok
+[fluxionlab/delta] test map/map_test.mbt:178 ("fine-grained single-key tracking: 0 unrelated recomputes, absent key watch, replace and clear precision") ok
+[fluxionlab/delta] test map/map_test.mbt:272 ("rxMap.spec.ts alignment: entries, keys, values, lazy map, iteration snapshot, chained views") ok
+[fluxionlab/delta] test map/map_test.mbt:498 ("regression: first reading keys/values/entries/size inside transient autorun survives reruns and autorun disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:580 ("regression: first reading keys/values/entries/size inside transient Computed survives recomputes and disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:636 ("explicit view disposal rebuilds on demand, and disposed map views leave zero active Arena slots") ok
+[fluxionlab/delta] test map/map_test.mbt:691 ("same-batch replace followed by set/update/delete/clear keeps keys/values/entries exact without replay drift") ok
+[fluxionlab/delta] test map/map_test.mbt:828 ("RxMap::derived incremental patch, fallback recompute, force_recompute, custom scheduler, and no-glitch views") ok
+[fluxionlab/delta] test map/map_test.mbt:950 ("RxMap::derived_with_eq supports non-Eq RxList values and writer peek methods") ok
+[fluxionlab/delta] test map/map_test.mbt:1066 ("batch coalescing, without_owner, pause_collect_child, and reentrant mutation/disposal") ok
+[fluxionlab/delta] test map/map_test.mbt:1162 ("panic: readonly derived RxMap rejects set") ok
+[fluxionlab/delta] test map/map_test.mbt:1178 ("panic: readonly derived RxMap rejects delete") ok
+[fluxionlab/delta] test map/map_test.mbt:1194 ("panic: readonly derived RxMap rejects clear") ok
+[fluxionlab/delta] test map/map_test.mbt:1210 ("panic: readonly derived RxMap rejects replace") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:2 ("wb: untracked reads and mutations never allocate key_sigs or lazy views") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:58 ("wb: to_array and each inside tracking never allocate key_sigs") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:110 ("wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:186 ("wb: teardown reentrancy accessing get/has/size/keys/values/entries leaks zero slots") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:221 ("wb: derived RxMap clears force_recompute_fn on dispose and preserves lazy invariants") ok
+[fluxionlab/delta] test map/map_wbtest.mbt:275 ("wb: derived RxMap to_array and each never allocate key_sigs, and view force_recompute stays consistent") ok
+Total tests: 21, passed: 21, failed: 0.
+=== bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 38 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 210, passed: 210, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 210, passed: 210, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 210, passed: 210, failed: 0.
+==> All delta CI gates passed.
+=== boundary check: git status --short -- src/ ===
+?? src/map/
+=== data0 clean check ===
+?? .cursor/
+?? prompt/
+
+=== post-commit verification ===
+checkpoint_commit: e1caf1b1c15021310ff1639c1c50926d42f03d0f
+pushed: origin delta-map-and-set
+git diff --name-only origin/main...HEAD -- src/:
+src/map/derived.mbt
+src/map/map.mbt
+src/map/map_test.mbt
+src/map/map_wbtest.mbt
+src/map/moon.pkg
+src/map/pkg.generated.mbti
+src/map/views.mbt
+git -C /Users/camus/Work/axii/data0 diff --stat: (empty)
+post-commit bash scripts/ci.sh: All 6 gates passed (native 210/210, js 210/210, wasm-gc 210/210, 0 warnings, .mbti 0 diff).

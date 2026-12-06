@@ -1,0 +1,10 @@
+=== d0 Probe: moon check --deny-warn & moon test across native, js, wasm-gc ===
+--- target: native ---
+Finished. moon: ran 14 tasks, now up to date
+Total tests: 4, passed: 4, failed: 0.
+--- target: js ---
+Finished. moon: ran 14 tasks, now up to date
+Total tests: 4, passed: 4, failed: 0.
+--- target: wasm-gc ---
+Finished. moon: ran 14 tasks, now up to date
+Total tests: 4, passed: 4, failed: 0.
