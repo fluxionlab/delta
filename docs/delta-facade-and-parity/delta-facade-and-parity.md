@@ -1,13 +1,13 @@
 ```text
-status: 实现中
+status: 已完成
 design-round: 1/3
-cycle: 1/3
+cycle: 2/3
 current-milestone: M-02
-milestones: 1/2
-risks: 4/5
-progress: M-02 交付清单剩余项(down): 2, 1 || 4
+milestones: 2/2
+risks: 5/5
+progress: M-02 交付清单剩余项(down): 2, 1 || 4, 0
 reentries: 0
-next-step: M-02-S1
+next-step: 已完成
 ```
 
 # `delta-facade-and-parity` 设计文档
@@ -106,7 +106,7 @@ next-step: M-02-S1
 | `R-02` | `已退休` | MoonBit 1.0 跨包链式扩展可行性（Trait 点语法 vs `|>` + `#valtype ListChain[T]`） | `D-02` | 已在立项期由 `evidence/d0/d0_experiments.txt` EXP 2B 证伪跨包 Trait 点语法 `[4015]`、由 `evidence/d1/d1_experiments.txt` 实证全 9 子包零警告下 `|>` + `#valtype ListChain[T]`（含 `ListChain[(K, V)]::to_map`）全目标通过并退休。 |
 | `R-03` | `已退休` | `source = "src"` 布局下 `README.mbt.md` doctest 是否被 `moon test` 真实执行 | `D-03` | 已在立项期由 `evidence/d0/d0_experiments.txt` EXP 3A/3B 及 `evidence/d1/d1_experiments.txt` 正负对照实证 `src/README.mbt.md -> ../README.mbt.md` 软链在三后端 `moon check --deny-warn`、`moon fmt --check`、`moon test -v`（显式含 `README.mbt.md`）与 `--target all --release` 零警告真实执行（负例 exit 2）并退休。 |
 | `R-04` | `已退休` | 2,000 轮复合压测跨 4 目标 `--release` 耗时及 `RetainedDiagnostics` 漏销毁检出能力 | `D-06` | 已在立项期由 EXP 4 实测全 4 目标 `--release` `3.57s`、漏 `dispose` 立即失败（`79 != 0`）并退休。 |
-| `R-05` | `开放` | 逐项核对 `coverage.spec.ts`/`miscellaneous.spec.ts` 及 2,000 轮全算子（含 `QueueScheduler`、未到期定时器取消、`map_with_index` + `group_by` + `create_selection` 随机交错）是否暴露某子包隐藏同步缺口或残留 | `D-05`、`D-06` | 在 `M-02` 实测覆盖全部同步用例与 ≥2,000 轮复合压测；分支 A（零缺口/零残留）：直接退休 `R-05`；分支 B（暴露某子包同步缺陷或残留）：按 `R-08` 在对应子包做最小根因修复（不破坏分层与既有 455 测），验证三后端与 `--target all --release` 全部 `is_clean() == true` 后退休 `R-05`。 |
+| `R-05` | `已退休` | 逐项核对 `coverage.spec.ts`/`miscellaneous.spec.ts` 及 2,000 轮全算子（含 `QueueScheduler`、未到期定时器取消、`map_with_index` + `group_by` + `create_selection` 随机交错）是否暴露某子包隐藏同步缺口或残留 | `D-05`、`D-06` | 已在 `M-02`（`cycle 2`）经 `evidence/cycle-2/parity_audit.md`（`31/31` 条逐项核对）与 `src/parity_stress_test.mbt`（13 条仅经 `@delta` 的同步回归、9 子包 E2E 流水线与 2,048 轮确定性 Perceus 压测）在独立干净克隆三后端及 `--target all --release` 全绿复验；命中分支 A（零子包隐藏同步缺口、零残留、`pending_count() == 0`），风险退休。 |
 
 ## 5. 验收契约
 
@@ -160,7 +160,7 @@ next-step: M-02-S1
 - **初始步划分**：
   - `M-01-S1`：在 `src/` 完成 9 子包聚合重导出、便捷构造器、`#valtype ListChain[T]`、仅导入 `@delta` 的契约测试 `src/delta_test.mbt`、以及 `README.mbt.md` + `src/README.mbt.md` 软链可执行文档；执行 `moon info && moon fmt`、全量门禁与 ≥3 组变异自查，提交检查点并标 `M-01` 为 `待审`。
 
-### `M-02`（`待审`）：全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁
+### `M-02`（`已完成`）：全栈同步查漏补缺、9 子包端到端复合流水线与 ≥2,000 轮 Perceus 零泄漏压力门禁
 
 - **可观察结果**：
   1. 在 `docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 产出对照 `coverage.spec.ts` 与 `miscellaneous.spec.ts` 的逐项同步语义审计矩阵；

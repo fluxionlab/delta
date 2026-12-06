@@ -205,3 +205,69 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `11 分钟`。
 - **下一步**：交由主 agent 派发 `cycle 2` 独立验收者复验 `M-02` 与全任务终态。
+
+
+### c2 · 主 agent（派发 `c=2` 验收者）
+- **核对**：`M-02-S1` 工作者已留下代码检查点 `52052df`（新增 `src/parity_stress_test.mbt`，无子包或 `.mbti` 变动）与文档证据提交 `ee7b671`（工作树干净），`M-02` 已标 `待审`，验收记录末尾已写明完整「工作者提案」，`evidence/cycle-2/` 含 `parity_audit.md`、`gates.txt`、`mutations.txt`。
+- **派发对象**：验收者（圈编号 `c=2`，新起独立会话，含 `M-02` 待审及终态全量核验）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c2 · 验收者（`M-02` 验收与全任务终态核验）
+
+- **角色与模型**：验收者（`cycle 2`） · Gemini 4 Neon / High
+- **结论**：**已完成**（接受 `M-02-S1`，退休风险 `R-05`（`risks: 5/5`），`M-02` 标为 `已完成`（`milestones: 2/2`），`progress` 追加实测值 `0`（`M-02 交付清单剩余项(down): 2, 1 || 4, 0`），`cycle: 2/3`，`next-step: 已完成`，全任务终态核验全部通过，状态头置为 `status: 已完成`）。
+- **上一轮预期核对**（核对 `cycle 1` 验收者写下的 `M-02-S1` 三条预期及做法偏离）：
+  - **预期 1（`docs/delta-facade-and-parity/evidence/cycle-2/parity_audit.md` 逐项覆盖 `miscellaneous.spec.ts` 与 `coverage.spec.ts` 全部同步用例并映射到真实测试名，且 `src/parity_stress_test.mbt` 仅导入 `@delta`）**：**命中**——独立脚本核验 `miscellaneous.spec.ts`（`3` 条）与 `coverage.spec.ts`（`28` 条）全部 `31/31` 条精确标题均在 `parity_audit.md` 逐项登记（`18` 完整同步 + `6` 混合同步子集 = `24` 同步全覆盖，`7` 纯非目标明文排除），全部 `28` 处测试名映射精确匹配 `src/parity_stress_test.mbt` 实际 `test "..."` 声明，且 `src/parity_stress_test.mbt`、`src/delta_test.mbt`、`README.mbt.md` 仅引用 `@delta`（零子包直接引用）。
+  - **预期 2（`src/parity_stress_test.mbt` 在独立干净克隆经 `bash scripts/ci.sh` 与 `moon test --target all --release` 全目标零警告通过，包含 9 子包端到端复合流水线与 ≥2,000 轮确定性 Perceus 零泄漏压测）**：**命中**——在独立干净克隆 `/tmp/delta_q07_c2_verify`（检出代码检查点 `52052df119c31190c64ec9cc4570f84813cde171`）完整实测：`bash scripts/ci.sh` 六段零警告全绿（`native`/`js`/`wasm-gc` 均 `477/477 passed`）；`moon test -p fluxionlab/delta --target native/js/wasm-gc -v` 均 `23/23 passed`（显式执行 `parity_stress_test.mbt` 13 条 + `delta_test.mbt` 6 条 + `README.mbt.md` 4 条 doctest）；`moon test --target all --release` 四目标（`wasm`/`wasm-gc`/`js`/`native`）全部 `477/477 passed`；`src/parity_stress_test.mbt` 实含 9 子包端到端复合流水线（显式 $O(|\Delta|)$ 闭包计数、单选 `2/10` 与多选 `1/10` 精准触发且非相关项 `0` 误触发、`VirtualClock` 翻转与动态重调度、销毁归零）与 `2,048` 轮（`>= 2,000`）确定性 Perceus 零泄漏压测（含 4 种模式、嵌套子作用域、`QueueScheduler` 延迟合批与销毁后 `flush` 零复活、`RxTime` 正常触发与未到期取消，每 `256` 轮与终态断言 6 项 `active_* == 0` 且 `pending_count() == 0`）。
+  - **预期 3（`docs/delta-facade-and-parity/evidence/cycle-2/` 留存 ≥3 组真实代码变异正负对照记录、`git diff --exit-code -- '*.mbti'` 零漂移且 `/Users/camus/Work/axii/data0` `git diff --stat` 为空）**：**命中**——`evidence/cycle-2/mutations.txt` 留存 4 组真实变异正负对照；验收者在干净克隆独立复现 2 组负向变异（跳过第 1,000 轮 `scope.dispose()` 报 `3 != 2` exit `2`；禁用 `src/time/rx_time.mbt` `cancel_box_timer` 触发 4 处失败 exit `2`）均准确拦截；`git diff --exit-code -- '*.mbti'` 零漂移；`/Users/camus/Work/axii/data0` `git diff --stat` 为空。
+  - **偏离核对**：工作者在 `c2` 无偏离。
+  - **全任务终态核验**：`M-01` + `M-02` 全部验收命令、契约 `C-01`/`C-02`、核心目标 1 & 2、编号要求 `R-01`–`R-08`、风险 `R-01`–`R-05`（`5/5` 退休）、9 子包生产依赖单向分层、`.mbti` 符号全覆盖（`34/34` 值、`36/36` 类型与错误、`2/2` Trait，零遗漏、零内部泄漏）、`src/README.mbt.md -> ../README.mbt.md` 软链与硬预算（`0 美元`）全部核验通过；临时克隆 `/tmp/delta_q07_c2_verify` 已清理。
+- **本轮预期与预计投入**：无（任务已达终态 `status: 已完成`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 复验代码检查点：`52052df119c31190c64ec9cc4570f84813cde171`（干净克隆 `/tmp/delta_q07_c2_verify`，验收完毕已清理）
+  - 更新后设计文档与状态头：`docs/delta-facade-and-parity/delta-facade-and-parity.md`（`status: 已完成`、`milestones: 2/2`、`risks: 5/5`、`cycle: 2/3`）
+  - 更新后验收记录：`docs/delta-facade-and-parity/delta-facade-and-parity-acceptance.md`
+  - 核对证据：`docs/delta-facade-and-parity/evidence/cycle-2/{parity_audit.md,gates.txt,mutations.txt}`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `5 分钟`。
+- **下一步**：交主 agent 补充 `retro.md` 终止总结、向用户报告并执行队列接力条款。
+
+
+---
+
+## 终态总结（主 agent）
+
+- **终止状态与原因**：`已完成`。全部里程碑（`M-01`、`M-02`）均为 `已完成`（`2/2`），全部风险（`R-01`–`R-05`）均已退休（`5/5`），核心目标 1、2，验收契约 `C-01`、`C-02` 及编号要求 `R-01`–`R-08` 全部满足；终态代码检查点 `52052df119c31190c64ec9cc4570f84813cde171` 经 `cycle 2` 独立验收者在干净克隆复验通过：`bash scripts/ci.sh` 六段零警告全绿（`native`、`js`、`wasm-gc` 均 `477/477 passed`），`moon test --target all --release` 四目标（`wasm`、`wasm-gc`、`js`、`native`）全部 `477/477 passed`，`moon test -p fluxionlab/delta -v` 显式运行 `23/23` 条测试（含 `README.mbt.md` 4 组 doctest、`src/delta_test.mbt` 6 组门面契约测试、`src/parity_stress_test.mbt` 13 组全栈回归/9 子包 E2E 流水线/2,048 轮 Perceus 零泄漏压测），`src/pkg.generated.mbti` 100% 覆盖 9 子包公开符号（`34/34` 值、`36/36` 类型与错误、`2/2` Trait，零遗漏、零内部泄漏），基线 `7f851cc` 至今零子包源码或 `.mbti` 变更、`/Users/camus/Work/axii/data0` 零修改。
+- **立项轮数、圈数与各里程碑最终状态**：
+  - 立项轮数：`design-round: 1/3`（`d0` 独立评审检出 2 条阻塞项 `B-01`、`B-02`；`d1` 修订 `D-04` 并补齐零警告联合实验与 `.mbti` 证据后一次通过）。
+  - 圈数：`cycle: 2/3`（低于预计 `C = 3`，2 个实现步全部首圈一次验收通过，0 次运行期复评）。
+  - 里程碑最终状态：`M-01` `已完成`（`c1`，检查点 `6fe1334`）、`M-02` `已完成`（`c2`，检查点 `52052df`）。
+- **预期核对的命中情况**：
+  - 立项阶段：`d0` 1/1 命中、`d1` 2/2 命中。
+  - 实现与验收阶段（`c1`–`c2` 共 6 条二元预期）：**6/6（100% 命中）**（门禁与边界类预期 `4/4` 命中，功能、审计、增量计数与压测契约类预期 `2/2` 命中）。
+- **评审账本统计**：阻塞问题（`blocking`）`2` 条（`B-01`、`B-02`，均在 `d0` 提出、`d1` 采纳修订并经三后端正负对照实测闭合）；注意事项（`note`）`2` 条（`N-01`、`N-02`）；范围外（`out-of-scope`）`0` 条；驳回（`rebutted`）`0` 条；转换为风险 `0` 条。
+- **再入次数与原因**：`reentries: 0`（运行期 `D-01`–`D-06` 全程有效，无架构再设计）。
+- **实现缺陷与验证缺口统计**：
+  - 验收阶段阻塞实现缺陷：`0` 张卡片；验证缺口：`0`。
+  - 逃逸类别分布：`A（验证体系缺陷）` 0 张、`B（用例不足）` 0 张、`C（其他）` 0 张。
+  - 各「机制 · 模块」与结构性修改：无运行期缺陷卡片（立项期 `B-01` 已在 `d1` 通过 `rt.without_owner` 单一 `Computed` + `track_computed_with` + `list.scope().on_cleanup` 结构性消除 `rx_list_computed` 双重求值、调度器失效与独立销毁泄漏根因）。
+- **进度量完整序列**：`M-02 交付清单剩余项(down): 2, 1 || 4, 0`。
+- **主干既有缺陷及登记**：`0`（基线 `7f851cc` 与终态 `52052df` 全量门禁均零失败零警告）。
+- **对编号要求的全部取舍、理由与证据位置**：无任何核心目标或质量标准放宽；`R-01`–`R-08` 与 Task 价值判断 100% 达成（按 Task 降级分支与 `D-02`，鉴于 MoonBit 1.0 禁止跨包固有方法且 `evidence/d0/d0_experiments.txt` EXP 2B 实证局部 Trait 跨包点语法报 `Error [4015]`，采用原生 `|>` 自由函数管道 + `#valtype pub struct ListChain[T]` 双轨链式扩展；按 `D-05` 与项目画像首期边界，`coverage.spec.ts` 中异步 `Promise`/`Generator`、`AsyncRxSlice` 及 JS 宿主运行时工具列为非目标排除项，详细逐条核对见 `evidence/cycle-2/parity_audit.md`）。
+- **各角色用量合计与实测单位成本（供下一任务估算引用）**：
+  - Token / 费用：宿主环境未报告 token，付费验证已用量 `0 美元`（硬预算上限 `0 美元`）。
+  - 工作者实测活动墙钟（2 步：`c1` 11m、`c2` 11m）：合计约 `22 分钟`，均值 `11.0 分钟/步`；缺陷修复步 `0` 次。
+  - 验收者实测活动墙钟（2 圈：`c1` 3m、`c2` 5m）：合计约 `8 分钟`，均值 `4.0 分钟/圈`。
+  - 独立评审实测活动墙钟（2 次立项评审：`d0` 6m、`d1` 3m）：合计约 `9 分钟`，均值 `4.5 分钟/次`；运行期复评次数与总圈数之比：`0 / 2 = 0%`。
+  - 主 agent 活动墙钟：约 `14 分钟`（`d0` 立项与探针 9m + `d1` 再设计与探针 3m + 全程派发与终态收尾 2m）。
+- **人工介入次数**：`0 次`（全自动从任务生成、立项、评审、实现、验收运行至终态）。
+- **对协议的改进建议（附证据）**：
+  1. **立项期「验证负例优先」有效预防假绿契约**：`d0` EXP 3A 主动篡改根 `README.mbt.md` 断言发现 `moon test` 在 `source = "src"` 布局下实际未运行根目录 doctest（仍返回 exit 0），从而在立项期即确立 `src/README.mbt.md -> ../README.mbt.md` 单一真相源软链方案（`evidence/d0/d0_experiments.txt`、`evidence/d1/d1_experiments.txt`）。
+  2. **立项实验日志必须完整零警告落盘，不可用局部裁剪探针冒充全量证据**：`d0` 独立评审精准拦截了 `EXP 5` 因临时删减 5 个 `pub using` 引发 `Error [0029]` 的证据不实问题（`B-02`），促使 `d1` 跑通全 9 子包零警告联合实验并落盘完整 `.mbti`，保证了后续 `M-01`/`M-02` 零返工一次收敛。
+  3. **独立评审在立项期实测核心派生封装的执行次数与调度器语义收益极高**：`d0` 独立评审通过最小干净克隆实验捕获 `D-04` `rx_list_computed` 在 `compute` 内建 `Computed` 导致的双重求值（`init=1, after_1_set=3`）与 `QueueScheduler` 失效（`B-01`），在写产品代码前彻底封口。
