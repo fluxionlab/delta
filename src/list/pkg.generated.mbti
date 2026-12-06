@@ -16,9 +16,11 @@ pub struct RxList[T] {
 }
 pub fn[T] RxList::at(Self[T], Int32) -> T?
 pub fn[T] RxList::clear(Self[T]) -> Unit
+pub fn[T, P] RxList::derived(@core.Runtime, compute~ : (@patch.PatchTrackContext[P], RxListWriter[T]) -> Array[T], apply_patch~ : (@patch.PatchTrackContext[P], RxListWriter[T], Array[P]) -> @patch.PatchApplyResult, scheduler? : &@core.Scheduler) -> Self[T]
 pub fn[T] RxList::dispose(Self[T]) -> Unit
 pub fn[T] RxList::each(Self[T], (T, Int32) -> Unit) -> Unit
 pub fn[T] RxList::empty(@core.Runtime) -> Self[T]
+pub fn[T] RxList::force_recompute(Self[T]) -> Unit
 pub fn[T] RxList::is_alive(Self[T]) -> Bool
 pub fn[T] RxList::is_readonly(Self[T]) -> Bool
 pub fn[T] RxList::length(Self[T]) -> @core.Atom[Int32]
@@ -45,6 +47,29 @@ pub fn[T] RxList::swap(Self[T], Int32, Int32, limit? : Int32) -> Unit
 pub fn[T] RxList::to_array(Self[T]) -> Array[T]
 pub fn[T] RxList::unshift(Self[T], T) -> Unit
 pub fn[T] RxList::unshift_all(Self[T], Array[T]) -> Unit
+
+pub struct RxListWriter[T] {
+  // private fields
+}
+pub fn[T] RxListWriter::clear(Self[T]) -> Unit
+pub fn[T] RxListWriter::is_alive(Self[T]) -> Bool
+pub fn[T] RxListWriter::peek_array(Self[T]) -> Array[T]
+pub fn[T] RxListWriter::peek_at(Self[T], Int32) -> T?
+pub fn[T] RxListWriter::peek_length(Self[T]) -> Int32
+pub fn[T] RxListWriter::pop(Self[T]) -> T?
+pub fn[T] RxListWriter::push(Self[T], T) -> Unit
+pub fn[T] RxListWriter::push_all(Self[T], Array[T]) -> Unit
+pub fn[T] RxListWriter::reorder(Self[T], Array[(Int32, Int32)]) -> Unit
+pub fn[T] RxListWriter::reorder_with_info(Self[T], @patch.ReorderInfo) -> Unit
+pub fn[T] RxListWriter::replace_data(Self[T], Array[T]) -> Unit
+pub fn[T] RxListWriter::reposition(Self[T], Int32, Int32, limit? : Int32) -> Unit
+pub fn[T] RxListWriter::set(Self[T], Int32, T) -> Unit
+pub fn[T] RxListWriter::shift(Self[T]) -> T?
+pub fn[T] RxListWriter::sort_self(Self[T], (T, T) -> Int32) -> Unit
+pub fn[T] RxListWriter::splice(Self[T], Int32, Int32, inserted? : Array[T]) -> Array[T]
+pub fn[T] RxListWriter::swap(Self[T], Int32, Int32, limit? : Int32) -> Unit
+pub fn[T] RxListWriter::unshift(Self[T], T) -> Unit
+pub fn[T] RxListWriter::unshift_all(Self[T], Array[T]) -> Unit
 
 // Type aliases
 

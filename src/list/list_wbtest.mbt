@@ -187,3 +187,130 @@ test "panic wb: readonly RxList rejects push" {
   assert_true(list.is_readonly())
   list.push(4)
 }
+
+///|
+test "wb: derived RxList keeps append/clear fast paths without allocating index_sigs or length_atom and clears force_recompute_fn on dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let (src, der) = root.with_scope(fn() {
+    let src = RxList::new(rt, [1, 2])
+    let der = RxList::derived(
+      rt,
+      compute=fn(ctx, _writer) {
+        ctx.track_channel_same(src.patch_channel())
+        src.peek_array().map(fn(x) { x * 2 })
+      },
+      apply_patch=fn(_ctx, writer, patches) {
+        for i = 0; i < patches.length(); i = i + 1 {
+          match patches[i] {
+            Splice(start~, delete_count~, deleted=_, inserted~) =>
+              ignore(
+                writer.splice(
+                  start,
+                  delete_count,
+                  inserted=inserted.map(fn(x) { x * 2 }),
+                ),
+              )
+            Clear(deleted=_) => writer.clear()
+            _ => return @patch.PatchApplyResult::FallbackFullRecompute
+          }
+        }
+        @patch.PatchApplyResult::Applied
+      },
+    )
+    (src, der)
+  })
+  assert_true(der.is_readonly())
+  assert_true(der.force_recompute_fn.val is Some(_))
+  assert_eq(der.index_sigs.length(), 0)
+  assert_true(der.length_atom.val is None)
+
+  // Incremental append & clear keep index_sigs empty and length_atom None
+  src.push(3)
+  src.push_all([4, 5])
+  assert_eq(der.peek_array(), [2, 4, 6, 8, 10])
+  assert_eq(der.index_sigs.length(), 0)
+  assert_true(der.length_atom.val is None)
+
+  src.clear()
+  assert_eq(der.peek_array(), [])
+  assert_eq(der.index_sigs.length(), 0)
+  assert_true(der.length_atom.val is None)
+
+  // Fallback recompute also keeps index_sigs empty and length_atom None
+  src.push_all([7, 8])
+  der.force_recompute()
+  assert_eq(der.peek_array(), [14, 16])
+  assert_eq(der.index_sigs.length(), 0)
+  assert_true(der.length_atom.val is None)
+
+  // Dispose clears force_recompute_fn and leaves zero residue
+  der.dispose()
+  assert_true(der.force_recompute_fn.val is None)
+  assert_eq(der.index_sigs.length(), 0)
+  assert_true(der.length_atom.val is None)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: derived RxList to_array and each track iterate_sig without allocating index_sigs" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let arr_snapshots : Array[Array[Int32]] = []
+  let sums : Array[Int32] = []
+  let (src, der) = root.with_scope(fn() {
+    let src = RxList::new(rt, [1, 2, 3])
+    let der = RxList::derived(
+      rt,
+      compute=fn(ctx, _writer) {
+        ctx.track_channel_same(src.patch_channel())
+        src.peek_array().map(fn(x) { x * 3 })
+      },
+      apply_patch=fn(_ctx, writer, patches) {
+        for i = 0; i < patches.length(); i = i + 1 {
+          match patches[i] {
+            Splice(start~, delete_count~, deleted=_, inserted~) =>
+              ignore(
+                writer.splice(
+                  start,
+                  delete_count,
+                  inserted=inserted.map(fn(x) { x * 3 }),
+                ),
+              )
+            _ => return @patch.PatchApplyResult::FallbackFullRecompute
+          }
+        }
+        @patch.PatchApplyResult::Applied
+      },
+    )
+    ignore(@core.autorun(rt, fn() { arr_snapshots.push(der.to_array()) }))
+    ignore(
+      @core.autorun(rt, fn() {
+        let mut s = 0
+        der.each(fn(v, _i) { s += v })
+        sums.push(s)
+      }),
+    )
+    (src, der)
+  })
+  assert_eq(arr_snapshots, [[3, 6, 9]])
+  assert_eq(sums, [18])
+  assert_eq(der.index_sigs.length(), 0)
+
+  // Incremental push updates both autoruns without allocating index_sigs
+  src.push(4)
+  assert_eq(arr_snapshots, [[3, 6, 9], [3, 6, 9, 12]])
+  assert_eq(sums, [18, 30])
+  assert_eq(der.index_sigs.length(), 0)
+
+  // Fallback swap updates both autoruns without allocating index_sigs
+  src.swap(0, 3)
+  assert_eq(arr_snapshots, [[3, 6, 9], [3, 6, 9, 12], [12, 6, 9, 3]])
+  assert_eq(sums, [18, 30, 30])
+  assert_eq(der.index_sigs.length(), 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

@@ -16,6 +16,7 @@ pub struct RxList[T] {
   priv index_sigs : Map[Int32, @core.SignalId]
   priv length_atom : Ref[@core.Atom[Int32]?]
   priv read_only : Bool
+  priv force_recompute_fn : Ref[(() -> Unit)?]
 }
 
 ///|
@@ -37,9 +38,11 @@ fn[T] RxList::new_internal(
   })
   let index_sigs : Map[Int32, @core.SignalId] = Map([])
   let length_atom : Ref[@core.Atom[Int32]?] = Ref(None)
+  let force_recompute_fn : Ref[(() -> Unit)?] = Ref(None)
   own_scope.on_cleanup(fn() {
     index_sigs.clear()
     length_atom.val = None
+    force_recompute_fn.val = None
   })
   {
     rt,
@@ -50,6 +53,7 @@ fn[T] RxList::new_internal(
     index_sigs,
     length_atom,
     read_only,
+    force_recompute_fn,
   }
 }
 
