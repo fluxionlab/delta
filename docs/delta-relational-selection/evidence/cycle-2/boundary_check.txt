@@ -1,0 +1,68 @@
+=== Code checkpoint ===
+18207c1efd3ccba728d98567185c652618d3383c
+=== git diff --name-only e5e7a8e -- src/ ===
+src/relational/group_by.mbt
+src/relational/helpers.mbt
+src/relational/index_by.mbt
+src/relational/moon.pkg
+src/relational/pkg.generated.mbti
+src/relational/relational_test.mbt
+src/relational/relational_wbtest.mbt
+src/relational/to_map.mbt
+src/relational/to_set.mbt
+src/selection/index_key_selection.mbt
+src/selection/moon.pkg
+src/selection/pkg.generated.mbti
+src/selection/selection.mbt
+src/selection/selection_test.mbt
+src/selection/selection_wbtest.mbt
+=== git diff --stat aad0dd3 -- src/relational/ ===
+=== git -C /Users/camus/Work/axii/data0 diff --stat ===
+=== src/selection/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/set",
+}
+
+import {
+  "fluxionlab/delta/list_ops",
+  "fluxionlab/delta/relational",
+} for "test"
+=== src/selection/pkg.generated.mbti ===
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/selection"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/set",
+}
+
+// Values
+pub fn[T] create_index_key_selection(@list.RxList[T], SelectionSource[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selection(@list.RxList[T], SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
+
+pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+// Errors
+
+// Types and methods
+pub(all) enum SelectionSource[T] {
+  Single(@core.Atom[T?])
+  Multi(@set.RxSet[T])
+}
+
+// Type aliases
+
+// Traits

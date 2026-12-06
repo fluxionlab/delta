@@ -1,0 +1,93 @@
+=== native ===
+./_build/native/debug/test/selection/selection.blackbox_test.exe selection_test.mbt:0-22
+./_build/native/debug/test/selection/selection.whitebox_test.exe selection_wbtest.mbt:0-5
+[fluxionlab/delta] test selection/selection_test.mbt:44 ("spec 1: createMultiMatch using object item as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:98 ("spec 2: create unique selection using object as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:153 ("spec 3: create unique selection using object as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:197 ("spec 4: create unique selection using primitive value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:235 ("spec 5: create unique selection using object value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:276 ("spec 6: create multiple selection at once") ok
+[fluxionlab/delta] test selection/selection_test.mbt:340 ("spec 7: createMultiMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:395 ("spec 8: createUniqueMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:452 ("rxList spec: chained with createSelection, derived RxSet Replace, and to_map_with_eq") ok
+[fluxionlab/delta] test selection/selection_test.mbt:519 ("rxList spec: create_selection + to_map_with_eq + intersection(to_set) allSelected chain") ok
+[fluxionlab/delta] test selection/selection_test.mbt:572 ("R-06: N=100 single and multi selection O(1) local notification, zero-flicker batch, and auto_reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:770 ("B-01: concurrent batch Single + auto_reset has zero stale true across Splice/SetAt/Clear/ReplaceAll") ok
+[fluxionlab/delta] test selection/selection_test.mbt:918 ("B-02: create_index_key_selection handles out-of-bounds and negative indices safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:990 ("N-02(1): duplicate source elements handle Splice, SetAt, Reorder, and auto_reset safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1033 ("all 5 ListPatch kinds across create_selection, create_selections, and non-Eq create_index_key_selection") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1147 ("QueueScheduler defers selection updates and cleans up when disposed before flush") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1194 ("panic create_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1203 ("panic create_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1213 ("panic create_selections rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1225 ("panic create_index_key_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1234 ("panic create_index_key_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1249 ("panic mutating read-only create_selection output aborts") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:2 ("wb: splice_array and apply_reorder helpers") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:19 ("wb: SelectionSpecState duplicate unregister uses physical identity and cleans empty keys") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:62 ("wb: create_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:90 ("wb: create_index_key_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:123 ("wb: force_recompute cleanly resets state and preserves O(1) incremental updates") ok
+Total tests: 27, passed: 27, failed: 0.
+=== js ===
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/selection/selection.blackbox_test.js selection_test.mbt:0-22
+/Users/camus/.nvm/versions/node/v26.11.1/bin/node --enable-source-maps ./_build/js/debug/test/selection/selection.whitebox_test.js selection_wbtest.mbt:0-5
+[fluxionlab/delta] test selection/selection_test.mbt:44 ("spec 1: createMultiMatch using object item as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:98 ("spec 2: create unique selection using object as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:153 ("spec 3: create unique selection using object as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:197 ("spec 4: create unique selection using primitive value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:235 ("spec 5: create unique selection using object value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:276 ("spec 6: create multiple selection at once") ok
+[fluxionlab/delta] test selection/selection_test.mbt:340 ("spec 7: createMultiMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:395 ("spec 8: createUniqueMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:452 ("rxList spec: chained with createSelection, derived RxSet Replace, and to_map_with_eq") ok
+[fluxionlab/delta] test selection/selection_test.mbt:519 ("rxList spec: create_selection + to_map_with_eq + intersection(to_set) allSelected chain") ok
+[fluxionlab/delta] test selection/selection_test.mbt:572 ("R-06: N=100 single and multi selection O(1) local notification, zero-flicker batch, and auto_reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:770 ("B-01: concurrent batch Single + auto_reset has zero stale true across Splice/SetAt/Clear/ReplaceAll") ok
+[fluxionlab/delta] test selection/selection_test.mbt:918 ("B-02: create_index_key_selection handles out-of-bounds and negative indices safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:990 ("N-02(1): duplicate source elements handle Splice, SetAt, Reorder, and auto_reset safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1033 ("all 5 ListPatch kinds across create_selection, create_selections, and non-Eq create_index_key_selection") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1147 ("QueueScheduler defers selection updates and cleans up when disposed before flush") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1194 ("panic create_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1203 ("panic create_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1213 ("panic create_selections rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1225 ("panic create_index_key_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1234 ("panic create_index_key_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1249 ("panic mutating read-only create_selection output aborts") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:2 ("wb: splice_array and apply_reorder helpers") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:19 ("wb: SelectionSpecState duplicate unregister uses physical identity and cleans empty keys") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:62 ("wb: create_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:90 ("wb: create_index_key_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:123 ("wb: force_recompute cleanly resets state and preserves O(1) incremental updates") ok
+Total tests: 27, passed: 27, failed: 0.
+=== wasm-gc ===
+moonrun '--test-args=selection_test.mbt:0-22' ./_build/wasm-gc/debug/test/selection/selection.blackbox_test.wasm --
+moonrun '--test-args=selection_wbtest.mbt:0-5' ./_build/wasm-gc/debug/test/selection/selection.whitebox_test.wasm --
+[fluxionlab/delta] test selection/selection_test.mbt:44 ("spec 1: createMultiMatch using object item as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:98 ("spec 2: create unique selection using object as key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:153 ("spec 3: create unique selection using object as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:197 ("spec 4: create unique selection using primitive value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:235 ("spec 5: create unique selection using object value as key with value not reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:276 ("spec 6: create multiple selection at once") ok
+[fluxionlab/delta] test selection/selection_test.mbt:340 ("spec 7: createMultiMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:395 ("spec 8: createUniqueMatch using index key") ok
+[fluxionlab/delta] test selection/selection_test.mbt:452 ("rxList spec: chained with createSelection, derived RxSet Replace, and to_map_with_eq") ok
+[fluxionlab/delta] test selection/selection_test.mbt:519 ("rxList spec: create_selection + to_map_with_eq + intersection(to_set) allSelected chain") ok
+[fluxionlab/delta] test selection/selection_test.mbt:572 ("R-06: N=100 single and multi selection O(1) local notification, zero-flicker batch, and auto_reset") ok
+[fluxionlab/delta] test selection/selection_test.mbt:770 ("B-01: concurrent batch Single + auto_reset has zero stale true across Splice/SetAt/Clear/ReplaceAll") ok
+[fluxionlab/delta] test selection/selection_test.mbt:918 ("B-02: create_index_key_selection handles out-of-bounds and negative indices safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:990 ("N-02(1): duplicate source elements handle Splice, SetAt, Reorder, and auto_reset safely") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1033 ("all 5 ListPatch kinds across create_selection, create_selections, and non-Eq create_index_key_selection") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1147 ("QueueScheduler defers selection updates and cleans up when disposed before flush") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1194 ("panic create_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1203 ("panic create_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1213 ("panic create_selections rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1225 ("panic create_index_key_selection rejects cross-Runtime RxSet") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1234 ("panic create_index_key_selection rejects read-only RxSet with auto_reset=true") ok
+[fluxionlab/delta] test selection/selection_test.mbt:1249 ("panic mutating read-only create_selection output aborts") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:2 ("wb: splice_array and apply_reorder helpers") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:19 ("wb: SelectionSpecState duplicate unregister uses physical identity and cleans empty keys") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:62 ("wb: create_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:90 ("wb: create_index_key_selection disposes removed indicator atoms immediately without growth") ok
+[fluxionlab/delta] test selection/selection_wbtest.mbt:123 ("wb: force_recompute cleanly resets state and preserves O(1) incremental updates") ok
+Total tests: 27, passed: 27, failed: 0.

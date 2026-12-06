@@ -130,3 +130,65 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `11 分钟`。
 - **下一步**：交由主 agent 派发 `cycle 1` 验收者独立复验 `M-01`。
+
+### c1 · 主 agent（派发 `c=1` 验收者）
+- **核对**：`M-01-S1` 工作者已留下代码检查点 `aad0dd3` 与文档证据提交 `3c70210`（工作树干净，`git diff --name-only e5e7a8e -- src/` 严格仅含 `src/relational/` 9 个文件），验收记录末尾已写明完整「工作者提案」，`M-01` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c1 · 验收者（`cycle 1`，`M-01` 独立验收）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（`cycle 1/5`）
+- **结论**：**接受**——`M-01` 验收通过标为 `已完成`，`R-04` 标为 `已退休`，进度量 `未完成里程碑数(down)` 追加 `2`（`3, 2`），`milestones` 更新为 `1/3`，`risks` 更新为 `4/6`，`current-milestone` 推进至 `M-02`，`cycle` 推进至 `1/5`，`next-step` 推进至 `M-02-S1`。
+- **上一轮预期核对**（核对 `d1` 独立评审写下的 `cycle 1` 三条预期与预计投入）：
+  - **预期 1（完成 `src/relational/` 6 个公开 API、测试与检查点提交，干净克隆 `bash scripts/ci.sh` 三后端全绿、零警告、`.mbti` 零漂移，`src/` 仅含 `src/relational/`，`data0` 零修改）**：**命中**——独立在干净克隆 `/tmp/delta_q06_c1_verify`（检出 `aad0dd3`，经 `git diff --stat aad0dd3..HEAD -- src/` 确认与工作区 `src/` 完全一致）运行 `bash scripts/ci.sh` 六段全绿，`native`/`js`/`wasm-gc` 三后端均 `416/416 passed`、零警告、`.mbti` 零漂移；`git diff --name-only e5e7a8e -- src/` 严格仅含 `src/relational/` 9 个文件；`git -C /Users/camus/Work/axii/data0 diff --stat` 为空；`src/relational/pkg.generated.mbti` 精确导出 6 个公开 API 且无私有类型泄漏，`moon.pkg` 生产依赖仅含 `core`/`patch`/`list`/`map`/`set`（`list_ops` 隔离在 `for "test"`）。
+  - **预期 2（测试覆盖全 5 类 `ListPatch`、动态键迁移、空桶即时销毁、`Reorder` 0 次 `get_key`、重复元素 `to_set`、≥100 项增量计数、`is_clean() == true`，且 `evidence/cycle-1/` 留存 ≥3 组真实变异正负对照证据）**：**命中**——在干净克隆三后端复跑 `moon test -p fluxionlab/delta/relational --target native/js/wasm-gc -v` 均 `29/29 passed`；核实 `evidence/cycle-1/mutation_checks.txt` 含 4 组有效变异（`M1`–`M4`）；验收者另在干净克隆补充第 5 组独立变异（破坏 `group_by` `Reorder` 诱导重排透传）立即被 `relational_test.mbt:259` 拦截（`0 != 1`）、还原后 `29/29 passed`，并运行 5 组独立对抗测试（200 步 `group_by` 随机差分、100 步 `QueueScheduler` 随机差分、150 步 `to_set`/`index_by`/`to_map` 随机差分、派生 `filter` 链式组合与迁移中途销毁、初算/`ReplaceAll` 同胞动态键修改），三后端 `34/34 passed` 且 `RetainedDiagnostics::is_clean() == true`（清理临时克隆完毕）。
+  - **预期 3（`M-01` 标为 `已完成`，`R-04` 标为 `已退休`，`未完成里程碑数(down)` 由 `3` 推进至 `2`）**：**命中**——零阻塞缺陷与验证缺口，已完成状态落盘。
+  - **预计投入核对**：预计工作者 `8–12 分钟` + 验收者 `4–6 分钟`（`0 美元`）；实测工作者约 `11 分钟` + 验收者约 `5 分钟`（`0 美元`），与估算吻合，无需修正 `C = 5`。
+- **本轮预期与预计投入**（同步写入 `delta-relational-selection-acceptance.md`「下一步要达成的结果」）：
+  - 预期 1：工作者在 `src/selection/` 完成全部选区公开 API 与白盒/黑盒契约测试并留下检查点提交，干净克隆复跑 `bash scripts/ci.sh` 三后端全绿、零警告、`.mbti` 零漂移，`src/` 改动仅含 `src/relational/` 与 `src/selection/`（`src/relational/` 相对 `aad0dd3` 无回归改动），`data0` 零修改。
+  - 预期 2：`src/selection/` 逐条通过 `createSelection.spec.ts` 全部 8 条精确 `innerRuns` 用例、`rxList.spec.ts` `chained with createSelection`、$N \ge 100$ $O(1)$ 非相关项 0 重算、并发 `batch`（`B-01`）、越界索引安全（`B-02`）、重复元素、`QueueScheduler` 与 `RetainedDiagnostics::is_clean() == true`，且 `evidence/cycle-2/` 留存 ≥3 组真实变异自查正负对照证据。
+  - 预期 3：`M-02` 验收通过标为 `已完成`，`R-05` 标为 `已退休`，`未完成里程碑数(down)` 由 `2` 推进至 `1`。
+  - 预计投入：工作者 `M-02-S1` 约 `10–14 分钟` + 验收者 `cycle 2` 约 `4–6 分钟`（总计 `1 圈`，费用 `0 美元`）。
+- **做法偏离**：无（亦核对 `d1` 独立评审与 `c1` 工作者均无偏离）。
+- **证据位置**：
+  - 验收记录：`docs/delta-relational-selection/delta-relational-selection-acceptance.md`
+  - 状态头与里程碑/风险更新：`docs/delta-relational-selection/delta-relational-selection.md`
+  - 核验代码检查点：`aad0dd3`（及工作区 `evidence/cycle-1/` 全量证据）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `5 分钟`。
+- **下一步**：交由主 agent 派发新工作者执行 `M-02-S1`（`src/selection/` 高性能选区管理原语全集）。
+
+### c1 -> c2 · 主 agent（处理 `c=1` 验收结论并派发 `M-02-S1` 工作者）
+- **验收结论摘要**：`接受`（3/3 预期命中，0 缺陷，5 组独立对抗差分与边界测试三后端 `34/34 passed` 零残留；`M-01` 标为 `已完成`，`milestones: 1/3`；`R-04` 退休，`risks: 4/6`；`cycle: 1/5`；`progress: 未完成里程碑数(down): 3, 2`；`current-milestone: M-02`；`next-step: M-02-S1`）。
+- **状态核对**：状态头 `next-step: M-02-S1` 与验收记录「下一步要达成的结果」完全一致。
+- **派发对象**：工作者（`M-02-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c2 · 工作者（`M-02-S1`）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（`M-02-S1`）
+- **结论**：完成 `src/selection/` 高性能选区管理原语全集（`SelectionSource[T]`、`create_selection`/`create_single_selection`/`create_multi_selection`、`create_selections`、`create_index_key_selection`/`create_single_index_key_selection`/`create_multi_index_key_selection`）与 `27` 条白盒/黑盒契约测试（完整移植 `createSelection.spec.ts` 8 条精确 `innerRuns` 用例与 `rxList.spec.ts` 联测，并补齐 $N=100$ $O(1)$ / `batch` 零闪烁 / `auto_reset`、`B-01`、`B-02`、`N-02(1)`、`QueueScheduler` 及早失败校验），通过 `bash scripts/ci.sh` 三后端 `443/443 passed` 零警告、`.mbti` 零漂移及 `4` 组真实代码变异正负对照自查，留下代码检查点提交 `18207c1`，已将 `M-02` 标为 `待审` 并在 `delta-relational-selection-acceptance.md` 写入「工作者提案」，交验收者独立复验。
+- **上一轮预期核对**：不适用（工作者不判定自身成果，留由 `c2` 验收者核对 `c1` 验收者写下的 `cycle 2` 预期）。
+- **本轮预期与预计投入**：由 `c2` 验收者复验并写明下一圈预期；工作者建议若 `M-02` 验收通过且退休 `R-05`，进入 `M-03-S1`（预计工作者 `8–12 分钟` + 验收 `4–6 分钟`，费用 `0 美元`）。
+- **做法偏离**：无（实现中在 `MultiChanged` 路径增加连续补丁区间合并，使同 `batch` 往返 `add`+`delete` 严格保持 `+0` 指示器写入与零闪烁，不改变任何跨 `Source` 补丁顺序，完全满足并强化 `D-05`/`D-06` 目标）。
+- **证据位置**：
+  - 代码检查点提交：`18207c1`（仅含 `src/selection/` 6 个文件）
+  - 全量 CI 六段门禁：`docs/delta-relational-selection/evidence/cycle-2/ci_full.txt`
+  - `src/selection/` 三后端详细测试：`docs/delta-relational-selection/evidence/cycle-2/selection_tests.txt`
+  - 4 组真实代码变异自查正负对照：`docs/delta-relational-selection/evidence/cycle-2/mutation_checks.txt`
+  - 目录边界与 `data0` 只读核查：`docs/delta-relational-selection/evidence/cycle-2/boundary_check.txt`
+  - 工作者提案：`docs/delta-relational-selection/delta-relational-selection-acceptance.md`（「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `12 分钟`。
+- **下一步**：交由主 agent 派发 `cycle 2` 验收者独立复验 `M-02`。

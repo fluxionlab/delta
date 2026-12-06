@@ -1,0 +1,64 @@
+=== M1: Break O(1) local notification in reconcile_single (touch unrelated indicators) ===
+[fluxionlab/delta] test selection/selection_test.mbt:98 ("spec 2: create unique selection using object as key") failed: src/selection/selection_test.mbt:127:5-127:33@fluxionlab/delta FAILED: `8 != 6`
+diff:
+-8 +6
+[fluxionlab/delta] test selection/selection_test.mbt:197 ("spec 4: create unique selection using primitive value as key with value not reset") failed: src/selection/selection_test.mbt:218:5-218:33@fluxionlab/delta FAILED: `8 != 6`
+diff:
+-8 +6
+[fluxionlab/delta] test selection/selection_test.mbt:235 ("spec 5: create unique selection using object value as key with value not reset") failed: src/selection/selection_test.mbt:268:5-268:33@fluxionlab/delta FAILED: `9 != 8`
+diff:
+-9 +8
+[fluxionlab/delta] test selection/selection_test.mbt:276 ("spec 6: create multiple selection at once") failed: src/selection/selection_test.mbt:332:5-332:33@fluxionlab/delta FAILED: `8 != 6`
+diff:
+-8 +6
+[fluxionlab/delta] test selection/selection_test.mbt:572 ("R-06: N=100 single and multi selection O(1) local notification, zero-flicker batch, and auto_reset") failed: src/selection/selection_test.mbt:612:5-612:35@fluxionlab/delta FAILED: `200 != 102`
+diff:
+-200 +102
+Total tests: 27, passed: 22, failed: 5.
+M1 exit_code=2 (expected != 0)
+
+=== M2: Re-introduce B-01 bug (set applied_single=None without reconcile_single in auto_reset) ===
+[fluxionlab/delta] test selection/selection_test.mbt:770 ("B-01: concurrent batch Single + auto_reset has zero stale true across Splice/SetAt/Clear/ReplaceAll") failed: src/selection/selection_test.mbt:784:5-784:59@fluxionlab/delta FAILED: `[true, false] != [false, false]`
+diff:
+[-true +false, false]
+Total tests: 27, passed: 26, failed: 1.
+M2 exit_code=2 (expected != 0)
+
+=== M3: Re-introduce B-02 bug (remove s < old_len upper-bound guard in index_key_selection Splice) ===
+PanicError
+    at @moonbitlang/core/array.Array::at[@fluxionlab/delta/core.Atom[Bool]] (/Users/camus/.moon/lib/core/builtin/array.mbt:1062)
+    at @fluxionlab/delta/selection.create_index_key_selection.inner[String].anon(l134) (/Users/camus/Work/fluxionlab/delta/src/selection/index_key_selection.mbt:177)
+    at @fluxionlab/delta/list.RxList::derived[(String, @fluxionlab/delta/core.Atom[Bool]), @fluxionlab/delta/selection.IndexSelectionPatch[String]].anon(l229) (/Users/camus/Work/fluxionlab/delta/src/list/derived.mbt:229)
+    at @fluxionlab/delta/core.Runtime::batch[@fluxionlab/delta/patch.PatchApplyResult] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:320)
+    at @fluxionlab/delta/list.RxList::derived[(String, @fluxionlab/delta/core.Atom[Bool]), @fluxionlab/delta/selection.IndexSelectionPatch[String]].anon(l225) (/Users/camus/Work/fluxionlab/delta/src/list/derived.mbt:229)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.IndexSelectionPatch[String]].anon(l363) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/scope.mbt:43)
+    at @fluxionlab/delta/core.OwnerScope::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/scope.mbt:118)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.IndexSelectionPatch[String]].anon(l362) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::untrack[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:286)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/selection.IndexSelectionPatch[String]].anon(l319) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:362)
+    at @fluxionlab/delta/core.Runtime::run_effect_guarded (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1386)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1676)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1476) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1476)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:303)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /Users/camus/Work/fluxionlab/delta/_build/native/debug/test/selection/selection.blackbox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /Users/camus/Work/fluxionlab/delta/src/selection/selection_test.mbt:918 "B-02: create_index_key_selection handles out-of-bounds and negative indices safely"
+M3 exit_code=255 (expected != 0)
+
+=== M4: Break immediate indicator disposal (omit ind.dispose() in unregister_and_dispose) ===
+[fluxionlab/delta] test selection/selection_wbtest.mbt:19 ("wb: SelectionSpecState duplicate unregister uses physical identity and cleans empty keys") failed: src/selection/selection_wbtest.mbt:39:5-39:34@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test selection/selection_wbtest.mbt:62 ("wb: create_selection disposes removed indicator atoms immediately without growth") failed: src/selection/selection_wbtest.mbt:75:7-75:67@fluxionlab/delta FAILED: `6 != 5`
+diff:
+-6 +5
+Total tests: 27, passed: 25, failed: 2.
+M4 exit_code=2 (expected != 0)
+
+=== Post-restore verification (all 4 mutations reverted) ===
+Total tests: 27, passed: 27, failed: 0.
+RESTORE exit_code=0 (expected == 0)

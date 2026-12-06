@@ -1,13 +1,13 @@
 ```text
 status: 实现中
 design-round: 1/3
-cycle: 0/5
-current-milestone: M-01
-milestones: 0/3
-risks: 3/6
-progress: 未完成里程碑数(down): 3
+cycle: 1/5
+current-milestone: M-02
+milestones: 1/3
+risks: 4/6
+progress: 未完成里程碑数(down): 3, 2
 reentries: 0
-next-step: M-01-S1
+next-step: M-02-S1
 ```
 
 # 设计文档：`delta-relational-selection`（跨集合增量关系算子与高性能选区原语实现）
@@ -141,7 +141,7 @@ next-step: M-01-S1
 | R-01 | `src/relational` 与 `src/selection` 的 `moon.pkg`（含 `for "test"` 跨包导入）、`pub(all) enum SelectionSource[T]` 及 `physical_equal` 在 `RxList`/`Atom` 上是否三后端 `--deny-warn` 零警告 | D-01, D-07 | 立项期义务：d0 干净克隆三后端编译与测试探针已通过（`evidence/d0/d0_experiments.txt`）；已锁定 `pub(all) enum`、`Map([])` 与精简生产导入 | **已退休** |
 | R-02 | `group_by` 动态分组键 `item_scope` 与 `main_effect` 在同 `batch` 删除+改键下的执行顺序，以及空桶 `bucket_scope.dispose()` 即时释放与零残留是否三后端成立 | D-02 | 立项期义务：d0 `d0_probe_r01_r02` 正负对照三后端通过（`evidence/d0/d0_experiments.txt`），确认 `main_effect` 先于 `item_scope` 执行且空桶销毁后 `active_scopes` 即时下降、总销毁 `is_clean() == true` | **已退休** |
 | R-03 | `create_selection` 在 100 项 `RxList` 切换、同 `batch` 连续/往返切换及 `auto_reset` 删除已选项时是否严格满足 $O(1)$ 非相关项 0 重算、0 闪烁与零残留 | D-05 | 立项期义务：d0 `d0_probe_r03` 正负对照三后端通过（`evidence/d0/d0_experiments.txt`），确认 `100 -> 102 -> 104 -> 104 -> 104` 且负向对照（200 != 102）被立即拒绝 | **已退休** |
-| R-04 | `group_by` 完整 5 类 `ListPatch`（含同 `Splice` 删插同键保留桶、中间 `Splice` 严格源序、`Reorder` 诱导重排与 `QueueScheduler` 延迟刷新/中途销毁）及 `index_by`/`to_map`/`to_set` 全边界是否存在遗漏 | D-02, D-03, D-04 | 排入 `M-01`：以白盒/黑盒契约测试 + 3 组真实代码变异自查 + 验收者对抗测试在三后端消除；若发现边界分支缺陷则在 `M-01` 原地修复并补测 | 开放 |
+| R-04 | `group_by` 完整 5 类 `ListPatch`（含同 `Splice` 删插同键保留桶、中间 `Splice` 严格源序、`Reorder` 诱导重排与 `QueueScheduler` 延迟刷新/中途销毁）及 `index_by`/`to_map`/`to_set` 全边界是否存在遗漏 | D-02, D-03, D-04 | 排入 `M-01`：已由 `M-01-S1`（提交 `aad0dd3`）29 条白盒/黑盒测试、4 组真实代码变异自查与 `cycle 1` 验收者干净克隆三后端复验 + 5 组独立对抗差分测试（含 200 步 `group_by`、100 步 `QueueScheduler`、150 步 `to_set`/`index_by`/`to_map`）+ 第 5 组独立变异检验全部通过消除 | **已退休** |
 | R-05 | `create_selection`、`create_selections`、`create_index_key_selection` 在重复元素、并发 `batch`（`source` 与 `selected` 同批变更）、派生只读 `RxSet`、`Reorder`、越界索引与 `QueueScheduler` 下的精确计数与零残留 | D-05, D-06 | 排入 `M-02`：逐条移植 `createSelection.spec.ts` 全部 8 条用例 + 100 项 $O(1)$ 压测 + 并发 `batch` 专项 + 3 组变异自查消除；若发现调度竞态则在 `M-02` 修复 | 开放 |
 | R-06 | `rxList.spec.ts` 与 `createSelection.spec.ts` 全量规格条目、跨包组合链路（`map_with_index -> to_map_with_eq`、`create_selection -> to_map_with_eq` + `intersection(to_set)`）与随机多步差分模型一致性 | D-01..D-06 | 排入 `M-03`：建立逐条规格对照表 + ≥100 步确定性随机差分模糊测试 + 三后端全量 CI 核验消除 | 开放 |
 
@@ -180,7 +180,7 @@ next-step: M-01-S1
 ## 6. 圈计划
 
 ### M-01（竖切片）：`src/relational/` 跨集合增量关系算子全集
-- **状态**：`待审`
+- **状态**：`已完成`
 - **可观察结果**：建成 `fluxionlab/delta/relational` 包，完整交付 `group_by`、`index_by`/`index_by_with_eq`、`to_map`/`to_map_with_eq`、`to_set` 与白盒/黑盒契约测试，在三后端通过 `bash scripts/ci.sh` 且全部增量计数、空桶销毁、重复计数与零残留断言全绿。
 - **覆盖的 Task 要求**：核心目标 1、`R-01`、`R-02`、`R-03`、`R-07`（关系算子部分）、`R-08`。
 - **前置里程碑**：无（首个竖切片里程碑）。
@@ -198,7 +198,7 @@ next-step: M-01-S1
   - **`M-01-S1`**：实现 `src/relational/`（`moon.pkg`、`helpers.mbt`、`group_by.mbt`、`index_by.mbt`、`to_map.mbt`、`to_set.mbt`、`relational_wbtest.mbt`、`relational_test.mbt`、`pkg.generated.mbti`），完成 `moon info && moon fmt`、≥3 组变异自查、`bash scripts/ci.sh` 全绿并提交检查点。
 
 ### M-02：`src/selection/` 高性能选区管理原语全集
-- **状态**：`开放`
+- **状态**：`待审`
 - **可观察结果**：建成 `fluxionlab/delta/selection` 包，完整交付 `SelectionSource[T]`、`create_selection`/`create_single_selection`/`create_multi_selection`、`create_selections`、`create_index_key_selection`/`create_single_index_key_selection`/`create_multi_index_key_selection` 与白盒/黑盒契约测试，逐条通过 `createSelection.spec.ts` 全部 8 条用例及 100 项 $O(1)$ / `auto_reset` / 并发 `batch` / 零残留断言。
 - **覆盖的 Task 要求**：核心目标 2、`R-04`、`R-05`、`R-06`、`R-07`（选区部分）、`R-08`。
 - **前置里程碑**：`M-01`。
