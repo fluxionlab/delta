@@ -191,6 +191,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
             assert_false(slot.wave_done)
             assert_eq(slot.dirty_in_degree, 0)
             assert_eq(slot.wave_children.length(), 0)
+            assert_false(slot.evaluating)
+            assert_false(slot.pending_rerun)
             if slot.scheduler is None {
               assert_true(slot.state == Clean)
               assert_false(slot.scheduled)
@@ -267,6 +269,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(slot.wave_children.length(), 0)
       assert_false(slot.scheduled)
       assert_eq(slot.scheduled_epoch, 0)
+      assert_false(slot.evaluating)
+      assert_false(slot.pending_rerun)
     }
   }
   assert_eq(snap.active_atoms, live_atoms)
@@ -295,9 +299,13 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_false(slot.disposing)
       assert_false(slot.pending_dispose)
       assert_true(slot.on_notify is Some(_))
-      if !rt.flushing && slot.scheduler is None {
-        assert_false(slot.dirty)
-        assert_false(slot.scheduled)
+      if !rt.flushing {
+        assert_false(slot.running)
+        assert_false(slot.pending_rerun)
+        if slot.scheduler is None {
+          assert_false(slot.dirty)
+          assert_false(slot.scheduled)
+        }
       }
       // Structural single-ownership invariant (symmetric to DEF-05): an
       // Effect's internal eval_scope must NEVER be attached as a child of any
@@ -350,6 +358,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(slot.creation_seq, 0)
       assert_false(slot.pending_dispose)
       assert_eq(slot.last_eval_seq, 0)
+      assert_false(slot.running)
+      assert_false(slot.pending_rerun)
     }
   }
   assert_eq(snap.active_effects, live_effects)
@@ -2522,6 +2532,579 @@ test "wb: DEF-07 path 5 - on-demand pull upstream Computed cleanup never leaks i
   flag.dispose()
   x.dispose()
   unrelated.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+/// External queue scheduler WITHOUT any re-entry guard in `drain()` (used to
+/// verify `Runtime` protects against arbitrary unguarded external schedulers).
+priv struct WbUnguardedQueueScheduler {
+  tasks : Array[() -> Unit]
+}
+
+///|
+fn WbUnguardedQueueScheduler::new() -> WbUnguardedQueueScheduler {
+  { tasks: [], }
+}
+
+///|
+impl Scheduler for WbUnguardedQueueScheduler with fn schedule(self, task) {
+  self.tasks.push(task)
+}
+
+///|
+fn WbUnguardedQueueScheduler::drain(self : WbUnguardedQueueScheduler) -> Unit {
+  while self.tasks.length() > 0 {
+    let batch = self.tasks.copy()
+    self.tasks.clear()
+    for i = 0; i < batch.length(); i = i + 1 {
+      batch[i]()
+    }
+  }
+}
+
+///|
+/// External scheduler that buffers initial tasks until `drain()` is called,
+/// and while draining executes any re-entrant `schedule(task)` IMMEDIATELY
+/// synchronously inside `schedule()` without any re-entry guard.
+priv struct WbReentrantImmediateScheduler {
+  tasks : Array[() -> Unit]
+  mut draining : Bool
+}
+
+///|
+fn WbReentrantImmediateScheduler::new() -> WbReentrantImmediateScheduler {
+  { tasks: [], draining: false, }
+}
+
+///|
+impl Scheduler for WbReentrantImmediateScheduler with fn schedule(self, task) {
+  if self.draining {
+    task()
+  } else {
+    self.tasks.push(task)
+  }
+}
+
+///|
+fn WbReentrantImmediateScheduler::drain(
+  self : WbReentrantImmediateScheduler,
+) -> Unit {
+  self.draining = true
+  defer {
+    self.draining = false
+  }
+  while self.tasks.length() > 0 {
+    let batch = self.tasks.copy()
+    self.tasks.clear()
+    for i = 0; i < batch.length(); i = i + 1 {
+      batch[i]()
+    }
+  }
+}
+
+///|
+test "wb: DEF-08-A - sync Computed on_cleanup self.try_get raises CyclicDependency without double-eval or eval_scope leak" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let u_src = Atom::new(rt, 100)
+  // Unrelated acyclic Computed updated in the same wave must still be readable
+  let u = Computed::new(rt, fn() { u_src.get() * 2 })
+  let c_ref : Ref[Computed[Int32]?] = Ref(None)
+  let c_runs = Ref(0)
+  let caught_cycle : Array[SignalId] = []
+  let peeked_in_cleanup = Ref(0)
+  let unrelated_in_cleanup = Ref(0)
+
+  let c = Computed::new(rt, fn() {
+    c_runs.val += 1
+    let v = a.get()
+    rt.on_cleanup(fn() {
+      match c_ref.val {
+        Some(comp) => {
+          peeked_in_cleanup.val = comp.peek()
+          unrelated_in_cleanup.val = u.get()
+          ignore(comp.try_get()) catch {
+            CoreError::CyclicDependency(cyc_id) => caught_cycle.push(cyc_id)
+          }
+        }
+        None => ()
+      }
+    })
+    v * 10
+  })
+  c_ref.val = Some(c)
+  assert_eq(c.get(), 10)
+  assert_eq(c_runs.val, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Mutate both `a` and unrelated `u_src` in one batch
+  rt.batch(fn() {
+    a.set(2)
+    u_src.set(150)
+  })
+  assert_eq(caught_cycle, [c.id()])
+  assert_eq(peeked_in_cleanup.val, 10)
+  assert_eq(unrelated_in_cleanup.val, 300)
+  assert_eq(c.get(), 20)
+  assert_eq(c_runs.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  c.dispose()
+  u.dispose()
+  a.dispose()
+  u_src.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-B - sync Computed on_cleanup reading downstream Computed raises CyclicDependency without double-eval or leak" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let d_ref : Ref[Computed[Int32]?] = Ref(None)
+  let e_ref : Ref[Computed[Int32]?] = Ref(None)
+  let c_runs = Ref(0)
+  let d_runs = Ref(0)
+  let e_runs = Ref(0)
+  let caught_direct : Array[SignalId] = []
+  let caught_transitive : Array[SignalId] = []
+
+  let c = Computed::new(rt, fn() {
+    c_runs.val += 1
+    let v = a.get()
+    rt.on_cleanup(fn() {
+      match d_ref.val {
+        Some(d_comp) =>
+          ignore(d_comp.try_get()) catch {
+            CoreError::CyclicDependency(cyc_id) => caught_direct.push(cyc_id)
+          }
+        None => ()
+      }
+      match e_ref.val {
+        Some(e_comp) =>
+          ignore(e_comp.try_get()) catch {
+            CoreError::CyclicDependency(cyc_id) =>
+              caught_transitive.push(cyc_id)
+          }
+        None => ()
+      }
+    })
+    v * 10
+  })
+  let d = Computed::new(rt, fn() {
+    d_runs.val += 1
+    c.get() + 1
+  })
+  let e = Computed::new(rt, fn() {
+    e_runs.val += 1
+    d.get() + 1
+  })
+  d_ref.val = Some(d)
+  e_ref.val = Some(e)
+  assert_eq(c.get(), 10)
+  assert_eq(d.get(), 11)
+  assert_eq(e.get(), 12)
+  assert_diagnostics_consistent(rt)
+
+  a.set(2)
+  assert_eq(caught_direct, [c.id()])
+  assert_eq(caught_transitive, [c.id()])
+  assert_eq(c.get(), 20)
+  assert_eq(d.get(), 21)
+  assert_eq(e.get(), 22)
+  assert_eq(c_runs.val, 2)
+  assert_eq(d_runs.val, 2)
+  assert_eq(e_runs.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  e.dispose()
+  d.dispose()
+  c.dispose()
+  a.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-C - QueueScheduler Computed on_cleanup mutating upstream + q.flush() never leaks eval_scope" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let q = QueueScheduler::new()
+  let c_runs = Ref(0)
+
+  let c = Computed::new_with_options(rt, eq=fn(x, y) { x == y }, scheduler=q, fn(
+    ctx,
+  ) {
+    c_runs.val += 1
+    let v = a.get()
+    ctx.on_cleanup(fn() {
+      if a.peek() == 2 {
+        a.set(3)
+        q.flush()
+      }
+    })
+    v * 10
+  })
+  assert_eq(c.peek(), 10)
+  assert_eq(c_runs.val, 1)
+
+  a.set(2)
+  q.flush()
+  assert_eq(c.peek(), 30)
+  assert_eq(c_runs.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  c.dispose()
+  a.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-D - QueueScheduler autorun on_cleanup mutating upstream + q.flush() never leaks eval_scope" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let q = QueueScheduler::new()
+  let seen : Array[Int32] = []
+
+  let h = autorun_with_options(rt, scheduler=q, fn(ctx) {
+    let v = a.get()
+    seen.push(v)
+    ctx.on_cleanup(fn() {
+      if a.peek() == 2 {
+        a.set(3)
+        q.flush()
+      }
+    })
+  })
+  assert_eq(seen, [1])
+
+  a.set(2)
+  q.flush()
+  assert_eq(seen, [1, 3])
+  assert_diagnostics_consistent(rt)
+
+  h.dispose()
+  a.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-E - QueueScheduler autorun body mutating upstream + q.flush() never clobbers deps or eval_scope" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 100)
+  let q = QueueScheduler::new()
+  let last = Ref(0)
+
+  let h = autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    let v = a.get()
+    if v == 2 {
+      last.val = v
+      a.set(3)
+      q.flush()
+    } else if v == 3 {
+      last.val = v + b.get()
+    } else {
+      last.val = v
+    }
+  })
+  assert_eq(last.val, 1)
+
+  a.set(2)
+  q.flush()
+  assert_eq(last.val, 103)
+  assert_diagnostics_consistent(rt)
+
+  // Dependency on `b` from the `a == 3` branch must NOT have been clobbered
+  b.set(200)
+  q.flush()
+  assert_eq(last.val, 203)
+  assert_diagnostics_consistent(rt)
+
+  h.dispose()
+  a.dispose()
+  b.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-F - QueueScheduler Computed getter mutating upstream + q.flush() never clobbers value or deps" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 100)
+  let q = QueueScheduler::new()
+
+  let c = Computed::new_with_options(rt, eq=fn(x, y) { x == y }, scheduler=q, fn(
+    _ctx,
+  ) {
+    let v = a.get()
+    if v == 2 {
+      a.set(3)
+      q.flush()
+      v
+    } else if v == 3 {
+      v + b.get()
+    } else {
+      v
+    }
+  })
+  let downstream = Computed::new(rt, fn() { c.get() + 1 })
+  assert_eq(c.peek(), 1)
+  assert_eq(downstream.get(), 2)
+
+  a.set(2)
+  q.flush()
+  assert_eq(c.peek(), 103)
+  assert_eq(downstream.get(), 104)
+  assert_diagnostics_consistent(rt)
+
+  b.set(200)
+  q.flush()
+  assert_eq(c.peek(), 203)
+  assert_eq(downstream.get(), 204)
+  assert_diagnostics_consistent(rt)
+
+  downstream.dispose()
+  c.dispose()
+  a.dispose()
+  b.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-G - unguarded external Scheduler re-entering Computed in on_cleanup and getter" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 100)
+  let ext_q = WbUnguardedQueueScheduler::new()
+  let active_depth = Ref(0)
+  let max_depth = Ref(0)
+
+  // 1. Unguarded external queue scheduler re-entering Computed during on_cleanup & getter
+  let c1 = Computed::new_with_options(
+    rt,
+    eq=fn(x, y) { x == y },
+    scheduler=ext_q,
+    fn(ctx) {
+      active_depth.val += 1
+      if active_depth.val > max_depth.val {
+        max_depth.val = active_depth.val
+      }
+      defer {
+        active_depth.val -= 1
+      }
+      let v = a.get()
+      ctx.on_cleanup(fn() {
+        if a.peek() == 2 {
+          a.set(3)
+          ext_q.drain()
+        }
+      })
+      if v == 3 {
+        a.set(4)
+        ext_q.drain()
+        v
+      } else if v == 4 {
+        v + b.get()
+      } else {
+        v
+      }
+    },
+  )
+  let d1 = Computed::new(rt, fn() { c1.get() + 1 })
+  assert_eq(c1.peek(), 1)
+  assert_eq(d1.get(), 2)
+
+  a.set(2)
+  ext_q.drain()
+  assert_eq(max_depth.val, 1)
+  assert_eq(c1.peek(), 104)
+  assert_eq(d1.get(), 105)
+  assert_diagnostics_consistent(rt)
+
+  b.set(200)
+  ext_q.drain()
+  assert_eq(c1.peek(), 204)
+  assert_eq(d1.get(), 205)
+  assert_diagnostics_consistent(rt)
+
+  // 2. Re-entrant immediate external scheduler synchronously invoking task() inside schedule()
+  let x = Atom::new(rt, 1)
+  let y = Atom::new(rt, 50)
+  let imm = WbReentrantImmediateScheduler::new()
+  let imm_depth = Ref(0)
+  let imm_max_depth = Ref(0)
+  let c2 = Computed::new_with_options(
+    rt,
+    eq=fn(p, q) { p == q },
+    scheduler=imm,
+    fn(ctx) {
+      imm_depth.val += 1
+      if imm_depth.val > imm_max_depth.val {
+        imm_max_depth.val = imm_depth.val
+      }
+      defer {
+        imm_depth.val -= 1
+      }
+      let v = x.get()
+      ctx.on_cleanup(fn() { if x.peek() == 2 { x.set(3) } })
+      if v == 3 {
+        x.set(4)
+        v
+      } else if v == 4 {
+        v + y.get()
+      } else {
+        v
+      }
+    },
+  )
+  x.set(2)
+  imm.drain()
+  assert_eq(imm_max_depth.val, 1)
+  assert_eq(c2.peek(), 54)
+  assert_diagnostics_consistent(rt)
+
+  y.set(60)
+  imm.drain()
+  assert_eq(c2.peek(), 64)
+  assert_diagnostics_consistent(rt)
+
+  d1.dispose()
+  c1.dispose()
+  c2.dispose()
+  a.dispose()
+  b.dispose()
+  x.dispose()
+  y.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: DEF-08-H - unguarded external Scheduler re-entering autorun, once, and manual_effect" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 100)
+  let ext_q = WbUnguardedQueueScheduler::new()
+  let depth = Ref(0)
+  let max_depth = Ref(0)
+  let last = Ref(0)
+
+  // 1. autorun re-entered in both on_cleanup and body via unguarded queue
+  let h1 = autorun_with_options(rt, scheduler=ext_q, fn(ctx) {
+    depth.val += 1
+    if depth.val > max_depth.val {
+      max_depth.val = depth.val
+    }
+    defer {
+      depth.val -= 1
+    }
+    let v = a.get()
+    ctx.on_cleanup(fn() {
+      if a.peek() == 2 {
+        a.set(3)
+        ext_q.drain()
+      }
+    })
+    if v == 3 {
+      last.val = v
+      a.set(4)
+      ext_q.drain()
+    } else if v == 4 {
+      last.val = v + b.get()
+    } else {
+      last.val = v
+    }
+  })
+  assert_eq(last.val, 1)
+
+  a.set(2)
+  ext_q.drain()
+  assert_eq(max_depth.val, 1)
+  assert_eq(last.val, 104)
+  assert_diagnostics_consistent(rt)
+
+  b.set(200)
+  ext_q.drain()
+  assert_eq(last.val, 204)
+  assert_diagnostics_consistent(rt)
+
+  // 2. once with re-entrant immediate scheduler: first re-enters (returns false -> true),
+  //    and second self-disposes on returning true even if it mutated upstream
+  let x1 = Atom::new(rt, 1)
+  let x2 = Atom::new(rt, 1)
+  let imm = WbReentrantImmediateScheduler::new()
+  let once_runs_1 = Ref(0)
+  let o1 = once_with_options(rt, scheduler=imm, fn(_ctx) {
+    once_runs_1.val += 1
+    let v = x1.get()
+    if v == 2 {
+      x1.set(3)
+      false
+    } else {
+      v >= 3
+    }
+  })
+  let once_runs_2 = Ref(0)
+  let o2 = once_with_options(rt, scheduler=imm, fn(_ctx) {
+    once_runs_2.val += 1
+    let v = x2.get()
+    if v == 2 {
+      x2.set(3)
+      true
+    } else {
+      false
+    }
+  })
+  x1.set(2)
+  x2.set(2)
+  imm.drain()
+  assert_false(o1.is_alive())
+  assert_false(o2.is_alive())
+  assert_eq(once_runs_1.val, 3)
+  assert_eq(once_runs_2.val, 2)
+  assert_diagnostics_consistent(rt)
+
+  // 3. create_manual_effect with unguarded external scheduler re-entry
+  let m_sig = Atom::new(rt, 1)
+  let m_depth = Ref(0)
+  let m_max_depth = Ref(0)
+  let m_seen : Array[Int32] = []
+  let m_eff = rt.create_manual_effect(scheduler=ext_q, fn() {
+    m_depth.val += 1
+    if m_depth.val > m_max_depth.val {
+      m_max_depth.val = m_depth.val
+    }
+    defer {
+      m_depth.val -= 1
+    }
+    let v = m_sig.peek()
+    m_seen.push(v)
+    if v == 2 {
+      m_sig.set(3)
+      ext_q.drain()
+    }
+  })
+  rt.manual_track(m_eff, m_sig.id().unwrap())
+  m_sig.set(2)
+  ext_q.drain()
+  assert_eq(m_max_depth.val, 1)
+  assert_eq(m_seen, [2, 3])
+  assert_diagnostics_consistent(rt)
+
+  rt.dispose_effect(m_eff)
+  h1.dispose()
+  a.dispose()
+  b.dispose()
+  x1.dispose()
+  x2.dispose()
+  m_sig.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }

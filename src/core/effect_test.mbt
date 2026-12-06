@@ -939,3 +939,87 @@ test "cross-context isolation across flush, nested error batch, dispose, and sch
   d.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "QueueScheduler::flush re-entrant call and clear() generation skip" {
+  let rt = @core.Runtime::new()
+  let a = @core.Atom::new(rt, 1)
+  let b = @core.Atom::new(rt, 10)
+  let q = @core.QueueScheduler::new()
+  let log : Array[String] = []
+  let active_depth = Ref(0)
+  let max_depth = Ref(0)
+
+  // Re-entrant flush from autorun body + clear() skipping stale sibling task
+  let h1 = @core.autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    active_depth.val += 1
+    if active_depth.val > max_depth.val {
+      max_depth.val = active_depth.val
+    }
+    defer {
+      active_depth.val -= 1
+    }
+    let v = a.get()
+    log.push("h1:\{v}")
+    if v == 2 {
+      q.clear()
+      a.set(3)
+      q.flush()
+    }
+  })
+  let h2 = @core.autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    let v = b.get()
+    log.push("h2:\{v}")
+  })
+  assert_eq(log, ["h1:1", "h2:10"])
+
+  // Batch dirties both h1 and h2; h1 runs first, clears h2's queued task from
+  // the old generation, mutates `a` to 3, and calls re-entrant q.flush().
+  @core.batch(rt, fn() {
+    a.set(2)
+    b.set(20)
+  })
+  q.flush()
+  // Re-entrant q.flush() must not nest h1 execution; h2 from cleared generation
+  // was skipped, while newly enqueued h1:3 ran sequentially afterward.
+  assert_eq(max_depth.val, 1)
+  assert_eq(log, ["h1:1", "h2:10", "h1:2", "h1:3"])
+
+  // Subsequent mutation to b re-enqueues h2 cleanly under the new epoch
+  b.set(30)
+  q.flush()
+  assert_eq(log, ["h1:1", "h2:10", "h1:2", "h1:3", "h2:30"])
+
+  // Cross-node re-entrant q.flush() must also be a no-op so h2 never nests inside h1
+  let cross_log : Array[String] = []
+  let c1 = @core.Atom::new(rt, 1)
+  let c2 = @core.Atom::new(rt, 10)
+  let h3 = @core.autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    let v = c1.get()
+    if v == 2 {
+      cross_log.push("h3:start")
+      c2.set(20)
+      q.flush()
+      cross_log.push("h3:end")
+    }
+  })
+  let h4 = @core.autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    let v = c2.get()
+    if v == 20 {
+      cross_log.push("h4:20")
+    }
+  })
+  c1.set(2)
+  q.flush()
+  assert_eq(cross_log, ["h3:start", "h3:end", "h4:20"])
+
+  h3.dispose()
+  h4.dispose()
+  c1.dispose()
+  c2.dispose()
+  h1.dispose()
+  h2.dispose()
+  a.dispose()
+  b.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

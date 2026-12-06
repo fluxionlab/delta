@@ -1604,3 +1604,22 @@ test "OwnerScope dispose never resurrects Computed when cleanups mutate external
   ext.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "panic computed on_cleanup calling self.get() aborts on cycle" {
+  let rt = @core.Runtime::new()
+  let a = @core.Atom::new(rt, 1)
+  let c_ref : Ref[@core.Computed[Int32]?] = Ref(None)
+  let c = @core.Computed::new(rt, fn() {
+    let v = a.get()
+    rt.on_cleanup(fn() {
+      match c_ref.val {
+        Some(comp) => ignore(comp.get())
+        None => ()
+      }
+    })
+    v * 10
+  })
+  c_ref.val = Some(c)
+  a.set(2)
+}

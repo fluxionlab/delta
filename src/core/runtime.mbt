@@ -52,6 +52,8 @@ priv struct SignalSlot {
   mut scheduled_epoch : Int32
   mut last_notify_seq : Int32
   mut last_eval_seq : Int32
+  mut evaluating : Bool
+  mut pending_rerun : Bool
 }
 
 ///|
@@ -81,6 +83,8 @@ priv struct EffectSlot {
   mut creation_seq : Int32
   mut pending_dispose : Bool
   mut last_eval_seq : Int32
+  mut running : Bool
+  mut pending_rerun : Bool
 }
 
 ///|
@@ -656,6 +660,8 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
       slot.scheduled_epoch = 0
       slot.last_notify_seq = 0
       slot.last_eval_seq = 0
+      slot.evaluating = false
+      slot.pending_rerun = false
       { index: idx, gen: slot.gen, }
     }
     None => {
@@ -681,6 +687,8 @@ fn Runtime::alloc_signal(self : Runtime, kind : SignalKind) -> SignalId {
         scheduled_epoch: 0,
         last_notify_seq: 0,
         last_eval_seq: 0,
+        evaluating: false,
+        pending_rerun: false,
       })
       { index: idx, gen, }
     }
@@ -748,6 +756,8 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   slot.scheduled_epoch = 0
   slot.last_notify_seq = 0
   slot.last_eval_seq = 0
+  slot.evaluating = false
+  slot.pending_rerun = false
   match old_kind {
     Atom => self.active_atoms -= 1
     Computed => self.active_computeds -= 1
@@ -1034,6 +1044,10 @@ fn[T] Runtime::eval_computed_initial(
   let owner = self.signals[id.index].owner
   let eval_scope = self.alloc_eval_scope(sub_id, owner)
   self.signals[id.index].eval_scope = Some(eval_scope)
+  self.signals[id.index].evaluating = true
+  defer (if self.is_signal_alive(id) {
+    self.signals[id.index].evaluating = false
+  })
   self.signals[id.index].last_eval_seq = self.tx_seq
   let new_deps : Array[SignalId] = []
   self.eval_stack.push(id)
@@ -1053,11 +1067,25 @@ fn[T] Runtime::eval_computed_initial(
 /// scope (LIFO `on_cleanup` + child scopes/signals/effects), allocating a fresh
 /// evaluation scope, re-tracking dependencies, and pruning stale edges.
 /// Returns `true` iff the computed remained alive and its value changed.
+///
+/// Marks `slot.evaluating = true` and pushes `id` onto `eval_stack` BEFORE
+/// disposing `old_eval_scope` so cleanup-phase self-reads, downstream pulls,
+/// or unguarded external scheduler callbacks can never re-enter `eval_computed`
+/// or overwrite/leak `eval_scope`.
 fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
   if !self.is_signal_active(id) {
     return false
   }
   let slot = self.signals[id.index]
+  if slot.evaluating {
+    return false
+  }
+  slot.evaluating = true
+  defer (if self.is_signal_alive(id) {
+    self.signals[id.index].evaluating = false
+  })
+  self.eval_stack.push(id)
+  defer ignore(self.eval_stack.pop())
   let old_eval_scope = slot.eval_scope
   slot.eval_scope = None
   match old_eval_scope {
@@ -1068,10 +1096,12 @@ fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
   if !self.is_signal_active(id) {
     return false
   }
-  // If a scheduled computed's on_cleanup mutated its own upstream, the
-  // immediately following eval_fn() already reads the latest upstream values.
+  // If a scheduled computed's on_cleanup mutated its own upstream (or
+  // triggered a re-entrant scheduler callback), the immediately following
+  // eval_fn() already reads the latest upstream values.
   if slot.scheduler is Some(_) {
     slot.state = Clean
+    slot.pending_rerun = false
   }
   let eval_fn = match slot.eval_fn {
     Some(f) => f
@@ -1082,8 +1112,6 @@ fn Runtime::eval_computed(self : Runtime, id : SignalId) -> Bool {
   slot.eval_scope = Some(new_eval_scope)
   slot.last_eval_seq = self.tx_seq
   let new_deps : Array[SignalId] = []
-  self.eval_stack.push(id)
-  defer ignore(self.eval_stack.pop())
   self.scope_stack.push({ scope: Some(new_eval_scope), paused: 0, })
   defer ignore(self.scope_stack.pop())
   self.tracking_stack.push(Active(sub_id, Some(new_deps)))
@@ -1229,7 +1257,7 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
     return
   }
   let slot = self.signals[id.index]
-  if slot.wave_done {
+  if slot.wave_done || slot.evaluating {
     return
   }
   let changed = if slot.state == Dirty { self.eval_computed(id) } else { false }
@@ -1262,9 +1290,9 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
 
 ///|
 /// Executes a scheduled `Computed` when its custom `Scheduler` flushes.
-/// Safely skips if disposed or already clean; clears `state` BEFORE evaluation
-/// so upstream mutations during evaluation that re-dirty this node are never
-/// lost.
+/// Safely skips if disposed or already clean; guards against same-node
+/// re-entry (even from an unguarded external `Scheduler`) by recording
+/// `pending_rerun` and converging sequentially once the outer frame exits.
 fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
   self.with_isolated_context(fn() {
     if !self.is_signal_active(id) {
@@ -1272,22 +1300,73 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
     }
     let slot = self.signals[id.index]
     slot.scheduled = false
+    if slot.evaluating {
+      if slot.state != Clean {
+        slot.pending_rerun = true
+      }
+      return
+    }
     if slot.state == Clean {
       return
     }
-    slot.state = Clean
-    let changed = self.eval_computed(id)
-    if self.is_signal_active(id) && changed && slot.subscribers.length() > 0 {
+    let mut any_changed = false
+    let mut iters : Int32 = 0
+    while self.is_signal_active(id) {
+      let cur = self.signals[id.index]
+      if iters == 0 {
+        if cur.state == Clean {
+          break
+        }
+      } else if !cur.pending_rerun {
+        break
+      }
+      iters += 1
+      if iters > MAX_FLUSH_WAVES {
+        cur.state = Clean
+        cur.pending_rerun = false
+        abort("Computed exceeded maximum re-entrant evaluation limit")
+      }
+      cur.state = Clean
+      cur.pending_rerun = false
+      let changed = self.eval_computed(id)
+      if changed {
+        any_changed = true
+      }
+    }
+    if any_changed &&
+      self.is_signal_active(id) &&
+      self.signals[id.index].subscribers.length() > 0 {
       self.notify_signal(id)
     }
   })
 }
 
 ///|
+/// Executes an effect callback under single-frame re-entry protection so no
+/// `Effect` can concurrently/nestedly enter two active execution frames or
+/// overwrite its single-owner `eval_scope`.
+fn Runtime::run_effect_guarded(
+  self : Runtime,
+  id : EffectId,
+  cb : () -> Unit,
+) -> Unit {
+  if !self.is_effect_active(id) {
+    return
+  }
+  let slot = self.effects[id.index]
+  if slot.running {
+    return
+  }
+  slot.running = true
+  defer (if self.is_effect_alive(id) { self.effects[id.index].running = false })
+  cb()
+}
+
+///|
 /// Executes a custom-scheduled `Effect` when its `Scheduler` flushes.
-/// Safely skips if disposed or already clean; clears `dirty` BEFORE invoking
-/// `on_notify` so upstream mutations during evaluation that re-dirty this
-/// effect are never lost.
+/// Safely skips if disposed or already clean; guards against same-node
+/// re-entry (even from an unguarded external `Scheduler`) by recording
+/// `pending_rerun` and converging sequentially once the outer frame exits.
 fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
   self.with_isolated_context(fn() {
     if !self.is_effect_active(id) {
@@ -1295,13 +1374,37 @@ fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
     }
     let slot = self.effects[id.index]
     slot.scheduled = false
+    if slot.running {
+      if slot.dirty {
+        slot.pending_rerun = true
+      }
+      return
+    }
     if !slot.dirty {
       return
     }
-    slot.dirty = false
-    match slot.on_notify {
-      Some(cb) => cb()
-      None => ()
+    let mut iters : Int32 = 0
+    while self.is_effect_active(id) {
+      let cur = self.effects[id.index]
+      if iters == 0 {
+        if !cur.dirty {
+          break
+        }
+      } else if !cur.pending_rerun {
+        break
+      }
+      iters += 1
+      if iters > MAX_FLUSH_WAVES {
+        cur.dirty = false
+        cur.pending_rerun = false
+        abort("Effect exceeded maximum re-entrant execution limit")
+      }
+      cur.dirty = false
+      cur.pending_rerun = false
+      match cur.on_notify {
+        Some(cb) => self.run_effect_guarded(id, cb)
+        None => break
+      }
     }
   })
 }
@@ -1545,7 +1648,7 @@ fn Runtime::flush_isolated(self : Runtime) -> Unit {
         None => {
           slot.dirty = false
           match slot.on_notify {
-            Some(cb) => cb()
+            Some(cb) => self.run_effect_guarded(eid, cb)
             None => ()
           }
         }
@@ -1582,6 +1685,8 @@ fn Runtime::alloc_effect(
       slot.creation_seq = seq
       slot.pending_dispose = false
       slot.last_eval_seq = eval_seq
+      slot.running = false
+      slot.pending_rerun = false
       { index: idx, gen: slot.gen, }
     }
     None => {
@@ -1602,6 +1707,8 @@ fn Runtime::alloc_effect(
         creation_seq: seq,
         pending_dispose: false,
         last_eval_seq: eval_seq,
+        running: false,
+        pending_rerun: false,
       })
       { index: idx, gen, }
     }
@@ -1640,10 +1747,12 @@ fn Runtime::run_tracked_effect(
   if !self.is_effect_active(id) {
     return
   }
-  // If a scheduled effect's on_cleanup mutated its own upstream, the
-  // immediately following body() already reads the latest upstream values.
+  // If a scheduled effect's on_cleanup mutated its own upstream (or triggered
+  // a re-entrant scheduler callback), the immediately following body() already
+  // reads the latest upstream values.
   if slot.scheduler is Some(_) {
     slot.dirty = false
+    slot.pending_rerun = false
   }
   let sub_id = SubscriberId::from_effect(id)
   let new_eval_scope = self.alloc_eval_scope(sub_id, slot.owner)
@@ -1744,6 +1853,8 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
   slot.creation_seq = 0
   slot.pending_dispose = false
   slot.last_eval_seq = 0
+  slot.running = false
+  slot.pending_rerun = false
   self.active_effects -= 1
   match slot.owner {
     Some(scope_id) => {

@@ -54,7 +54,7 @@ pub fn autorun_with_options(
     false
   }
   rt.effects[id.index].on_notify = Some(fn() { rt.run_tracked_effect(id, body) })
-  rt.run_tracked_effect(id, body)
+  rt.run_effect_guarded(id, fn() { rt.run_tracked_effect(id, body) })
   { rt, id, }
 }
 
@@ -80,7 +80,7 @@ pub fn once_with_options(
 ) -> EffectHandle {
   let id = rt.alloc_effect(scheduler, None)
   rt.effects[id.index].on_notify = Some(fn() { rt.run_tracked_effect(id, f) })
-  rt.run_tracked_effect(id, f)
+  rt.run_effect_guarded(id, fn() { rt.run_tracked_effect(id, f) })
   { rt, id, }
 }
 
