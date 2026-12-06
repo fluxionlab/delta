@@ -1,0 +1,278 @@
+=== Mutation 1: map Splice pseudo-incremental FallbackFullRecompute (exit=2) ===
+[fluxionlab/delta] test list_ops/map_test.mbt:14 ("map covers all 5 ListPatch variants with exact invocation counts and read-only output") failed: src/list_ops/map_test.mbt:33:3-33:25@fluxionlab/delta FAILED: `5 != 3`
+diff:
+-5 +3
+[fluxionlab/delta] test list_ops/map_test.mbt:77 ("map and map_with_index 100-item O(|Delta|) incremental call counts") failed: src/list_ops/map_test.mbt:109:3-109:27@fluxionlab/delta FAILED: `201 != 101`
+diff:
+-201 +101
+[fluxionlab/delta] test list_ops/map_test.mbt:148 ("map skip_item_effect=true skips external dependency tracking, runs before_patch and cleanups") failed: src/list_ops/map_test.mbt:190:3-190:46@fluxionlab/delta FAILED: `[10, 20, 30, 40] != [2, 4, 6, 40]`
+diff:
+[-10 +2, -20 +4, -30 +6, 40]
+[fluxionlab/delta] test list_ops/map_test.mbt:215 ("map responds to external atom, item-internal atoms (non-Eq), and disposes inner computeds") failed: src/list_ops/map_test.mbt:238:3-238:27@fluxionlab/delta FAILED: `8 != 6`
+diff:
+-8 +6
+[fluxionlab/delta] test list_ops/map_test.mbt:312 ("map_with_index exact splice/set counts, moved-only index_atom updates, and ReorderInfo forwarding") failed: src/list_ops/map_test.mbt:331:3-331:25@fluxionlab/delta FAILED: `5 != 4`
+diff:
+-5 +4
+[fluxionlab/delta] test list_ops/map_test.mbt:427 ("map_with_index cleanups: MapContext::on_cleanup, ctx.scope().on_cleanup, rt.on_cleanup, and on_cleanup(U)") failed: src/list_ops/map_test.mbt:460:3-460:50@fluxionlab/delta FAILED: `["rt:3:6", "ctx:3:6", "rt:2:4", "ctx:2:4", "rt:1:2", "ctx:1:2"] != ["rt:2:4", "ctx:2:4"]`
+diff:
+-["rt:3:6", "ctx:3:6", "rt:2:4", "ctx:2:4", "rt:1:2", "ctx:1:2"]
++["rt:2:4", "ctx:2:4"]
+[fluxionlab/delta] test list_ops/map_test.mbt:571 ("map R-03: pause_collect_child detaches child computed from item_scope") failed: src/list_ops/map_test.mbt:601:3-601:48@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test list_ops/list_ops_wbtest.mbt:29 ("wb: map skip_item_effect=true allocates zero per-item effects while retaining item_scope cleanup") failed: src/list_ops/list_ops_wbtest.mbt:56:3-56:44@fluxionlab/delta FAILED: `[
+  49,
+  48,
+  47,
+  46,
+  45,
+  44,
+  43,
+  42,
+  41,
+  40,
+  39,
+  38,
+  37,
+  36,
+  35,
+  34,
+  33,
+  32,
+  31,
+  30,
+  29,
+  28,
+  27,
+  26,
+  25,
+  24,
+  23,
+  22,
+  21,
+  20,
+  19,
+  18,
+  17,
+  16,
+  15,
+  14,
+  13,
+  12,
+  11,
+  10,
+  9,
+  8,
+  7,
+  6,
+  5,
+  4,
+  3,
+  2,
+  1,
+  0,
+  50,
+  49,
+  48,
+  47,
+  46,
+  45,
+  44,
+  43,
+  42,
+  41,
+  40,
+  39,
+  38,
+  37,
+  36,
+  35,
+  34,
+  33,
+  32,
+  31,
+  30,
+  29,
+  28,
+  27,
+  26,
+  25,
+  24,
+  23,
+  22,
+  21,
+  20,
+  19,
+  18,
+  17,
+  16,
+  15,
+  14,
+  13,
+  12,
+  11,
+  10,
+  9,
+  8,
+  7,
+  6,
+  5,
+  4,
+  3,
+  2,
+  1,
+  0,
+] != [10, 11, 12, 13, 14]`
+diff:
+-[
+  49,
+  48,
+  47,
+  46,
+  45,
+  44,
+  43,
+  42,
+  41,
+  40,
+  39,
+  38,
+  37,
+  36,
+  35,
+  34,
+  33,
+  32,
+  31,
+  30,
+  29,
+  28,
+  27,
+  26,
+  25,
+  24,
+  23,
+  22,
+  21,
+  20,
+  19,
+  18,
+  17,
+  16,
+  15,
+  14,
+  13,
+  12,
+  11,
+  10,
+  9,
+  8,
+  7,
+  6,
+  5,
+  4,
+  3,
+  2,
+  1,
+  0,
+  50,
+  49,
+  48,
+  47,
+  46,
+  45,
+  44,
+  43,
+  42,
+  41,
+  40,
+  39,
+  38,
+  37,
+  36,
+  35,
+  34,
+  33,
+  32,
+  31,
+  30,
+  29,
+  28,
+  27,
+  26,
+  25,
+  24,
+  23,
+  22,
+  21,
+  20,
+  19,
+  18,
+  17,
+  16,
+  15,
+  14,
+  13,
+  12,
+  11,
+  10,
+  9,
+  8,
+  7,
+  6,
+  5,
+  4,
+  3,
+  2,
+  1,
+  0,
+]
++[10, 11, 12, 13, 14]
+Total tests: 19, passed: 11, failed: 8.
+
+Warning: [0012]
+     ╭─[ /Users/camus/Work/fluxionlab/delta-list-operators/src/list_ops/map.mbt:215:13 ]
+     │
+ 215 │ ╭─▶             let actual_del = deleted.length()
+     ┆ ┆   
+ 266 │ ├─▶             }
+     │ │                   
+     │ ╰─────────────────── Warning (unreachable_code): Unreachable code
+─────╯
+=== Mutation 2: filter dispose_filter_slot skips item_scope.dispose() (exit=2) ===
+[fluxionlab/delta] test list_ops/filter_test.mbt:193 ("filter dynamic predicates: external atom, item-internal atoms, duplicates, and cleanup on removal") failed: src/list_ops/filter_test.mbt:248:3-248:27@fluxionlab/delta FAILED: `[] != [2]`
+diff:
+-[] +[2]
+[fluxionlab/delta] test list_ops/filter_test.mbt:347 ("filter R-03: early dispose, re-entrant dispose during multi-item splice, pause_collect_child, and multi-patch batch") failed: src/list_ops/filter_test.mbt:389:3-389:50@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test list_ops/list_ops_wbtest.mbt:108 ("wb: filter active effect and scope counts release strictly on splice, set, clear, and dispose") failed: src/list_ops/list_ops_wbtest.mbt:122:3-122:48@fluxionlab/delta FAILED: `6 != 4`
+diff:
+-6 +4
+Total tests: 19, passed: 16, failed: 3.
+
+Warning: [0007]
+   ╭─[ /Users/camus/Work/fluxionlab/delta-list-operators/src/list_ops/filter.mbt:7:3 ]
+   │
+ 7 │   item_scope : @core.OwnerScope
+   │   ─────┬────  
+   │        ╰────── Warning (unused_field): Field 'item_scope' is never read
+───╯
+=== Mutation 3: map_with_index Reorder skips index_atom.set(new_idx) (exit=2) ===
+[fluxionlab/delta] test list_ops/map_test.mbt:77 ("map and map_with_index 100-item O(|Delta|) incremental call counts") failed: src/list_ops/map_test.mbt:127:3-127:27@fluxionlab/delta FAILED: `102 != 104`
+diff:
+-102 +104
+[fluxionlab/delta] test list_ops/map_test.mbt:312 ("map_with_index exact splice/set counts, moved-only index_atom updates, and ReorderInfo forwarding") failed: src/list_ops/map_test.mbt:367:3-367:30@fluxionlab/delta FAILED: `5 != 9`
+diff:
+-5 +9
+[fluxionlab/delta] test list_ops/map_test.mbt:506 ("map R-03: same-batch Splice + Reorder + external & item-internal atom concurrent updates") failed: src/list_ops/map_test.mbt:560:3-560:66@fluxionlab/delta FAILED: `["4:d*5@2", "3:C*5@1", "2:b*5@0"] != ["4:d*5@0", "3:C*5@1", "2:b*5@2"]`
+diff:
+[-"4:d*5@2" +"4:d*5@0", "3:C*5@1", -"2:b*5@0" +"2:b*5@2"]
+[fluxionlab/delta] test list_ops/map_test.mbt:622 ("map R-03: QueueScheduler defers and converges cleanly for both mutation orders") failed: src/list_ops/map_test.mbt:658:3-658:45@fluxionlab/delta FAILED: `[92, 61, 30] != [90, 61, 32]`
+diff:
+[-92 +90, 61, -30 +32]
+[fluxionlab/delta] test list_ops/filter_test.mbt:287 ("filter R-03: same-batch Splice + Reorder + dynamic atom flip, QueueScheduler, and chained map_with_index") failed: src/list_ops/filter_test.mbt:308:3-308:45@fluxionlab/delta FAILED: `[53, 41, 62] != [50, 41, 62]`
+diff:
+[-53 +50, 41, 62]
+Total tests: 19, passed: 14, failed: 5.
+=== Restored clean code verification (list_ops native) (exit=0) ===
+Total tests: 19, passed: 19, failed: 0.
+
+ALL_3_MUTATIONS_REJECTED_AND_RESTORED_GREEN

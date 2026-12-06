@@ -1,0 +1,141 @@
+# 运行记录：`delta-list-operators`
+
+本任务属于队列 `/Users/camus/Work/fluxionlab/delta/prompt/delta.md`。主 agent 在任何终止出口（状态头 status 为 已完成、停止尝试、不可实现 或 协议失败）向用户报告之后，使用 `/Users/camus/Work/fluxionlab/delta/prompt/skill/new-antigravity-session.md` 中的方法启动一个新的 chat（执行 `bash /Users/camus/Work/fluxionlab/delta/prompt/skill/new_antigravity_session.sh -w /Users/camus/Work/fluxionlab/delta --model gemini-4-neon-high "Please execute /Users/camus/Work/fluxionlab/delta/prompt/delta.md"`），只要启动并确认输出 conversationId 就可以结束，不要自己执行队列文档。主会话中断后恢复的主 agent 到终态时同样执行本条。
+
+`generated-by: orchestrated-task | template-sha256: 3fd969da1032 | generated-at: 2026-12-06`
+
+---
+
+## d0 · 主 agent（首次立项）
+
+- **角色与模型**：主 agent · Gemini 4 Neon / High
+- **结论**：完成任务文件 `docs/delta-list-operators/delta-list-operators-task.md`（自检全绿）与设计文档 `docs/delta-list-operators/delta-list-operators.md` 七部分起草；完成基线 CI 实测（`b53a8fd` 三后端 `189/189 passed` 零警告）与两项立项期最小验证实验（退休 `R-01` 全 14 符号三后端 `--deny-warn` 编译零警告与 `R-02` 候选深度分层合批短路三后端通过及零残留，含负向对照拒绝验证）；用 `prompt/skill/cycle.mjs` 初始化状态头，准备派发首次立项独立评审。
+- **上一轮预期核对**：无（首轮）。
+- **本轮预期与预计投入**：
+  - 预期 1：独立评审核验设计文档七部分与四项评审条件（含 d0 探针实验与基线 CI 证据），给出明确评审结论（`通过` 或带具体阻塞项的 `需要修订`）。
+  - 预计投入：1 次独立评审调用（约 `4–6 分钟`，费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - `docs/delta-list-operators/delta-list-operators-task.md`
+  - `docs/delta-list-operators/delta-list-operators.md`
+  - `docs/delta-list-operators/evidence/d0/baseline_ci.txt`
+  - `docs/delta-list-operators/evidence/d0/d0_experiments.txt`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `11 分钟`（含调研 `src/core`/`src/patch`/`src/list` 与只读参考 `data0`、生成任务文件、基线 CI、d0 三后端探针实验与设计起草）。
+- **下一步**：派发独立评审（进入方式：首次立项的评审）。
+
+### d0 · 派发独立评审
+- **派发对象**：独立评审（首次立项的评审）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## d0 · 独立评审（首次立项评审）
+
+- **角色与模型**：独立评审 · Gemini 4 Neon / High（首次立项评审，`d=0`）
+- **结论**：**需要修订**（登记 1 条阻塞问题 `B-01`、2 条注意事项 `N-01`、`N-02`；`design-round` 由 `0/3` 推进至 `1/3`，`status` 保持 `立项中`）。
+- **上一轮预期核对**（核对 `d0` 主 agent 预期）：
+  - **预期 1（独立评审核验设计文档七部分与四项评审条件并给出明确结论）**：**命中**——已独立核查源码（`src/core/runtime.mbt`、`src/core/effect.mbt`、`src/patch/channel.mbt`、`src/patch/computed.mbt`、`src/list/list.mbt`、`src/list/derived.mbt`、`src/*/pkg.generated.mbti`）、只读参考（`/Users/camus/Work/axii/data0/src/RxList.ts`、`__tests__/rxList.spec.ts`）、前序任务单位成本（`docs/delta-patch-and-list/retro.md`）并复跑 `bash scripts/ci.sh`（三后端 `189/189 passed`），给出带阻塞项 `B-01` 的 `需要修订` 结论（证据：`docs/delta-list-operators/delta-list-operators-review.md`）。
+- **本轮预期与预计投入**：
+  - 预期 1：主 agent 在 `d1` 先执行 `snapshot design-d0`，修订 `D-06` 消除 `find`/`find_with_eq` 的 `find_index + source.at(idx)` 闪烁根因（并一并明确 `some`/`every` 的驱动方式），通过三后端最小验证实验证实 `set(found_idx, non_matching)`、`set(found_idx, matching_new)`、`unshift` 零闪烁及 `RetainedDiagnostics::is_clean() == true`，并以 `ledger set B-01 closed` 闭合后重新提审。
+  - 预计投入：主 agent `d1` 修订与实验约 `5–8 分钟` + 独立评审 `d1` 复核约 `3–4 分钟`（费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 评审账本与结论：`docs/delta-list-operators/delta-list-operators-review.md`
+  - 状态头更新：`docs/delta-list-operators/delta-list-operators.md`（`design-round: 1/3`）
+  - 源码核验：`src/patch/computed.mbt:245-253`、`src/core/runtime.mbt:1455-1471,1638-1682`、`src/list/list.mbt:594-615`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `6 分钟`。
+- **下一步**：交由主 agent 进入「再设计」（`snapshot design-d0` -> 闭合 `B-01` 并补实验 -> 重新派发独立评审）。
+
+---
+
+## d1 · 主 agent（再设计闭合 `B-01`）
+
+- **角色与模型**：主 agent · Gemini 4 Neon / High
+- **结论**：已先执行 `snapshot design-d1` 留存 `d0` 原始快照；采纳阻塞问题 `B-01`，修订 `D-06`（并同步更新第 1 节实验记录、`C-02` 切片记录与 `M-03` 完成条件），将 `find_index`/`find`/`find_with_eq`/`some`/`every` 统一为共享内部 `PatchableComputed` 引擎 `find_engine[T, R]` 单波原子写入唯一输出 `@core.Atom[R]`，彻底消除 `find_index + source.at(idx)` 跨 Phase 2/Phase 3 闪烁；已在干净临时克隆 `/tmp/delta_q03_d1_probe` 完成三后端（`native`/`js`/`wasm-gc`）`--deny-warn` 编译与无闪烁/零残留最小验证实验（`1/1 passed`），并已通过 `cycle.mjs` 将 `B-01` 标记为 `closed`。注意事项 `N-01`/`N-02` 按规则留在账本不写入设计。
+- **上一轮预期核对**：
+  - 预期 1（d0 独立评审：主 agent 先 `snapshot`、修订 `D-06` 闭合 `B-01` 并补三后端无闪烁实验）：**命中**（证据：`evidence/snapshots/design-d1`、`evidence/d1/d1_find_glitch_probe.txt`、`delta-list-operators-review.md`）。
+- **本轮预期与预计投入**：
+  - 预期 1：新起独立评审核验 `diff design-d1`、`B-01` 闭合与 `d1` 三后端实验证据，四项评审条件全部成立并给出 `通过` 结论，将状态头推进至 `status: 实现中`、`next-step: M-01-S1`。
+  - 预计投入：1 次独立评审调用（约 `3–5 分钟`，费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - `docs/delta-list-operators/evidence/snapshots/design-d1/`
+  - `docs/delta-list-operators/evidence/d1/d1_find_glitch_probe.txt`
+  - `docs/delta-list-operators/delta-list-operators.md`
+  - `docs/delta-list-operators/delta-list-operators-review.md`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `3 分钟`。
+- **下一步**：重新派发独立评审（进入方式：首次立项的评审）。
+
+### d1 · 派发独立评审
+- **派发对象**：独立评审（首次立项的评审，新起独立会话，`design-round: 1/3`）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+---
+
+## d1 · 独立评审（首次立项复审）
+
+- **角色与模型**：独立评审 · Gemini 4 Neon / High（首次立项评审，`d=1`）
+- **结论**：**通过**（`B-01` 闭合核验成立，四项评审条件全部满足；`status` 已更新为 `实现中`，`next-step` 已设为 `M-01-S1`，并已创建初始验收记录写明 `M-01-S1` 验收标准、预期与预计投入）。
+- **上一轮预期核对**（核对 `d1` 主 agent 预期）：
+  - **预期 1（独立评审核验 `diff design-d1`、`B-01` 闭合与 `d1` 三后端实验证据，四项评审条件成立并给出 `通过` 结论、推进至 `status: 实现中` / `next-step: M-01-S1`）**：**命中**——已运行 `cycle.mjs diff design-d1` 核查全部改动，对照 `src/core/runtime.mbt`、`src/patch/computed.mbt`、`src/list/derived.mbt` 与 `evidence/d1/d1_find_glitch_probe.txt` 确认统一 `find_engine[T, R]` 架构消除跨 Phase 2/Phase 3 闪烁且无新增阻塞问题，四项评审条件全部成立（证据：`docs/delta-list-operators/delta-list-operators-review.md`）。
+- **本轮预期与预计投入**：
+  - 预期 1：`M-01-S1` 工作者交付 `src/list_ops/`（`moon.pkg`、`map.mbt`、`filter.mbt`、测试与 `pkg.generated.mbti`）后，`bash scripts/ci.sh` 在三后端零警告全绿且覆盖 5 类 `ListPatch`、100 项 `push` +1 调用计数与 `RetainedDiagnostics::is_clean() == true`。
+  - 预期 2：`git diff --name-only origin/main...HEAD -- src/` 仅含 `src/list_ops/`，且 `/Users/camus/Work/axii/data0` 零修改。
+  - 预期 3：检查点提交推送至 `origin delta-list-operators`，验收记录末尾写明「工作者提案」且 `M-01` 标为 `待审`。
+  - 预计投入：工作者 `M-01-S1` 约 `10–15 分钟` + 验收者 `c=1` 约 `5–7 分钟`（费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 评审账本与结论：`docs/delta-list-operators/delta-list-operators-review.md`
+  - 状态头更新：`docs/delta-list-operators/delta-list-operators.md`（`status: 实现中`、`next-step: M-01-S1`）
+  - 验收记录与 `M-01-S1` 交接：`docs/delta-list-operators/delta-list-operators-acceptance.md`
+  - 源码与探针核验：`src/core/runtime.mbt:1480-1682`、`src/patch/computed.mbt:222-383`、`docs/delta-list-operators/evidence/d1/d1_find_glitch_probe.txt`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `3 分钟`。
+- **下一步**：交由主 agent 进入「派发一步」，派发工作者执行 `M-01-S1`。
+
+### d1 -> c1 · 主 agent（处理 `d1` 立项复审结论并派发 `M-01-S1` 工作者）
+- **独立评审结论摘要**：`通过`（`B-01` 已闭合，`blocking: 0`，`note: 2`：`N-01`、`N-02`；状态头已置 `status: 实现中`、`next-step: M-01-S1`，初始验收记录已就绪）。
+- **状态核对**：状态头 `next-step: M-01-S1` 与验收记录「下一步要达成的结果」完全一致。
+- **派发对象**：工作者（`M-01-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+### c1 · 主 agent（HTTP 429 中断恢复，重新派发 `M-01-S1` 工作者）
+- **原因**：前一次 `M-01-S1` 工作者（`28a32034-bce0-41f3-8e83-73db7ac60fc2`）因平台 `RESOURCE_EXHAUSTED (code 429)` 中断退出（工作区留有 `src/list_ops/` 未提交在途代码，尚未产生 `evidence/cycle-1/`、检查点提交与工作者提案）。限额重置且用户已恢复执行，新起 `M-01-S1` 工作者继续完成 `M-01-S1`。
+- **状态核对**：状态头仍为 `status: 实现中`、`cycle: 0/6`、`current-milestone: M-01`、`next-step: M-01-S1`，与验收记录一致。
+- **派发对象**：工作者（`M-01-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已重新派发
+
+---
+
+## c1 · 工作者（`M-01-S1`：`src/list_ops/` 建立与 `map`/`map_with_index`/`filter` 实现）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（`M-01-S1`，429 中断后新起会话续接完成）
+- **结论**：完成 `src/list_ops/` 包建立与 `map`、`map_with_index`、`filter` 增量实现、白盒/黑盒契约测试（新增 `19` 项测试，全仓三后端 `208/208 passed`，零警告，`.mbti` 零漂移）及 3 组真实代码变异自查（伪增量、作用域残留、重排索引错位均被测试集稳定拒绝并还原通过）；代码检查点 `ce50d8b` 与文档证据均已提交并推送至 `origin delta-list-operators`；`M-01` 已标为 `待审`，移交 `c=1` 验收者独立复验。
+- **上一轮预期核对**（核对 `d1` 独立评审写下的 `M-01-S1` 预期）：
+  - 预期 1（三后端 `bash scripts/ci.sh` 全绿且覆盖 5 类 `ListPatch`、100 项 `push` +1 计数与零残留）：工作者自验通过（`208/208 passed`），待 `c=1` 验收者独立裁定（证据：`docs/delta-list-operators/evidence/cycle-1/ci_and_boundary.txt`）。
+  - 预期 2（`src/` 仅改动 `src/list_ops/` 且 `/Users/camus/Work/axii/data0` 零修改）：工作者自验通过，待 `c=1` 验收者独立裁定。
+  - 预期 3（推送检查点至 `origin delta-list-operators`、写明工作者提案、标 `M-01` `待审`）：已完成。
+- **本轮预期与预计投入**：
+  - 预期 1：`c=1` 验收者在干净克隆上独立运行 `bash scripts/ci.sh` 三后端全绿（`208/208 passed`）、确认目录边界与变异自查证据有效，判定 `M-01` `已完成` 并退休 `R-03`，推进 `next-step` 至 `M-02-S1`。
+  - 预计投入：`c=1` 验收者约 `5–7 分钟`（费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 代码检查点：`ce50d8b`（`src/list_ops/{moon.pkg,helpers.mbt,map.mbt,filter.mbt,list_ops_wbtest.mbt,map_test.mbt,filter_test.mbt,pkg.generated.mbti}`）
+  - CI 与目录边界证据：`docs/delta-list-operators/evidence/cycle-1/ci_and_boundary.txt`
+  - 3 组真实代码变异自查证据：`docs/delta-list-operators/evidence/cycle-1/mutation_self_check.txt`
+  - 工作者提案：`docs/delta-list-operators/delta-list-operators-acceptance.md`（末尾「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `5 分钟`（续接审计加固、补测、变异自查、全量 CI 与提交推送）。
+- **下一步**：交由主 agent 派发 `c=1` 验收者独立核验 `M-01`。
