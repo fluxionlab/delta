@@ -1,0 +1,50 @@
+=== HEAD & Merge Verification ===
+095bfbb6b73d7726e9f6687664272af59ed57024
+095bfbb test(time): add edge-case, adversarial, and >=100-node zero-leak stress tests (M-02-S1)
+d15f4f7 feat(time): implement Clock trait, VirtualClock, and RxTime linear engine (M-01-S1)
+9d32af9 queue: mark Q-05 delta-rx-time 修复中
+
+=== Directory Isolation (git diff --name-only origin/main) ===
+src/time/clock.mbt
+src/time/moon.pkg
+src/time/pkg.generated.mbti
+src/time/rx_time.mbt
+src/time/stress_test.mbt
+src/time/time_test.mbt
+src/time/time_wbtest.mbt
+src/time/virtual_clock.mbt
+
+=== Directory Isolation (git diff --name-only origin/main -- src/) ===
+src/time/clock.mbt
+src/time/moon.pkg
+src/time/pkg.generated.mbti
+src/time/rx_time.mbt
+src/time/stress_test.mbt
+src/time/time_test.mbt
+src/time/time_wbtest.mbt
+src/time/virtual_clock.mbt
+
+=== src/time/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+}
+
+=== Read-only reference check (git -C /Users/camus/Work/axii/data0 diff --stat) ===
+(exit=0)
+
+=== Full CI Gate (bash scripts/ci.sh) ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 268, passed: 268, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 268, passed: 268, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 268, passed: 268, failed: 0.
+==> All delta CI gates passed.

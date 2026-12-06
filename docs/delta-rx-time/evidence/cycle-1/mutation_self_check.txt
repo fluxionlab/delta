@@ -1,0 +1,59 @@
+=== Mutation 1: VirtualClock same-timestamp FIFO broken (cand.seq < best.seq -> cand.seq > best.seq) ===
+[native] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:104 ("virtual_clock: ordering, same-timestamp FIFO, negative clamp, and cancel idempotency") failed: src/time/time_test.mbt:147:3-152:5@fluxionlab/delta FAILED: `[
+  [fluxionlab/delta] test time/time_wbtest.mbt:20 ("wb: VirtualClock internal monotonic IDs, advancing flag, and swap-remove cancel") failed: src/time/time_wbtest.mbt:35:3-35:27@fluxionlab/delta FAILED: `[3, 1] != [1, 3]`
+  Total tests: 40, passed: 38, failed: 2.
+[js] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:104 ("virtual_clock: ordering, same-timestamp FIFO, negative clamp, and cancel idempotency") failed: src/time/time_test.mbt:147:3-152:5@fluxionlab/delta FAILED: `[
+  [fluxionlab/delta] test time/time_wbtest.mbt:20 ("wb: VirtualClock internal monotonic IDs, advancing flag, and swap-remove cancel") failed: src/time/time_wbtest.mbt:35:3-35:27@fluxionlab/delta FAILED: `[3, 1] != [1, 3]`
+  Total tests: 40, passed: 38, failed: 2.
+[native] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+[js] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+
+=== Mutation 2: RxTime cancel_box_timer omits clock.cancel_timer(id) ===
+[native] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:69 ("clock: TimerId value semantics and external custom Clock impl drive RxTime") failed: src/time/time_test.mbt:98:3-98:41@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:325 ("rx_time spec parity: operation with atom value (data0 rxTime.spec.ts #4)") failed: src/time/time_test.mbt:341:3-341:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:472 ("rx_time: dynamic slope Atom flips sign, zeroes out, and reschedules cleanly") failed: src/time/time_test.mbt:488:3-488:38@fluxionlab/delta FAILED: `2 != 1`
+  [fluxionlab/delta] test time/time_test.mbt:581 ("rx_time: subscribe periodic updates, re-entrant dispose inside tick, and scope cleanup") failed: src/time/time_test.mbt:605:3-605:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:672 ("rx_time: explicit dispose on long-lived parent scope releases all RxTime nodes immediately") failed: src/time/time_test.mbt:683:3-683:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:775 ("rx_time: gt_time, lt_atom, sub_atom, Atom::fixed, eq hit self-dispose, and batch multi-atom update") failed: src/time/time_test.mbt:831:3-831:40@fluxionlab/delta FAILED: `2 != 1`
+  [fluxionlab/delta] test time/time_wbtest.mbt:73 ("wb: RxTime TimerStateBox tracks run_epoch, timer_id, and alive across updates and dispose") failed: src/time/time_wbtest.mbt:97:3-97:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_wbtest.mbt:134 ("wb: subscribe keeps timer_id active across periodic ticks until dispose (N-01)") failed: src/time/time_wbtest.mbt:156:3-156:38@fluxionlab/delta FAILED: `1 != 0`
+  Total tests: 40, passed: 32, failed: 8.
+[js] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:69 ("clock: TimerId value semantics and external custom Clock impl drive RxTime") failed: src/time/time_test.mbt:98:3-98:41@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:325 ("rx_time spec parity: operation with atom value (data0 rxTime.spec.ts #4)") failed: src/time/time_test.mbt:341:3-341:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:472 ("rx_time: dynamic slope Atom flips sign, zeroes out, and reschedules cleanly") failed: src/time/time_test.mbt:488:3-488:38@fluxionlab/delta FAILED: `2 != 1`
+  [fluxionlab/delta] test time/time_test.mbt:581 ("rx_time: subscribe periodic updates, re-entrant dispose inside tick, and scope cleanup") failed: src/time/time_test.mbt:605:3-605:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:672 ("rx_time: explicit dispose on long-lived parent scope releases all RxTime nodes immediately") failed: src/time/time_test.mbt:683:3-683:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_test.mbt:775 ("rx_time: gt_time, lt_atom, sub_atom, Atom::fixed, eq hit self-dispose, and batch multi-atom update") failed: src/time/time_test.mbt:831:3-831:40@fluxionlab/delta FAILED: `2 != 1`
+  [fluxionlab/delta] test time/time_wbtest.mbt:73 ("wb: RxTime TimerStateBox tracks run_epoch, timer_id, and alive across updates and dispose") failed: src/time/time_wbtest.mbt:97:3-97:38@fluxionlab/delta FAILED: `1 != 0`
+  [fluxionlab/delta] test time/time_wbtest.mbt:134 ("wb: subscribe keeps timer_id active across periodic ticks until dispose (N-01)") failed: src/time/time_wbtest.mbt:156:3-156:38@fluxionlab/delta FAILED: `1 != 0`
+  Total tests: 40, passed: 32, failed: 8.
+[native] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+[js] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+
+=== Mutation 3: RxTime::ensure_modifiable allows modification after Resolved (verified on js + wasm-gc panic runner) ===
+[js] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:695 ("panic rx_time: add after gt aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:704 ("panic rx_time: sub after resolve aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:713 ("panic rx_time: mul after eq aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:722 ("panic rx_time: div after subscribe aborts") failed: panic is expected
+  Total tests: 40, passed: 36, failed: 4.
+[wasm-gc] Mutated exit code: 2
+  [fluxionlab/delta] test time/time_test.mbt:695 ("panic rx_time: add after gt aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:704 ("panic rx_time: sub after resolve aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:713 ("panic rx_time: mul after eq aborts") failed: panic is expected
+  [fluxionlab/delta] test time/time_test.mbt:722 ("panic rx_time: div after subscribe aborts") failed: panic is expected
+  Total tests: 40, passed: 36, failed: 4.
+[js] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+[wasm-gc] Restored exit code: 0
+  Total tests: 40, passed: 40, failed: 0.
+
+ALL 3 MUTATION SELF-CHECKS CAUGHT AND RESTORED CLEANLY.
