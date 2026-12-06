@@ -266,3 +266,46 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `15 分钟`。
 - **下一步**：交由主 agent 派发 `c=3` 验收者独立核验 `M-03`。
+
+### c3 · 主 agent（派发 `c=3` 验收者）
+- **核对**：`M-03-S1` 工作者已留下代码检查点 `b09c292` 与文档证据提交 `63ff722`（均已推送至 `origin delta-list-operators`，工作树干净，`src/` 改动仅含 `src/list_ops/` 下 18 个文件），在验收记录写明完整「工作者提案」，`M-03` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=3`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c3 · 验收者（`M-03` 独立复验与对抗审查）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（圈 `c=3`，新起独立会话）
+- **结论**：**接受**——`M-03` 标为 `已完成`，`R-05` 标为 `已退休`（`milestones: 3/4`、`risks: 5/6`）；进度量先记录 `M-03 算子族剩余数(down)` 实测值 `0` 后切换至 `M-04 清单项剩余数(down): 4`；`cycle` 推进至 `3/6`，`next-step` 设为 `M-04-S1`。
+- **上一轮预期核对**（核对 `c=2` 验收记录写下的 `M-03-S1` 预期）：
+  - **预期 1（三后端 `bash scripts/ci.sh` 在代码检查点干净克隆零警告全绿、测试数较 `225` 显著增加并覆盖 `reduce_to_atom`/`reduce_to_atom_with_eq` 与 `find_index`/`find`/`find_with_eq`/`some`/`every` 全部不变量及 `RetainedDiagnostics::is_clean()`）**：**命中**——在 `/tmp/delta_c3_verify` 检出代码检查点 `b09c292` 运行 `bash scripts/ci.sh` 六段全绿，三后端均 `244/244 passed`（+19 项），零警告，`.mbti` 零漂移且导出全部 14 项公开算子与 `MapContext` 无私有类型泄漏（证据：`docs/delta-list-operators/evidence/cycle-3/accept_c3.txt`）。
+  - **预期 2（`git diff --name-only origin/main...HEAD -- src/` 仅含 `src/list_ops/` 且 `/Users/camus/Work/axii/data0` 零修改）**：**命中**——`src/` 仅含 `src/list_ops/` 下 18 文件，非 `src/` 改动仅限 `docs/delta-list-operators/`，`moon.pkg` 仅导入 `core`/`patch`/`list`，`/Users/camus/Work/axii/data0` 零跟踪修改。
+  - **预期 3（检查点推送至 `origin delta-list-operators`、`evidence/cycle-3/` 含测试与变异自查证据、验收记录含完整「工作者提案」且 `M-03` 标 `待审`）**：**命中**——`HEAD` (`63ff722`) 与 `origin/delta-list-operators` 一致（含代码检查点 `b09c292`），5 组真实代码变异自查全部有效拒绝并还原全绿，提案与状态完整。
+- **独立对抗审查与进度换量说明**：
+  - 在干净克隆 `/tmp/delta_c3_verify` 上独立编写并执行 5 项对抗与随机差分测试（`reduce_to_atom` 空表转响应式 5 次追加多 watcher `Computed` 合批单次重算 + `QueueScheduler` + 批内构造 + `[pop,clear]`/`[push,set,clear,push]`；`reduce_to_atom`/`reduce_to_atom_with_eq` 120 步随机差分与每步尾部追加严格 $O(|\Delta|)$ 断言；`filter -> map -> find_index/find/some/every` 级联共享 `Atom`/`Computed` + 动态分支谓词 0 冗余调用 + 批内构造；100 项未命中列表追加严格 +1 调用 + `reposition` 0 谓词/0 通知 + 同批 `swap+push+splice` 与 `CandDirty+SetAt(0)` + 命中项仍匹配 0 通知与失效零闪烁跳转；谓词/`reduce_fn` 内重入 `out.dispose()` 与 `QueueScheduler` flush 前销毁自清理），三后端均 `60/60 passed` 零警告且 `RetainedDiagnostics::is_clean() == true`，无实现缺陷与验证缺口。
+  - **进度换量理由**：`M-03` 已完成（实测 `M-03 算子族剩余数(down): 2 -> 0`），按设计第 6 节换量为 `M-04 清单项剩余数(down): 4`（对应 `rxList.spec.ts` 全量对照、≥100 项级联压测、边界/`.mbti` 终查、合并 `origin/main` 与 PR 合入 `main`）。
+- **本轮预期与预计投入**：
+  - 预期 1：PR 通过 `gh pr merge --merge` 合入 `origin/main`，在 `origin/main` 干净克隆运行 `bash scripts/ci.sh` 六段全绿，测试总数较 `244` 增加（含 ≥100 项全算子级联压测与规格对照补测）且 `RetainedDiagnostics::is_clean() == true`。
+  - 预期 2：合入的 `src/` 改动仅含 `src/list_ops/`，`/Users/camus/Work/axii/data0` 零修改。
+  - 预期 3：`evidence/cycle-4/` 含 `rxList.spec.ts` 逐项对照表、CI/边界/PR 合入与变异自查证据，验收记录含完整「工作者提案」且 `M-04` 标 `待审`。
+  - 预计投入：工作者 `M-04-S1` 约 `10–15 分钟` + 验收者 `c=4` 约 `5–8 分钟`（费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 独立复验与对抗差分测试证据：`docs/delta-list-operators/evidence/cycle-3/accept_c3.txt`
+  - 状态头与里程碑/风险更新：`docs/delta-list-operators/delta-list-operators.md`
+  - 下一圈验收交接：`docs/delta-list-operators/delta-list-operators-acceptance.md`
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `7 分钟`。
+- **下一步**：交由主 agent 派发新工作者执行 `M-04-S1`。
+
+### c3 -> c4 · 主 agent（处理 `c=3` 验收结论并派发 `M-04-S1` 工作者）
+- **验收结论摘要**：`接受`（3/3 预期命中，5 项独立对抗与 120 步随机差分测试三后端 `60/60 passed` 零缺陷零残留；`M-03` 标为 `已完成`，`milestones: 3/4`，`R-05` 退休，`risks: 5/6`，`cycle: 3/6`，`current-milestone: M-04`，`progress: M-04 清单项剩余数(down): 4, 3 || 3, 0 || 2, 0 || 4`，`next-step: M-04-S1`）。
+- **状态核对**：状态头 `next-step: M-04-S1` 与验收记录「下一步要达成的结果」一致。
+- **派发对象**：工作者（`M-04-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发

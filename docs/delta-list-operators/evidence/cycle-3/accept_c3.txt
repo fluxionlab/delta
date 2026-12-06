@@ -1,0 +1,55 @@
+=== [c=3 Independent Acceptance Verification: M-03] ===
+Code checkpoint verified in clean clone (/tmp/delta_c3_verify): b09c292
+Branch HEAD / origin sync: 63ff722 == origin/delta-list-operators
+
+=== [1] Clean-clone 6-stage CI gate (bash scripts/ci.sh) ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 49 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 10 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 14 tasks, now up to date (native / js / wasm-gc, 0 warnings)
+==> [4/6] Running test suite on native backend...
+Total tests: 244, passed: 244, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 244, passed: 244, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 244, passed: 244, failed: 0.
+==> All delta CI gates passed.
+
+=== [2] Isolation & interface boundary verification ===
+- git diff --name-only origin/main...HEAD -- src/:
+  18 files, strictly inside src/list_ops/ (zero changes to src/core/, src/patch/, src/list/, src/moon.pkg)
+- git diff --name-only origin/main...HEAD -- ':!src/' ':!docs/delta-list-operators/':
+  (empty — zero root or shared-file changes)
+- src/list_ops/moon.pkg imports:
+  only fluxionlab/delta/core, fluxionlab/delta/patch, fluxionlab/delta/list
+- src/list_ops/pkg.generated.mbti:
+  exports all 14 planned operators + MapContext (added reduce_to_atom, reduce_to_atom_with_eq,
+  find_index, find, find_with_eq, some, every); zero private type leakage; no T: Eq requirement
+  on find_index/find/find_with_eq/some/every/reduce_to_atom_with_eq (reduce_to_atom only U: Eq).
+- /Users/camus/Work/axii/data0: zero tracked modifications (only pre-existing untracked .cursor/ & prompt/).
+
+=== [3] Independent adversarial & randomized differential tests (clean clone) ===
+Added 5 adversarial test suites in /tmp/delta_c3_verify/src/list_ops/c3_adversarial_test.mbt:
+1. reduce_to_atom: empty-to-reactive 5-append multi-watcher Computed coalescing (+5 not +25 calls),
+   QueueScheduler push+multi-set single recompute, mid-batch creation, [pop,clear] & [push,set,clear,push],
+   and dispose-before-QueueScheduler-flush.
+2. reduce_to_atom & reduce_to_atom_with_eq: 120-step deterministic randomized differential oracle
+   with reactive items, external Atom, compound batches, and strict O(|delta|) call assertions on
+   every single/batched tail append and 0-call Clear.
+3. find_engine cascade: RxList -> filter -> map -> find_index/find/some/every sharing Atom + Computed,
+   dynamic conditional branching predicate (0 calls on unbranched signal), and mid-batch creation.
+4. find_engine complexity & compound patches: 100-item unmatched list push -> strictly +1 call,
+   reposition(2,0) -> 0 predicate calls & 0 find notifications, same-batch swap+push+splice,
+   same-batch CandDirty+SetAt(0), self-cancelling double swap, matched item staying matching -> 0 notify,
+   matched item turning false -> glitch-free direct jump.
+5. Re-entrant self-disposal & scheduler teardown: out.dispose() invoked inside find predicate and
+   inside reduce_fn during apply_patch -> active_effects == 0, plus QueueScheduler dispose-before-flush.
+
+Results across all 3 backends (--deny-warn):
+- native: Total tests: 60, passed: 60, failed: 0.
+- js:     Total tests: 60, passed: 60, failed: 0.
+- wasm-gc: Total tests: 60, passed: 60, failed: 0.
+All tests passed with RetainedDiagnostics::is_clean() == true.
+Temporary clean clone /tmp/delta_c3_verify removed after verification.
