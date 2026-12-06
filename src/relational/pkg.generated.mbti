@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/relational"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/map",
+  "fluxionlab/delta/set",
+}
+
+// Values
+pub fn[T, K : Hash + Eq] group_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, @list.RxList[T]]
+
+pub fn[T : Eq, K : Hash + Eq] index_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T, K : Hash + Eq] index_by_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[K : Hash + Eq, V : Eq] to_map(@list.RxList[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[K : Hash + Eq, V] to_map_with_eq(@list.RxList[(K, V)], eq~ : (V, V) -> Bool, scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[T : Hash + Eq] to_set(@list.RxList[T], scheduler? : &@core.Scheduler) -> @set.RxSet[T]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
