@@ -33,6 +33,7 @@ fn[P] clear_patch_subs(subs : Array[PatchSub[P]]) -> Unit {
 /// owning `OwnerScope` or `PatchSubscription` is disposed.
 pub struct PatchChannel[P] {
   priv rt : @core.Runtime
+  priv own_scope : @core.OwnerScope
   priv signal_id : @core.SignalId
   priv subs : Array[PatchSub[P]]
   priv mut next_token : Int32
@@ -65,13 +66,15 @@ pub fn PatchSubscription::dispose(self : PatchSubscription) -> Unit {
 }
 
 ///|
-/// Creates a new `PatchChannel[P]` attached to the currently active
-/// `OwnerScope` (if any).
+/// Creates a new `PatchChannel[P]` backed by its own `OwnerScope` (attached to
+/// the currently active non-paused `OwnerScope`, or detached under
+/// `without_owner` / `pause_collect_child`).
 pub fn[P] PatchChannel::new(rt : @core.Runtime) -> PatchChannel[P] {
-  let signal_id = rt.create_custom_signal()
+  let own_scope = rt.create_scope()
+  let signal_id = own_scope.with_scope(fn() { rt.create_custom_signal() })
   let subs : Array[PatchSub[P]] = []
-  rt.on_cleanup(fn() { clear_patch_subs(subs) })
-  { rt, signal_id, subs, next_token: 0, }
+  own_scope.on_cleanup(fn() { clear_patch_subs(subs) })
+  { rt, own_scope, signal_id, subs, next_token: 0, }
 }
 
 ///|
@@ -171,9 +174,9 @@ pub fn[P] PatchChannel::runtime(self : PatchChannel[P]) -> @core.Runtime {
 }
 
 ///|
-/// Returns `true` if this channel's backing signal is still alive.
+/// Returns `true` if this channel's own scope and backing signal are still alive.
 pub fn[P] PatchChannel::is_alive(self : PatchChannel[P]) -> Bool {
-  self.rt.is_signal_alive(self.signal_id)
+  self.own_scope.is_alive() && self.rt.is_signal_alive(self.signal_id)
 }
 
 ///|
@@ -183,9 +186,9 @@ pub fn[P] PatchChannel::subscriber_count(self : PatchChannel[P]) -> Int32 {
 }
 
 ///|
-/// Idempotently disposes this channel, releasing its backing signal and
-/// detaching all subscriber delivery closures.
+/// Idempotently disposes this channel, disposing its own scope (which
+/// detaches from any parent scope, releases its backing signal, and clears all
+/// subscriber delivery closures).
 pub fn[P] PatchChannel::dispose(self : PatchChannel[P]) -> Unit {
-  self.rt.dispose_signal(self.signal_id)
-  clear_patch_subs(self.subs)
+  self.own_scope.dispose()
 }

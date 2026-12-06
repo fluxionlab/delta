@@ -259,3 +259,27 @@ test "wb: mid-emit subscriber disposal via map_patch skips dead sibling safely" 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: DEF-01 early ch.dispose releases channel Arena slots immediately inside long-lived parent scope" {
+  let rt = @core.Runtime::new()
+  let parent = rt.create_scope()
+  parent.with_scope(() => {
+    let before = rt.diagnostics()
+    let ch : PatchChannel[Int32] = PatchChannel::new(rt)
+    let ext = rt.create_detached_scope()
+    ext.with_scope(() => ignore(ch.on_patch(fn(_ps) { () })))
+    assert_eq(ch.subscriber_count(), 1)
+    ch.dispose()
+    assert_false(ch.is_alive())
+    assert_eq(ch.subscriber_count(), 0)
+    ext.dispose()
+    let after = rt.diagnostics()
+    assert_eq(after.active_scopes, before.active_scopes)
+    assert_eq(after.active_custom_signals, before.active_custom_signals)
+    assert_eq(after.active_effects, before.active_effects)
+    assert_eq(after.active_edges, before.active_edges)
+  })
+  parent.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

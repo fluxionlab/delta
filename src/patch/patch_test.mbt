@@ -1154,6 +1154,218 @@ test "PatchableComputed: signal_id, scope, runtime, initial-compute emit, post-d
 }
 
 ///|
+test "DEF-01: PatchChannel, on_patch, and PatchableComputed created under pause_collect_child survive parent scope disposal" {
+  let rt = @core.Runtime::new()
+  let parent = rt.create_scope()
+  let ext = rt.create_scope()
+  let mut ch_opt : @patch.PatchChannel[Int32]? = None
+  let mut sub_opt : @patch.PatchSubscription? = None
+  let mut pc_opt : @patch.PatchableComputed[Int32, Int32]? = None
+  let seen_sub : Array[Array[Int32]] = []
+
+  parent.with_scope(() => {
+    rt.pause_collect_child()
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    let sub = ch.on_patch(fn(ps) { seen_sub.push(ps) })
+    let pc = @patch.PatchableComputed::new(
+      rt,
+      compute=fn(ctx) {
+        ctx.track_channel_same(ch)
+        0
+      },
+      apply_patch=fn(_ctx, cur, patches) {
+        let mut acc = cur
+        for i = 0; i < patches.length(); i = i + 1 {
+          acc += patches[i]
+        }
+        Applied(acc)
+      },
+    )
+    rt.resume_collect_child()
+    ch_opt = Some(ch)
+    sub_opt = Some(sub)
+    pc_opt = Some(pc)
+  })
+
+  let ch = ch_opt.unwrap()
+  let sub = sub_opt.unwrap()
+  let pc = pc_opt.unwrap()
+  let ext_seen : Array[Array[Int32]] = []
+  ext.with_scope(() => ignore(ch.on_patch(fn(ps) { ext_seen.push(ps) })))
+
+  assert_eq(ch.subscriber_count(), 3)
+  // Disposing parent scope must NOT kill detached channel or clear its subscribers.
+  parent.dispose()
+  assert_true(ch.is_alive())
+  assert_true(sub.is_alive())
+  assert_true(pc.is_alive())
+  assert_eq(ch.subscriber_count(), 3)
+
+  ch.emit(10)
+  ch.emit_batch([20, 30])
+  assert_eq(seen_sub, [[10], [20, 30]])
+  assert_eq(ext_seen, [[10], [20, 30]])
+  assert_eq(pc.peek(), 60)
+
+  // Explicit disposal cleans everything to zero residue.
+  ch.dispose()
+  assert_false(ch.is_alive())
+  assert_eq(ch.subscriber_count(), 0)
+  sub.dispose()
+  pc.dispose()
+  ext.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "DEF-01: PatchChannel created under autorun_with_options and Computed::new_with_options ctx.pause_collect_child survives reruns" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let ext = rt.create_scope()
+  let mut ch_from_autorun : @patch.PatchChannel[Int32]? = None
+  let mut ch_from_computed : @patch.PatchChannel[Int32]? = None
+
+  root.with_scope(() => {
+    let trigger = @core.Atom::new(rt, 0)
+    let eff = @core.autorun_with_options(rt, fn(ctx) {
+      let v = trigger.get()
+      if v == 0 {
+        ctx.pause_collect_child()
+        ch_from_autorun = Some(@patch.PatchChannel::new(rt))
+        ctx.resume_collect_child()
+      }
+    })
+    let comp = @core.Computed::new_with_options(rt, eq=fn(a, b) { a == b }, fn(
+      ctx,
+    ) {
+      let v = trigger.get()
+      if v == 0 {
+        ctx.pause_collect_child()
+        ch_from_computed = Some(@patch.PatchChannel::new(rt))
+        ctx.resume_collect_child()
+      }
+      v * 2
+    })
+
+    let ch_a = ch_from_autorun.unwrap()
+    let ch_c = ch_from_computed.unwrap()
+    let seen_a : Array[Array[Int32]] = []
+    let seen_c : Array[Array[Int32]] = []
+    let mut pc_a_opt : @patch.PatchableComputed[Int32, Int32]? = None
+    ext.with_scope(() => {
+      ignore(ch_a.on_patch(fn(ps) { seen_a.push(ps) }))
+      ignore(ch_c.on_patch(fn(ps) { seen_c.push(ps) }))
+      pc_a_opt = Some(
+        @patch.PatchableComputed::new(
+          rt,
+          compute=fn(ctx) {
+            ctx.track_channel_same(ch_a)
+            100
+          },
+          apply_patch=fn(_ctx, cur, patches) {
+            let mut acc = cur
+            for i = 0; i < patches.length(); i = i + 1 {
+              acc += patches[i]
+            }
+            Applied(acc)
+          },
+        ),
+      )
+    })
+
+    // Trigger rerun of both autorun and computed; detached channels must remain intact.
+    trigger.set(1)
+    assert_eq(comp.get(), 2)
+    assert_true(ch_a.is_alive())
+    assert_true(ch_c.is_alive())
+    assert_eq(ch_a.subscriber_count(), 2)
+    assert_eq(ch_c.subscriber_count(), 1)
+
+    ch_a.emit(5)
+    ch_c.emit(7)
+    assert_eq(seen_a, [[5]])
+    assert_eq(seen_c, [[7]])
+    assert_eq(pc_a_opt.unwrap().peek(), 105)
+
+    // Even after disposing autorun and computed, detached channels stay alive and delivering.
+    eff.dispose()
+    comp.dispose()
+    assert_true(ch_a.is_alive())
+    assert_true(ch_c.is_alive())
+    assert_eq(ch_a.subscriber_count(), 2)
+    assert_eq(ch_c.subscriber_count(), 1)
+    ch_a.emit_batch([1, 2])
+    ch_c.emit(9)
+    assert_eq(seen_a, [[5], [1, 2]])
+    assert_eq(seen_c, [[7], [9]])
+    assert_eq(pc_a_opt.unwrap().peek(), 108)
+  })
+
+  root.dispose()
+  let ch_a = ch_from_autorun.unwrap()
+  let ch_c = ch_from_computed.unwrap()
+  assert_true(ch_a.is_alive())
+  assert_true(ch_c.is_alive())
+  assert_eq(ch_a.subscriber_count(), 2)
+  assert_eq(ch_c.subscriber_count(), 1)
+
+  ch_a.dispose()
+  ch_c.dispose()
+  assert_eq(ch_a.subscriber_count(), 0)
+  assert_eq(ch_c.subscriber_count(), 0)
+  ext.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "DEF-01: PatchChannel detached via without_owner and top-level unowned survives outer disposal, owned clears on scope dispose" {
+  let rt = @core.Runtime::new()
+
+  // 1. Top-level unowned channel + without_owner channel
+  let top_ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+  let outer = rt.create_scope()
+  let mut wo_ch_opt : @patch.PatchChannel[Int32]? = None
+  let mut owned_ch_opt : @patch.PatchChannel[Int32]? = None
+  let ext = rt.create_scope()
+  let seen_top : Array[Array[Int32]] = []
+  let seen_wo : Array[Array[Int32]] = []
+  let seen_owned : Array[Array[Int32]] = []
+
+  outer.with_scope(() => {
+    wo_ch_opt = Some(rt.without_owner(fn() { @patch.PatchChannel::new(rt) }))
+    owned_ch_opt = Some(@patch.PatchChannel::new(rt))
+  })
+  let wo_ch = wo_ch_opt.unwrap()
+  let owned_ch = owned_ch_opt.unwrap()
+  ext.with_scope(() => {
+    ignore(top_ch.on_patch(fn(ps) { seen_top.push(ps) }))
+    ignore(wo_ch.on_patch(fn(ps) { seen_wo.push(ps) }))
+    ignore(owned_ch.on_patch(fn(ps) { seen_owned.push(ps) }))
+  })
+
+  outer.dispose()
+  // Owned channel died and cleared external subscriber; detached channels survived.
+  assert_false(owned_ch.is_alive())
+  assert_eq(owned_ch.subscriber_count(), 0)
+  assert_true(top_ch.is_alive())
+  assert_true(wo_ch.is_alive())
+  assert_eq(top_ch.subscriber_count(), 1)
+  assert_eq(wo_ch.subscriber_count(), 1)
+
+  owned_ch.emit(99)
+  top_ch.emit(1)
+  wo_ch.emit(2)
+  assert_eq(seen_owned, [])
+  assert_eq(seen_top, [[1]])
+  assert_eq(seen_wo, [[2]])
+
+  top_ch.dispose()
+  wo_ch.dispose()
+  ext.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
 test "panic track_channel across different runtimes aborts" {
   let rt1 = @core.Runtime::new()
   let rt2 = @core.Runtime::new()
