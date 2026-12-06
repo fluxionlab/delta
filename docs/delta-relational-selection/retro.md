@@ -255,3 +255,66 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `10 分钟`。
 - **下一步**：交由主 agent 派发 `cycle 3` 验收者独立复验 `M-03` 并执行任务终态全量核验。
+
+### c3 · 主 agent（派发 `c=3` 验收者）
+- **核对**：`M-03-S1` 工作者已留下代码检查点 `c0c9ee4` 与文档证据提交 `7218c0a`（工作树干净，`git diff --name-only e5e7a8e -- src/` 严格仅含 `src/relational/` 10 文件与 `src/selection/` 7 文件），`evidence/cycle-3/` 含 `spec_alignment.md`、`ci_full.txt`、`package_tests.txt`、`mutation_checks.txt`、`boundary_check.txt`，验收记录末尾已写明完整「工作者提案」，`M-03` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=3`，新起独立会话，含 `M-03` 待审及终态全量核验）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c3 · 验收者（`cycle 3`，`M-03` 独立验收与终态全量核验）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（`cycle 3/5`）
+- **结论**：**已完成**——`M-03` 验收通过标为 `已完成`，`R-06` 标为 `已退休`，`milestones` 更新为 `3/3`，`risks` 更新为 `6/6`，进度量 `M-03 收口清单剩余数(down)` 追加 `0`（`3, 2, 1 || 4, 0`），`cycle` 推进至 `3/5`，全部里程碑、风险、契约（`C-01`、`C-02`）、核心目标（1、2）、编号要求（`R-01`–`R-08`）与终态全量核验全部通过，`status` 置为 `已完成`，`next-step` 置为 `已完成`。
+- **上一轮预期核对**（核对 `c2` 验收者写下的 `cycle 3` 三条预期与预计投入）：
+  - **预期 1（完成 `spec_alignment.md`、跨包联测、≥100 步确定性随机差分压测与 ≥3 组变异自查并留下检查点提交，验收者在干净克隆复跑全量终态核验三后端全绿、零警告、`.mbti` 零漂移且无私有类型泄漏，`src/` 仅含 `src/relational/` 与 `src/selection/`、`data0` 零修改）**：**命中**——独立在干净克隆 `/tmp/delta_q06_c3_verify`（检出代码检查点 `c0c9ee4`，经 `git diff --stat c0c9ee4..HEAD -- src/` 确认与工作区 `src/` 完全一致，且 `c0c9ee4` 仅新增 `src/relational/differential_test.mbt` 与 `src/selection/differential_test.mbt`）执行 `bash scripts/ci.sh` 六段全绿，`native`/`js`/`wasm-gc` 三后端均 `455/455 passed`、零警告、`.mbti` 零漂移；三后端详细运行 `moon test -p fluxionlab/delta/relational -p fluxionlab/delta/selection --target native/js/wasm-gc -v` 均 `68/68 passed`（`relational` 35/35 + `selection` 33/33）；核实两包 `pkg.generated.mbti` 整洁无私有类型泄漏、生产 `moon.pkg` 严格遵守分层边界；`git diff --name-only e5e7a8e -- src/` 仅含 `src/relational/`（10 文件）与 `src/selection/`（7 文件）；`git -C /Users/camus/Work/axii/data0 diff --stat` 为空。
+  - **预期 2（`evidence/cycle-3/spec_alignment.md` 逐条核对无遗漏，确定性随机差分压测覆盖两包 7 组核心算子且全用例 `RetainedDiagnostics::is_clean() == true`，`evidence/cycle-3/` 留存 ≥3 组有效变异自查证据）**：**命中**——全文检索 `/Users/camus/Work/axii/data0/__tests__/` 所有测试文件并抽检核心用例断言，核实 `spec_alignment.md` 100% 覆盖 `createSelection.spec.ts`（8/8）、`rxList.spec.ts`（9/9 同步条目，异步 `Promise` 按项目画像明确为非首期目标）、`coverage.spec.ts`（3/3）与 `rxMap.spec.ts`（3/3）；通读 `src/relational/differential_test.mbt` 与 `src/selection/differential_test.mbt`，确认 7 大算子族均以独立朴素参考模型运行 150 步 `SyncScheduler` + 120 步 `QueueScheduler` 差分压测（含 120 步 3-op 延迟合批与跨包全链路集成测试），全用例 `RetainedDiagnostics::is_clean() == true`；核实 `evidence/cycle-3/mutation_checks.txt` 含 4 组有效变异（`M1`–`M4`），验收者另在干净克隆独立执行 2 组额外变异检验（`MutA` 破坏 `to_set.mbt` `Splice` 多重引用计数，被 4 条测试含 `differential_test.mbt:898` 即时拦截；`MutB` 破坏 `selection.mbt` `auto_reset` `B-01` 唯一写者 `reconcile_single(None)`，被 `selection_test.mbt:770` 即时拦截 `[true, false] != [false, false]`），还原后 `68/68 passed` 并清理临时克隆。
+  - **预期 3（`M-03` 标为 `已完成`，`R-06` 标为 `已退休`，`M-03 收口清单剩余数(down)` 归零至 `0`，任务终态核验全部通过并置为 `status: 已完成`）**：**命中**——零阻塞缺陷与验证缺口，已完成全部终态状态落盘。
+  - **预计投入核对**：预计工作者 `8–12 分钟` + 验收者 `4–6 分钟`（`0 美元`）；实测工作者约 `10 分钟` + 验收者约 `4 分钟`（`0 美元`），与估算完全吻合（总计 `3/5` 圈收敛，低于预计 `C = 5`）。
+- **本轮预期与预计投入**：无（任务已到达终态 `status: 已完成`）。
+- **做法偏离**：无（亦核对 `c3` 工作者无偏离）。
+- **证据位置**：
+  - 验收记录：`docs/delta-relational-selection/delta-relational-selection-acceptance.md`
+  - 设计文档与终态状态头：`docs/delta-relational-selection/delta-relational-selection.md`
+  - 核验代码检查点：`c0c9ee4`（及工作区 `evidence/cycle-3/` 全量证据）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `4 分钟`。
+- **下一步**：交由主 agent 补充 `retro.md` 终态总结、确认提交并推送 `origin/main`、向用户报告并执行队列接力条款。
+
+
+---
+
+## 终态总结（主 agent）
+
+- **终止状态与原因**：`已完成`。全部里程碑（`M-01`、`M-02`、`M-03`）均为 `已完成`（`3/3`），全部风险（`R-01`–`R-06`）均已退休（`6/6`），核心目标 1、2，验收契约 `C-01`、`C-02` 及编号要求 `R-01`–`R-08` 100% 达成；代码与测试已在 `main` 上通过 `c=3` 独立验收的干净克隆终态全量核验（检查点 `c0c9ee4`，`bash scripts/ci.sh` 六段全绿，`native`、`js`、`wasm-gc` 全仓均 `455/455 passed`，其中 `src/relational/` 35/35、`src/selection/` 33/33，零警告、`.mbti` 零漂移且无私有类型泄漏、全用例 `RetainedDiagnostics::is_clean() == true`，`src/` 改动严格限于 `src/relational/` 10 文件与 `src/selection/` 7 文件，`/Users/camus/Work/axii/data0` 零修改）。
+- **立项轮数、圈数与各里程碑最终状态**：
+  - 立项轮数：`design-round: 1/3`（`d0` 评审检出 2 条阻塞项 `B-01`、`B-02`，`d1` 修订并补三后端正负对照实验后一次通过）。
+  - 圈数：`cycle: 3/5`（低于预计 `C = 5`，3 个计划实现步全部首圈一次验收通过，0 次运行期复评）。
+  - 里程碑最终状态：`M-01` `已完成`（`c1`）、`M-02` `已完成`（`c2`）、`M-03` `已完成`（`c3`）。
+- **预期核对的命中情况**：
+  - 立项阶段：`d0` 1/1 命中、`d1` 2/2 命中。
+  - 实现与验收阶段（`c1`–`c3` 共 9 条二元预期）：**9/9（100% 命中）**（门禁、边界与交付类预期 `6/6` 命中，功能、规格与复杂度契约类预期 `3/3` 命中）。
+- **评审账本统计**：阻塞问题（`blocking`）`2` 条（`B-01`、`B-02`，均 `d0` 提出、`d1` 采纳修订 `D-05`/`D-06` 并以三后端实验闭合）；注意事项（`note`）`2` 条（`N-01`、`N-02`）；范围外（`out-of-scope`）`0` 条；驳回（`rebutted`）`0` 条；转换为风险 `0` 条。
+- **再入次数与原因**：`reentries: 0`（运行期 `D-01`–`D-07` 全程有效，无架构再设计）。
+- **实现缺陷与验证缺口统计**：
+  - 验收阶段阻塞实现缺陷：`0` 张卡片；验证缺口：`0`。
+  - 逃逸类别分布：`A（验证体系缺陷）` 0 张、`B（用例不足）` 0 张、`C（其他）` 0 张。
+  - 各「机制 · 模块」与结构性修改：无运行期缺陷卡片（立项期 `B-01` 已在 `d1` 通过 `reconcile_single` 单一写者结构性消除并发 `batch` `Single + auto_reset` 滞留根因，`B-02` 已在 `d1` 补齐 `s >= start + del_len && s < old_len` 上界守卫消除越界 panic）。
+- **进度量完整序列**：`M-03 收口清单剩余数(down): 3, 2, 1 || 4, 0`。
+- **主干既有缺陷及登记**：`0`（基线 `e5e7a8e` 与终态 `c0c9ee4` 六段门禁全绿，无主干既有缺陷）。
+- **对编号要求的全部取舍、理由与证据位置**：无任何核心目标或质量标准放宽；`R-01`–`R-08` 与 Task 价值判断 100% 达成（按 Task 降级分支与 `D-01` 采用 `pub(all) enum SelectionSource[T]` + 单/多选具名便捷入口及 `index_by_with_eq`/`to_map_with_eq` 以适配 MoonBit 静态类型；按 `D-02`/`D-03` 修复原 `data0` 空桶泄漏、中段 `splice` 失序与同键 `SetAt` 伪 `Delete+Add` 抖动，并在 `evidence/cycle-3/spec_alignment.md` 逐项标注；`rxList.spec.ts` `chained with async` 异步 `Promise` 属项目画像首期非目标，其同步组合链路已 100% 覆盖）。
+- **各角色用量合计与实测单位成本（供下一任务估算引用）**：
+  - Token / 费用：宿主环境未报告 token，付费验证已用量 `0 美元`（硬预算上限 `0 美元`）。
+  - 工作者实测活动墙钟（3 步：`c1` 11m、`c2` 12m、`c3` 10m）：合计约 `33 分钟`，均值 `11.0 分钟/步`；缺陷修复步 `0` 次。
+  - 验收者实测活动墙钟（3 圈：`c1` 5m、`c2` 5m、`c3` 4m）：合计约 `14 分钟`，均值 `4.7 分钟/圈`。
+  - 独立评审实测活动墙钟（2 次立项评审：`d0` 5m、`d1` 3m）：合计约 `8 分钟`，均值 `4.0 分钟/次`；运行期复评次数与总圈数之比：`0 / 3 = 0%`。
+  - 主 agent 活动墙钟：约 `18 分钟`（`d0` 立项与探针 12m + `d1` 再设计与探针 3m + 全程派发与终态收尾 3m）。
+- **人工介入次数**：`0 次`（全自动从任务生成、立项、评审、实现、验收运行至终态）。
+- **对协议的改进建议（附证据）**：
+  1. **立项期并发 `batch` 通道时序探针极具性价比**：`d0` 独立评审精准捕获 `PatchChannel::emit` 同步入队与 `track_atom_with` Phase 3 入队交错导致的 `B-01`（`delta-relational-selection-review.md`），在 `d1` 确立 `reconcile_single` 单一写者并通过三后端实验（`evidence/d1/d1_experiments.txt`）彻底封口，使全部 3 个实现圈零缺陷一次收敛。
+  2. **保持「工作者变异自查 + 验收者多步随机差分模糊测试」双防线**：三圈累计执行 `12` 组工作者变异 + `5` 组验收者独立变异及覆盖全部 7 大算子族的 `150/120` 步随机差分压测，均精准拦截缺陷并验证零泄漏（`evidence/cycle-{1..3}/mutation_checks.txt`、`src/{relational,selection}/differential_test.mbt`）。
+  3. **`cycle.mjs snapshot` 命名约定可在任务模板中与评审 `diff` 显式对齐**：`cycle.mjs` 与模板中 `d=1` 时主 agent 存 `snapshot design-d1` 供 `d1` 评审运行 `diff design-d1`，本任务 `d0` 评审正文一度写成 `snapshot design-d0` 虽由主 agent 核对 `cycle.mjs` 后正确处理，建议后续维持 `design-d<当前 d>` 统一口径减少理解偏差。

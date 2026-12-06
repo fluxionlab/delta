@@ -1,13 +1,13 @@
 ```text
-status: 实现中
+status: 已完成
 design-round: 1/3
-cycle: 2/5
+cycle: 3/5
 current-milestone: M-03
-milestones: 2/3
-risks: 5/6
-progress: M-03 收口清单剩余数(down): 3, 2, 1 || 4
+milestones: 3/3
+risks: 6/6
+progress: M-03 收口清单剩余数(down): 3, 2, 1 || 4, 0
 reentries: 0
-next-step: M-03-S1
+next-step: 已完成
 ```
 
 # 设计文档：`delta-relational-selection`（跨集合增量关系算子与高性能选区原语实现）
@@ -143,7 +143,7 @@ next-step: M-03-S1
 | R-03 | `create_selection` 在 100 项 `RxList` 切换、同 `batch` 连续/往返切换及 `auto_reset` 删除已选项时是否严格满足 $O(1)$ 非相关项 0 重算、0 闪烁与零残留 | D-05 | 立项期义务：d0 `d0_probe_r03` 正负对照三后端通过（`evidence/d0/d0_experiments.txt`），确认 `100 -> 102 -> 104 -> 104 -> 104` 且负向对照（200 != 102）被立即拒绝 | **已退休** |
 | R-04 | `group_by` 完整 5 类 `ListPatch`（含同 `Splice` 删插同键保留桶、中间 `Splice` 严格源序、`Reorder` 诱导重排与 `QueueScheduler` 延迟刷新/中途销毁）及 `index_by`/`to_map`/`to_set` 全边界是否存在遗漏 | D-02, D-03, D-04 | 排入 `M-01`：已由 `M-01-S1`（提交 `aad0dd3`）29 条白盒/黑盒测试、4 组真实代码变异自查与 `cycle 1` 验收者干净克隆三后端复验 + 5 组独立对抗差分测试（含 200 步 `group_by`、100 步 `QueueScheduler`、150 步 `to_set`/`index_by`/`to_map`）+ 第 5 组独立变异检验全部通过消除 | **已退休** |
 | R-05 | `create_selection`、`create_selections`、`create_index_key_selection` 在重复元素、并发 `batch`（`source` 与 `selected` 同批变更）、派生只读 `RxSet`、`Reorder`、越界索引与 `QueueScheduler` 下的精确计数与零残留 | D-05, D-06 | 排入 `M-02`：已由 `M-02-S1`（提交 `18207c1`）27 条白盒/黑盒测试（含 `createSelection.spec.ts` 全 8 条精确 `innerRuns` 用例、100 项 $O(1)$ / 并发 `batch` / 越界索引 / 重复元素 / `QueueScheduler`）、4 组变异自查与 `cycle 2` 验收者干净克隆三后端复验 + 5 组独立对抗差分测试（含 200 步 `create_selection`、200 步 `create_index_key_selection`、150 步 `create_selections` 共享源、100 步 `QueueScheduler`、`MultiChanged` 合并零闪烁）+ 2 组独立变异检验全部通过消除 | **已退休** |
-| R-06 | `rxList.spec.ts` 与 `createSelection.spec.ts` 全量规格条目、跨包组合链路（`map_with_index -> to_map_with_eq`、`create_selection -> to_map_with_eq` + `intersection(to_set)`）与随机多步差分模型一致性 | D-01..D-06 | 排入 `M-03`：建立逐条规格对照表 + ≥100 步确定性随机差分模糊测试 + 三后端全量 CI 核验消除 | 开放 |
+| R-06 | `rxList.spec.ts` 与 `createSelection.spec.ts` 全量规格条目、跨包组合链路（`map_with_index -> to_map_with_eq`、`create_selection -> to_map_with_eq` + `intersection(to_set)`）与随机多步差分模型一致性 | D-01..D-06 | 排入 `M-03`：已由 `M-03-S1`（提交 `c0c9ee4`）`evidence/cycle-3/spec_alignment.md` 全量对照表（`createSelection.spec.ts` 8/8、`rxList.spec.ts` 9/9、`coverage.spec.ts` 3/3、`rxMap.spec.ts` 3/3）、跨包联测、两包 7 算子族各 150 步 `SyncScheduler` + 120 步 `QueueScheduler` 随机差分压测、4 组变异自查及 `cycle 3` 验收者干净克隆终态全量核验（三后端 `455/455 passed`、2 组独立变异拦截、目录与 `data0` 边界核查）全部通过消除 | **已退休** |
 
 ## 5. 验收契约
 
@@ -215,7 +215,7 @@ next-step: M-03-S1
   - **`M-02-S1`**：实现 `src/selection/`（`moon.pkg`、`selection.mbt`、`index_key_selection.mbt`、`selection_wbtest.mbt`、`selection_test.mbt`、`pkg.generated.mbti`），完成 `moon info && moon fmt`、≥3 组变异自查、`bash scripts/ci.sh` 全绿并提交检查点。
 
 ### M-03：全量规格对齐、随机差分模糊压测与终态收口
-- **状态**：`待审`
+- **状态**：`已完成`
 - **可观察结果**：完成 `createSelection.spec.ts`（8 条）与 `rxList.spec.ts`（`groupBy`/`indexBy`/`toMap`/`toSet` 与 `createSelection` 联测，含 `map_with_index -> to_map_with_eq` 与 `create_selection -> to_map_with_eq + intersection(to_set)`）逐项规格对照表及补测；新增 ≥100 步确定性随机差分模糊测试（对比朴素参考模型验证 `group_by`/`index_by`/`to_map`/`to_set`/`create_selection`/`create_index_key_selection` 在 5 类 `ListPatch` + 动态键/选区切换 + `batch` + `QueueScheduler` 下零偏差与零残留）；全仓六段 CI 在干净克隆三后端全绿。
 - **覆盖的 Task 要求**：核心目标 1、2、`R-06`、`R-07`、`R-08`。
 - **前置里程碑**：`M-01`、`M-02`。
