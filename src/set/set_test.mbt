@@ -1326,3 +1326,204 @@ test "panic: is_disjoint_from rejects cross-Runtime RxSet" {
   let b = @set.RxSet::new(rt2, [2])
   ignore(a.is_disjoint_from(b))
 }
+
+///|
+test "spec parity: disposed boolean predicates freeze value and stop internal updates, on_change unsubscribe" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 1. coverage.spec.ts: RxSet derived boolean destroy stops internal updates
+  let (left, right) = root.with_scope(fn() {
+    (@set.RxSet::new(rt, [1, 2]), @set.RxSet::new(rt, [2]))
+  })
+  let baseline_nodes = rt.diagnostics().total_active_nodes()
+  let baseline_edges = rt.diagnostics().active_edges
+  let (disjoint, subset, superset) = root.with_scope(fn() {
+    (
+      left.is_disjoint_from(right),
+      right.is_subset_of(left),
+      left.is_superset_of(right),
+    )
+  })
+  assert_false(disjoint.get())
+  assert_true(subset.get())
+  assert_true(superset.get())
+
+  disjoint.dispose()
+  subset.dispose()
+  superset.dispose()
+  assert_eq(rt.diagnostics().total_active_nodes(), baseline_nodes)
+  assert_eq(rt.diagnostics().active_edges, baseline_edges)
+
+  // Mutating right after disposal must not update disposed predicates
+  right.delete(2)
+  assert_false(disjoint.get())
+  assert_true(subset.get())
+  assert_true(superset.get())
+
+  // 2. common.spec.ts / coverage.spec.ts: on_change fires per mutation and unsubscribe stops delivery
+  let history_len = Ref(0)
+  let (obs_set, sub) = root.with_scope(fn() {
+    let s : @set.RxSet[Int32] = @set.RxSet::empty(rt)
+    let sub = s.on_change(fn(_ps) { history_len.val += 1 })
+    (s, sub)
+  })
+  obs_set.add(1)
+  assert_eq(history_len.val, 1)
+  obs_set.add(2)
+  assert_eq(history_len.val, 2)
+  sub.dispose()
+  obs_set.add(3)
+  assert_eq(history_len.val, 2)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "stress: >=100-node dynamic nested RxSet algebra, boolean predicates, and to_list graph tears down with zero residue" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 6 base RxSets
+  let bases : Array[@set.RxSet[Int32]] = []
+  for b = 0; b < 6; b = b + 1 {
+    let init : Array[Int32] = []
+    for k = 0; k < 12; k = k + 1 {
+      init.push(b * 6 + k)
+    }
+    let s = root.with_scope(fn() { @set.RxSet::new(rt, init) })
+    bases.push(s)
+  }
+
+  // Multi-level incremental set algebra network + to_list views + boolean predicates
+  let (u01, i12, d23, sym34, chain_top, top_list, top_doubled) = root.with_scope(fn() {
+      let u01 = bases[0].union(bases[1])
+      let i12 = bases[1].intersection(bases[2])
+      let d23 = bases[2].difference(bases[3])
+      let sym34 = bases[3].symmetric_difference(bases[4])
+      let chain_top = u01.union(d23).difference(i12).symmetric_difference(sym34)
+      let top_list = chain_top.to_list()
+      let top_doubled = @list.RxList::derived(
+        rt,
+        compute=fn(ctx, _writer) {
+          ctx.track_channel_same(top_list.patch_channel())
+          top_list.peek_array().map(fn(x) { x * 2 })
+        },
+        apply_patch=fn(_ctx, writer, ps) {
+          for idx = 0; idx < ps.length(); idx = idx + 1 {
+            match ps[idx] {
+              @patch.ListPatch::Splice(
+                start~,
+                delete_count~,
+                deleted=_,
+                inserted~,
+              ) =>
+                ignore(
+                  writer.splice(
+                    start,
+                    delete_count,
+                    inserted=inserted.map(fn(x) { x * 2 }),
+                  ),
+                )
+              @patch.ListPatch::SetAt(index~, old_value=_, new_value~) =>
+                writer.set(index, new_value * 2)
+              @patch.ListPatch::ReplaceAll(old_items=_, new_items~) =>
+                writer.replace_data(new_items.map(fn(x) { x * 2 }))
+              @patch.ListPatch::Clear(deleted=_) => writer.clear()
+              @patch.ListPatch::Reorder(_) =>
+                return @patch.PatchApplyResult::FallbackFullRecompute
+            }
+          }
+          @patch.PatchApplyResult::Applied
+        },
+      )
+      (u01, i12, d23, sym34, chain_top, top_list, top_doubled)
+    },
+  )
+
+  // 6 child scopes each hosting fine-grained has(v) Computeds, 2 boolean predicates, and an autorun
+  let child_scopes : Array[@core.OwnerScope] = []
+  let pred_handles : Array[@core.Computed[Bool]] = []
+  let has_computeds : Array[@core.Computed[Bool]] = []
+  let autorun_ticks = Ref(0)
+  for cs_idx = 0; cs_idx < 6; cs_idx = cs_idx + 1 {
+    let cs = root.with_scope(fn() { rt.create_scope() })
+    child_scopes.push(cs)
+    cs.with_scope(fn() {
+      let left_s = bases[cs_idx]
+      let right_s = bases[(cs_idx + 1) % 6]
+      let p_sub = left_s.is_subset_of(u01)
+      let p_sup = chain_top.is_superset_of(i12)
+      let p_dj = left_s.is_disjoint_from(right_s)
+      pred_handles.push(p_sub)
+      pred_handles.push(p_sup)
+      pred_handles.push(p_dj)
+      for item = 0; item < 5; item = item + 1 {
+        let target = cs_idx * 5 + item
+        let c = @core.Computed::new(rt, fn() { chain_top.has(target).get() })
+        ignore(c.get())
+        has_computeds.push(c)
+      }
+      ignore(
+        @core.autorun(rt, fn() {
+          autorun_ticks.val += 1
+          ignore(p_sub.get())
+          ignore(p_sup.get())
+          ignore(p_dj.get())
+          ignore(chain_top.size().get())
+        }),
+      )
+    })
+  }
+
+  let peak_diag = rt.diagnostics()
+  assert_true(peak_diag.total_active_nodes() >= 100)
+  assert_true(peak_diag.active_edges > 0)
+  assert_eq(top_list.length().get(), chain_top.size().get())
+  assert_eq(top_doubled.length().get(), chain_top.size().get())
+
+  // Round 1: batched multi-source mutations across all 6 sets
+  rt.batch(fn() {
+    bases[0].add(100)
+    bases[1].delete(6)
+    bases[2].add(100)
+    bases[3].replace([18, 19, 20, 200])
+    bases[4].delete(24)
+    bases[5].clear()
+  })
+  assert_eq(top_list.to_array(), chain_top.peek_array())
+  assert_eq(top_doubled.to_array(), chain_top.peek_array().map(fn(x) { x * 2 }))
+  assert_eq(top_list.length().get(), chain_top.size().get())
+  assert_true(u01.peek_has(100))
+  assert_true(pred_handles[0].get())
+  assert_true(pred_handles[17].get()) // bases[5].is_disjoint_from(bases[0])
+
+  // Round 2: early dispose predicates in scope 0 and dispose child scopes 0..3
+  pred_handles[0].dispose()
+  pred_handles[1].dispose()
+  pred_handles[2].dispose()
+  for cs_idx = 0; cs_idx < 3; cs_idx = cs_idx + 1 {
+    child_scopes[cs_idx].dispose()
+  }
+  let mid_nodes = rt.diagnostics().total_active_nodes()
+  assert_true(mid_nodes < peak_diag.total_active_nodes())
+
+  // Round 3: further batched updates after partial teardown
+  rt.batch(fn() {
+    bases[0].delete(100)
+    bases[1].add(100)
+    bases[2].delete(100)
+    bases[4].add(200)
+    bases[5].add(300)
+  })
+  assert_eq(top_list.to_array(), chain_top.peek_array())
+  assert_eq(top_doubled.to_array(), chain_top.peek_array().map(fn(x) { x * 2 }))
+  assert_eq(has_computeds[25].get(), chain_top.peek_has(25))
+  assert_true(d23.is_alive())
+  assert_true(sym34.is_alive())
+
+  // Full teardown -> strict zero residue
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

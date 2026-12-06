@@ -1221,3 +1221,275 @@ test "panic: readonly derived RxMap rejects replace" {
   })
   der.replace([("b", 2)])
 }
+
+///|
+test "spec parity: non-empty indexBy-style derivation, replace views parity, and on_change unsubscribe" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 1. rxMap.spec.ts: derived from RxList.indexBy with non-empty initial source
+  let (src, idx) = root.with_scope(fn() {
+    let src : @list.RxList[ScoreRow] = @list.RxList::new(rt, [
+      { id: 1, score: 1, },
+      { id: 2, score: 2, },
+      { id: 3, score: 3, },
+    ])
+    let idx = @map.RxMap::derived(
+      rt,
+      compute=fn(ctx, _writer) {
+        ctx.track_channel_same(src.patch_channel())
+        src.peek_array().map(fn(row) { (row.id, row) })
+      },
+      apply_patch=fn(_ctx, writer, ps) {
+        for i = 0; i < ps.length(); i = i + 1 {
+          match ps[i] {
+            @patch.ListPatch::Splice(
+              start=_,
+              delete_count=_,
+              deleted~,
+              inserted~,
+            ) => {
+              for j = 0; j < deleted.length(); j = j + 1 {
+                writer.delete(deleted[j].id)
+              }
+              for j = 0; j < inserted.length(); j = j + 1 {
+                writer.set(inserted[j].id, inserted[j])
+              }
+            }
+            @patch.ListPatch::SetAt(index=_, old_value~, new_value~) => {
+              if old_value.id != new_value.id {
+                writer.delete(old_value.id)
+              }
+              writer.set(new_value.id, new_value)
+            }
+            @patch.ListPatch::Clear(deleted=_) => writer.clear()
+            @patch.ListPatch::ReplaceAll(old_items=_, new_items~) =>
+              writer.replace(new_items.map(fn(row) { (row.id, row) }))
+            @patch.ListPatch::Reorder(_) => ()
+          }
+        }
+        @patch.PatchApplyResult::Applied
+      },
+    )
+    (src, idx)
+  })
+  assert_eq(idx.keys().to_array(), [1, 2, 3])
+  assert_eq(idx.values().to_array(), [
+    { id: 1, score: 1, },
+    { id: 2, score: 2, },
+    { id: 3, score: 3, },
+  ])
+  src.set(1, { id: 2, score: 20, })
+  ignore(src.splice(0, 1))
+  assert_eq(idx.keys().to_array(), [2, 3])
+  assert_eq(idx.values().to_array(), [
+    { id: 2, score: 20, },
+    { id: 3, score: 3, },
+  ])
+
+  // 2. coverage.spec.ts: RxMap replace updates existing keys & removes old keys + no-op set/delete
+  let (rep_map, rep_keys, rep_vals) = root.with_scope(fn() {
+    let m = @map.RxMap::new(rt, [("a", 1), ("b", 2)])
+    (m, m.keys(), m.values())
+  })
+  rep_map.replace([("b", 3), ("c", 4)])
+  assert_eq(rep_keys.to_array(), ["b", "c"])
+  assert_eq(rep_vals.to_array(), [3, 4])
+  rep_map.set("b", 3)
+  assert_eq(rep_vals.to_array(), [3, 4])
+  rep_map.delete("missing")
+  assert_eq(rep_keys.to_array(), ["b", "c"])
+
+  // 3. common.spec.ts / coverage.spec.ts: on_change fires per mutation and unsubscribe stops delivery
+  let history_len = Ref(0)
+  let (obs_map, sub) = root.with_scope(fn() {
+    let m : @map.RxMap[Int32, Int32] = @map.RxMap::empty(rt)
+    let s = m.on_change(fn(_ps) { history_len.val += 1 })
+    (m, s)
+  })
+  obs_map.set(1, 1)
+  assert_eq(history_len.val, 1)
+  obs_map.set(2, 2)
+  assert_eq(history_len.val, 2)
+  sub.dispose()
+  obs_map.set(3, 3)
+  assert_eq(history_len.val, 2)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "stress: >=100-node dynamic nested RxMap[K, RxList[T]] and view-chain graph tears down with zero residue" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // Nested RxMap[Int32, RxList[Int32]] using physical_equal (non-Eq RxList values)
+  let groups : @map.RxMap[Int32, @list.RxList[Int32]] = root.with_scope(fn() {
+    @map.RxMap::empty_with_eq(rt, fn(a, b) { physical_equal(a, b) })
+  })
+  for i = 0; i < 12; i = i + 1 {
+    let bucket = root.with_scope(fn() {
+      @list.RxList::new(rt, [i * 10, i * 10 + 1])
+    })
+    groups.set(i, bucket)
+  }
+
+  // Primary numeric RxMap + 2-level derived RxMap chain + all 4 lazy views
+  let base : @map.RxMap[Int32, Int32] = root.with_scope(fn() {
+    let init : Array[(Int32, Int32)] = []
+    for i = 0; i < 20; i = i + 1 {
+      init.push((i, i * 2))
+    }
+    @map.RxMap::new(rt, init)
+  })
+  let doubled : @map.RxMap[Int32, Int32] = root.with_scope(fn() {
+    @map.RxMap::derived(
+      rt,
+      compute=fn(ctx, _writer) {
+        ctx.track_channel_same(base.patch_channel())
+        base.peek_entries().map(fn(p) { (p.0, p.1 * 2) })
+      },
+      apply_patch=fn(_ctx, writer, ps) {
+        for i = 0; i < ps.length(); i = i + 1 {
+          match ps[i] {
+            @patch.MapPatch::Add(key~, value~) => writer.set(key, value * 2)
+            @patch.MapPatch::Update(key~, old_value=_, new_value~) =>
+              writer.set(key, new_value * 2)
+            @patch.MapPatch::Delete(key~, old_value=_) => writer.delete(key)
+            @patch.MapPatch::Clear(deleted=_) => writer.clear()
+            @patch.MapPatch::Replace(added~, updated~, deleted~) => {
+              for j = 0; j < deleted.length(); j = j + 1 {
+                writer.delete(deleted[j].0)
+              }
+              for j = 0; j < updated.length(); j = j + 1 {
+                writer.set(updated[j].0, updated[j].2 * 2)
+              }
+              for j = 0; j < added.length(); j = j + 1 {
+                writer.set(added[j].0, added[j].1 * 2)
+              }
+            }
+          }
+        }
+        @patch.PatchApplyResult::Applied
+      },
+    )
+  })
+
+  // Materialize all 4 lazy views on groups, base, and doubled
+  let group_keys = groups.keys()
+  let group_vals = groups.values()
+  let group_size = groups.size()
+  let base_keys = base.keys()
+  let base_vals = base.values()
+  let base_entries = base.entries()
+  let base_size = base.size()
+  let der_keys = doubled.keys()
+  let der_vals = doubled.values()
+  let der_entries = doubled.entries()
+  let der_size = doubled.size()
+
+  // Child scopes hosting >=40 fine-grained per-key Computeds + autoruns + nested derived views
+  let child_scopes : Array[@core.OwnerScope] = []
+  let key_computeds : Array[@core.Computed[Int32]] = []
+  let total_autorun_ticks = Ref(0)
+  for s = 0; s < 6; s = s + 1 {
+    let cs = root.with_scope(fn() { rt.create_scope() })
+    child_scopes.push(cs)
+    cs.with_scope(fn() {
+      for k = 0; k < 6; k = k + 1 {
+        let key = s * 4 + k
+        let c = @core.Computed::new(rt, fn() {
+          let v1 = match base.get(key) {
+            Some(v) => v
+            None => 0
+          }
+          let v2 = match doubled.get(key) {
+            Some(v) => v
+            None => 0
+          }
+          let glen = match groups.get(key % 12) {
+            Some(lst) => lst.length().get()
+            None => 0
+          }
+          v1 + v2 + glen
+        })
+        ignore(c.get())
+        key_computeds.push(c)
+      }
+      ignore(
+        @core.autorun(rt, fn() {
+          total_autorun_ticks.val += 1
+          ignore(base_size.get())
+          ignore(der_size.get())
+          ignore(group_size.get())
+          ignore(der_keys.length().get())
+        }),
+      )
+    })
+  }
+
+  let peak_diag = rt.diagnostics()
+  assert_true(peak_diag.total_active_nodes() >= 100)
+  assert_true(peak_diag.active_edges > 0)
+
+  // Round 1: batched updates across nested RxList buckets + base RxMap
+  rt.batch(fn() {
+    for i = 0; i < 5; i = i + 1 {
+      base.set(i, i * 10)
+    }
+    base.set(20, 40)
+    base.set(21, 42)
+    base.delete(19)
+    match groups.peek_get(0) {
+      Some(l) => l.push(999)
+      None => ()
+    }
+    let extra_bucket = root.with_scope(fn() { @list.RxList::new(rt, [777]) })
+    groups.set(12, extra_bucket)
+    groups.delete(11)
+  })
+  assert_eq(base_size.get(), 21)
+  assert_eq(der_size.get(), 21)
+  assert_eq(group_size.get(), 12)
+  assert_eq(base_keys.to_array().length(), 21)
+  assert_eq(base_vals.to_array().length(), 21)
+  assert_eq(base_entries.to_array().length(), 21)
+  assert_eq(der_keys.to_array().length(), 21)
+  assert_eq(der_vals.to_array().length(), 21)
+  assert_eq(der_entries.to_array().length(), 21)
+  assert_eq(group_keys.to_array().length(), 12)
+  assert_eq(group_vals.to_array().length(), 12)
+  // key 0: base=0, doubled=0, group[0].len=3 => 3
+  assert_eq(key_computeds[0].get(), 3)
+  // key 1: base=10, doubled=20, group[1].len=2 => 32
+  assert_eq(key_computeds[1].get(), 32)
+
+  // Round 2: dispose half the child scopes dynamically mid-flight
+  for s = 0; s < 3; s = s + 1 {
+    child_scopes[s].dispose()
+  }
+  let mid_nodes = rt.diagnostics().total_active_nodes()
+  assert_true(mid_nodes < peak_diag.total_active_nodes())
+
+  // Round 3: batched replace + set + delete after partial teardown
+  rt.batch(fn() {
+    let next_entries : Array[(Int32, Int32)] = []
+    for i = 10; i < 25; i = i + 1 {
+      next_entries.push((i, i + 100))
+    }
+    base.replace(next_entries)
+    base.set(25, 125)
+    base.delete(10)
+  })
+  assert_eq(base_size.get(), 15)
+  assert_eq(der_size.get(), 15)
+  assert_eq(doubled.peek_get(25), Some(250))
+  assert_eq(der_entries.to_array().length(), 15)
+  // Verify surviving computed in child scope 3 (key 12: base=112, doubled=224, group[0].len=3 => 339)
+  assert_eq(key_computeds[18].get(), 339)
+
+  // Full teardown -> strict zero residue
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
