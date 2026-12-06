@@ -1,0 +1,54 @@
+# c=5 Independent Acceptance Verification (Clean Clone of 85aed7467fd47325dece8e97487130970857b85a)
+
+## 1. Clean Clone & Directory Boundary
+- Commit checked out in `/tmp/delta_accept_c5`: `85aed7467fd47325dece8e97487130970857b85a`
+- `git diff --name-only origin/main..85aed74`:
+  - `src/list/derived.mbt`
+  - `src/list/derived_test.mbt`
+  - `src/list/list.mbt`
+  - `src/list/list_test.mbt`
+  - `src/list/list_wbtest.mbt`
+  - `src/list/moon.pkg`
+  - `src/list/pkg.generated.mbti`
+  - `src/patch/channel.mbt`
+  - `src/patch/computed.mbt`
+  - `src/patch/moon.pkg`
+  - `src/patch/patch_test.mbt`
+  - `src/patch/patch_wbtest.mbt`
+  - `src/patch/pkg.generated.mbti`
+  - `src/patch/types.mbt`
+- `git diff --name-only 03ad474..85aed74 -- src/patch/`: empty (0 changes since M-01 completion)
+- `src/core/` & `src/delta.mbt`: 0 changes
+- `src/list/moon.pkg`: depends only on `fluxionlab/delta/core` and `fluxionlab/delta/patch`
+- `/Users/camus/Work/axii/data0` tracked diff (`git diff --stat`): empty (strictly read-only)
+
+## 2. Full CI Gate (`bash scripts/ci.sh`) on Clean Clone
+- [1/6] `moon fmt --check`: passed (31 tasks up to date)
+- [2/6] `moon info` + `git diff --exit-code -- '*.mbti'`: passed (0 drift)
+- [3/6] `moon check --deny-warn` (`native`, `js`, `wasm-gc`): 0 warnings, 0 errors
+- [4/6] `moon test --target native`: Total tests: 180, passed: 180, failed: 0
+- [5/6] `moon test --target js`: Total tests: 180, passed: 180, failed: 0
+- [6/6] `moon test --target wasm-gc`: Total tests: 180, passed: 180, failed: 0
+
+## 3. Package-Level Regression & M-02 Full Verification on Clean Clone
+- `moon test -p fluxionlab/delta/list --target native`: 72/72 passed
+- `moon test -p fluxionlab/delta/list --target js`: 72/72 passed
+- `moon test -p fluxionlab/delta/list --target wasm-gc`: 72/72 passed
+- `moon test -p fluxionlab/delta/patch --target native`: 22/22 passed
+- `moon test -p fluxionlab/delta/patch --target js`: 22/22 passed
+- `moon test -p fluxionlab/delta/patch --target wasm-gc`: 22/22 passed
+
+## 4. Independent Adversarial Probes on Clean Clone (7 Behavior Probes + 16 Exact Message Probes)
+### 4a. 7 Behavior Probes (`native`, `js`, `wasm-gc` -> 79/79 passed on all 3 targets)
+1. `multi-mutation in apply_patch coalesces into one batch and glitch-free Computed`: passed (1 downstream batch of 2 patches, 1 Computed recomputation, clean teardown)
+2. `partial writer mutation before FallbackFullRecompute stays consistent downstream`: passed (d1 & d2 both match final `[6, 4, 2, 8]` / `[7, 5, 3, 9]`, clean teardown)
+3. `initial compute sync emit and fallback atom set converge cleanly`: passed (both sync emit and fallback atom mutation inside initial `compute` converge without missing updates or leaks)
+4. `QueueScheduler concurrent patch + fallback in both orders skips stale apply_patch`: passed (`patch_runs == 0`, single `run_full` on `sched.flush()`, clean teardown)
+5. `d2 compute first-accessing d1.length() survives d2 fallback eval_scope teardown`: passed (`d1.length()` owned by `d1.own_scope`, keeps triggering `d2` across repeated fallbacks, clean teardown)
+6. `derived created inside rt.batch coalesces subsequent mutation in same batch`: passed (`patch_runs == 1`, `[2, 4, 6, 8]`, clean teardown)
+7. `on_change calling force_recompute and dispose during ReplaceAll leaks zero slots`: passed (`stage == 2`, `compute_runs == 3`, `is_clean() == true`)
+
+### 4b. 16 Exact Read-Only Abort Message Probes (`js` backend)
+- Tested all 15 public mutation methods on read-only derived `RxList` (using empty/no-op/out-of-bounds inputs such as `push_all([])`, `pop()` on empty, `shift()` on empty, `unshift_all([])`, `splice(0, 0)`, `set(999, 1)`, `replace_data([])`, `clear()` on empty, `reorder([])`, `reorder_with_info(empty)`, `reposition(999, 999)`, `swap(999, 999)`, `sort_self` on empty) plus `push` on disposed read-only derived list.
+- Result: `EXACT_RO_MSG_COUNT=16` (16/16 aborted specifically with `Error: Cannot mutate read-only derived RxList`).
+- Temporary clone `/tmp/delta_accept_c5` deleted after verification.

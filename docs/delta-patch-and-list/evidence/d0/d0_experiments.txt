@@ -1,0 +1,14 @@
+=== [Exp 1] moon check --deny-warn across native/js/wasm-gc (all planned APIs) ===
+Finished. moon: ran 9 tasks, now up to date
+Finished. moon: ran 9 tasks, now up to date
+Finished. moon: ran 9 tasks, now up to date
+=== [Exp 2] moon test across native/js/wasm-gc (depth-ordered fallback + zero residue) ===
+Total tests: 1, passed: 1, failed: 0.
+Total tests: 1, passed: 1, failed: 0.
+Total tests: 1, passed: 1, failed: 0.
+=== [Neg Control] Verify failing test is rejected by moon test ===
+[fluxionlab/delta] test patch/probe.mbt:248 ("neg_control_must_fail") failed: src/patch/probe.mbt:249:3-249:18@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+Total tests: 2, passed: 1, failed: 1.
+NEG_CONTROL_REJECTED_OK

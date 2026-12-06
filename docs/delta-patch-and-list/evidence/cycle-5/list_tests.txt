@@ -1,0 +1,6 @@
+=== moon test -p fluxionlab/delta/list --target native ===
+Total tests: 72, passed: 72, failed: 0.
+=== moon test -p fluxionlab/delta/list --target js ===
+Total tests: 72, passed: 72, failed: 0.
+=== moon test -p fluxionlab/delta/list --target wasm-gc ===
+Total tests: 72, passed: 72, failed: 0.

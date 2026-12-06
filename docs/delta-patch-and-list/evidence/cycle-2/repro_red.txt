@@ -1,0 +1,7 @@
+[fluxionlab/delta] test patch/patch_test.mbt:1157 ("DEF-01: PatchChannel, on_patch, and PatchableComputed created under pause_collect_child survive parent scope disposal") failed: src/patch/patch_test.mbt:1202:3-1202:38@fluxionlab/delta FAILED: `0 != 3`
+diff:
+-0 +3
+[fluxionlab/delta] test patch/patch_test.mbt:1221 ("DEF-01: PatchChannel created under autorun_with_options and Computed::new_with_options ctx.pause_collect_child survives reruns") failed: src/patch/patch_test.mbt:1281:5-1281:42@fluxionlab/delta FAILED: `0 != 2`
+diff:
+-0 +2
+Total tests: 22, passed: 20, failed: 2.

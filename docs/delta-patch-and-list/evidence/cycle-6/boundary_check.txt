@@ -1,0 +1,23 @@
+=== commit ===
+8d534e39f5e17c67475a8132b37aa322183cb929
+=== git diff --name-only origin/main -- src/ ===
+src/list/derived.mbt
+src/list/derived_test.mbt
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+src/list/stress_test.mbt
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+=== git status --short -- src/ ===
+=== git diff -- src/core src/delta.mbt ===
+=== data0 read-only check ===
+?? .cursor/
+?? prompt/

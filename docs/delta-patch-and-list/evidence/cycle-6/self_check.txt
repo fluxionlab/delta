@@ -1,0 +1,56 @@
+=== M-03-S1 Real Mutation Self-Check ===
+
+--- Mutation 1: Disable eval_scope.dispose() in src/patch/computed.mbt ---
+[fluxionlab/delta] test patch/patch_test.mbt:312 ("PatchableComputed: FullRecompute -> Patch, Applied / Unchanged / FallbackFullRecompute, dynamic dep switch") failed: src/patch/patch_test.mbt:423:5-423:48@fluxionlab/delta FAILED: `[] != ["c2-gen1", "c1-gen1"]`
+diff:
+-[] +["c2-gen1", "c1-gen1"]
+[fluxionlab/delta] test patch/patch_test.mbt:447 ("PatchableComputed: concurrent batch PatchChannel + fallback Atom/Computed skips stale apply_patch with zero residual wave") failed: src/patch/patch_test.mbt:523:5-523:29@fluxionlab/delta FAILED: `49 != 43`
+diff:
+-49 +43
+[fluxionlab/delta] test patch/patch_test.mbt:603 ("PatchableComputed: incremental dependency addition inside apply_patch") failed: src/patch/patch_test.mbt:643:5-643:41@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test patch/patch_test.mbt:652 ("PatchableComputed: QueueScheduler deferral, coalescing, clear recovery, and pre-flush dispose") failed: src/patch/patch_test.mbt:709:5-709:29@fluxionlab/delta FAILED: `42 != 31`
+diff:
+-42 +31
+[fluxionlab/delta] test patch/patch_test.mbt:845 ("PatchableComputed: adversarial cleanup disposing upstream, re-entrant emit/fallback/dispose, and autorun ownership") failed: src/patch/patch_test.mbt:868:5-868:32@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test patch/patch_test.mbt:1369 ("parity: nested batch coalescing, force_recompute + emit batch order, idempotent dispose on_cleanup, and inner computed teardown") failed: src/patch/patch_test.mbt:1440:3-1440:33@fluxionlab/delta FAILED: `0 != 1`
+diff:
+-0 +1
+[fluxionlab/delta] test patch/patch_wbtest.mbt:45 ("wb: eval_scope replacement on fallback and zero orphan scope when cleanup disposes self") failed: src/patch/patch_wbtest.mbt:91:5-91:35@fluxionlab/delta FAILED: `true` is not false
+[fluxionlab/delta] test patch/patch_wbtest.mbt:121 ("wb: stale emit during eval_scope cleanup does not leak into pending or trigger apply_patch") failed: src/patch/patch_wbtest.mbt:168:5-168:30@fluxionlab/delta FAILED: `210 != 205`
+diff:
+-210 +205
+Total tests: 24, passed: 16, failed: 8.
+MUTATION_1_CAUGHT_OK
+
+--- Mutation 2: Make RxList::each call self.at(i) (polluting index_sigs) ---
+[fluxionlab/delta] test list/list_wbtest.mbt:56 ("wb: to_array and each inside tracking never allocate index_sigs") failed: src/list/list_wbtest.mbt:83:3-83:41@fluxionlab/delta FAILED: `3 != 0`
+diff:
+-3 +0
+[fluxionlab/delta] test list/list_wbtest.mbt:258 ("wb: derived RxList to_array and each track iterate_sig without allocating index_sigs") failed: src/list/list_wbtest.mbt:300:3-300:40@fluxionlab/delta FAILED: `3 != 0`
+diff:
+-3 +0
+[fluxionlab/delta] test list/list_wbtest.mbt:319 ("wb: stress >=100 dynamic RxList nodes keep fast paths clean and clear all internal maps on disposal") failed: src/list/list_wbtest.mbt:392:5-392:55@fluxionlab/delta FAILED: `5 != 0`
+diff:
+-5 +0
+Total tests: 79, passed: 76, failed: 3.
+MUTATION_2_CAUGHT_OK
+
+--- Mutation 3: Broadcast notify_index_range in RxList::set_unchecked ---
+[fluxionlab/delta] test list/stress_test.mbt:566 ("stress: >=100 dynamic nested RxList & PatchableComputed graph with all mutators, zero index misfires, partial teardown/rebuild, and zero residue") failed: src/list/stress_test.mbt:754:3-754:46@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test list/list_test.mbt:454 ("fine-grained at(index): zero misfires on unrelated mutations, OOB growth, and shrink wake-up") failed: src/list/list_test.mbt:488:3-488:26@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test list/derived_test.mbt:60 ("derived: initial compute emits no patch, incremental patches forward precisely, and at(0) has zero false triggers") failed: src/list/derived_test.mbt:116:3-116:28@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test list/derived_test.mbt:599 ("derived: per-item child OwnerScope, nested item Atom effect via writer, and deterministic cleanup") failed: src/list/derived_test.mbt:713:3-713:28@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 79, passed: 75, failed: 4.
+MUTATION_3_CAUGHT_OK
+
+=== All 3 mutations caught and cleanly reverted ===

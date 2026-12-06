@@ -1,0 +1,38 @@
+=== Clean Clone Commit ===
+ead8bb39b5dab042e62fcb5a40f203a155b38d8c
+=== Directory Boundary (origin/main..HEAD -- src/) ===
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+=== Full CI Gate (bash scripts/ci.sh) ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 25 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 6 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 8 tasks, now up to date
+Finished. moon: ran 8 tasks, now up to date
+Finished. moon: ran 8 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 104, passed: 104, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 104, passed: 104, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 104, passed: 104, failed: 0.
+==> All delta CI gates passed.
+=== Patch Package 3-Target Tests ===
+Total tests: 18, passed: 18, failed: 0.
+Total tests: 18, passed: 18, failed: 0.
+Total tests: 18, passed: 18, failed: 0.
+=== Adversarial Repro DEF-01 (native) ===
+[fluxionlab/delta] test patch/patch_test.mbt:1174 ("repro DEF-01: PatchChannel created under pause_collect_child survives parent scope disposal") failed: src/patch/patch_test.mbt:1192:3-1192:38@fluxionlab/delta FAILED: `0 != 1`
+diff:
+-0 +1
+[fluxionlab/delta] test patch/patch_test.mbt:1201 ("repro DEF-01b: PatchChannel created inside autorun with pause_collect_child survives autorun rerun") failed: src/patch/patch_test.mbt:1223:5-1223:40@fluxionlab/delta FAILED: `0 != 1`
+diff:
+-0 +1
+Total tests: 20, passed: 18, failed: 2.

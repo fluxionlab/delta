@@ -1,0 +1,57 @@
+=== Mutation 1: disable on_replace ReplaceAll in RxList::derived ===
+[fluxionlab/delta] test list/derived_test.mbt:309 ("derived: fallback via apply_patch, fallback Atom, concurrent batch skip, and force_recompute") failed: src/list/derived_test.mbt:370:3-370:45@fluxionlab/delta FAILED: `[2, 4, 6] != [6, 4, 2]`
+diff:
+[-2 +6, 4, -6 +2]
+[fluxionlab/delta] test list/derived_test.mbt:449 ("derived: empty-to-empty fallback emits no ReplaceAll while non-empty transitions emit ReplaceAll") failed: src/list/derived_test.mbt:488:3-488:39@fluxionlab/delta FAILED: `[] != [2]`
+diff:
+-[] +[2]
+[fluxionlab/delta] test list/derived_test.mbt:507 ("derived: multi-source heterogeneous Patch type P with writer methods and peek accessors") failed: src/list/derived_test.mbt:587:3-587:66@fluxionlab/delta FAILED: `[1, 2, 3, 5, 10, 20] != [101, 102, 103, 105, 110, 120]`
+diff:
+-[1, 2, 3, 5, 10, 20] +[101, 102, 103, 105, 110, 120]
+[fluxionlab/delta] test list/derived_test.mbt:749 ("derived: QueueScheduler defers incremental patches and force_recompute, coalescing in batch") failed: src/list/derived_test.mbt:795:3-795:40@fluxionlab/delta FAILED: `[2] != [2, 1]`
+diff:
+[2, +1]
+[fluxionlab/delta] test list/derived_test.mbt:1173 ("derived: fallback shrink wakes tail at(index) & length(), and cascades ReplaceAll through chain") failed: src/list/derived_test.mbt:1242:3-1242:39@fluxionlab/delta FAILED: `[10, 20, 30, 40] != [10, 20]`
+diff:
+[10, 20, -30, -40]
+[fluxionlab/delta] test list/list_wbtest.mbt:258 ("wb: derived RxList to_array and each track iterate_sig without allocating index_sigs") failed: src/list/list_wbtest.mbt:310:3-310:70@fluxionlab/delta FAILED: `[[3, 6, 9], [3, 6, 9, 12]] != [[3, 6, 9], [3, 6, 9, 12], [12, 6, 9, 3]]`
+diff:
+[[3, 6, 9], [3, 6, 9, 12], +[12, 6, 9, 3]]
+Total tests: 72, passed: 66, failed: 6.
+MUTATION_1_REJECTED_OK (exit=2)
+
+=== Mutation 2: leak PatchableComputed outside list.own_scope.with_scope ===
+[fluxionlab/delta] test list/derived_test.mbt:309 ("derived: fallback via apply_patch, fallback Atom, concurrent batch skip, and force_recompute") failed: src/list/derived_test.mbt:439:3-439:33@fluxionlab/delta FAILED: `5 != 6`
+diff:
+-5 +6
+[fluxionlab/delta] test list/derived_test.mbt:808 ("derived: ownership isolation under without_owner, pause_collect_child, and transient autorun length()") failed: src/list/derived_test.mbt:875:3-875:43@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test list/derived_test.mbt:1010 ("derived: teardown reentrancy (self-dispose in compute, cleanup, and apply_patch) leaks zero slots") failed: src/list/derived_test.mbt:1059:3-1059:34@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+[fluxionlab/delta] test list/derived_test.mbt:1119 ("derived: rt.pause_collect_child detaches cleanly, upstream early dispose, and autorun-scoped rerun disposal") failed: src/list/derived_test.mbt:1169:3-1169:43@fluxionlab/delta FAILED: `false` is not true
+Total tests: 72, passed: 68, failed: 4.
+MUTATION_2_REJECTED_OK (exit=2)
+
+=== Mutation 3: disable assert_mutable read-only guard ===
+[fluxionlab/delta] test list/derived_test.mbt:1268 ("panic derived: readonly rejects push") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1276 ("panic derived: readonly rejects push_all") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1284 ("panic derived: readonly rejects pop") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1292 ("panic derived: readonly rejects shift") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1300 ("panic derived: readonly rejects unshift") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1308 ("panic derived: readonly rejects unshift_all") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1316 ("panic derived: readonly rejects splice") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1324 ("panic derived: readonly rejects set") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1332 ("panic derived: readonly rejects replace_data") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1340 ("panic derived: readonly rejects clear") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1348 ("panic derived: readonly rejects reorder") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1356 ("panic derived: readonly rejects reorder_with_info") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1365 ("panic derived: readonly rejects reposition") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1373 ("panic derived: readonly rejects swap") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1381 ("panic derived: readonly rejects sort_self") failed: panic is expected
+[fluxionlab/delta] test list/derived_test.mbt:1389 ("panic derived: readonly rejects even no-op push_all([]) on empty derived list") failed: panic is expected
+[fluxionlab/delta] test list/list_wbtest.mbt:184 ("panic wb: readonly RxList rejects push") failed: panic is expected
+Total tests: 72, passed: 55, failed: 17.
+MUTATION_3_REJECTED_OK (exit=2)
+
+=== Restored verification (js) ===
+Total tests: 72, passed: 72, failed: 0.

@@ -1,0 +1,72 @@
+=== c=4 Independent Acceptance Verification (Clean Clone) ===
+Commit verified: 9a7ed46a6c34ca086bf188d100a8d906a9b80691
+Base baseline:   cf5ad27bbfc71e787f7a6e48b417513d74b686ea
+M-01 commit:     03ad4749281a061693c7fee285929699f0e61f63
+Prev M-02-S1:    399f3dfbbe08f479d9147f9e2415dcb842949fb3
+
+--- Directory Boundary Check (cf5ad27..9a7ed46 -- src/) ---
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+
+--- M-02 Diff Boundary Check (03ad474..9a7ed46 -- src/) ---
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+(src/patch/ unchanged since 03ad474; src/core/ and src/delta.mbt untouched; /Users/camus/Work/axii/data0 untouched)
+
+--- Diff 399f3df..9a7ed46 ---
+ src/list/list.mbt      | 34 +++++++++++---------
+ src/list/list_test.mbt | 84 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 104 insertions(+), 14 deletions(-)
+
+--- Clean Clone Full CI (bash scripts/ci.sh) ---
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 29 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 8 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 150, passed: 150, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 150, passed: 150, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 150, passed: 150, failed: 0.
+==> All delta CI gates passed.
+
+--- Clean Clone src/list Three-Target Tests ---
+moon test -p fluxionlab/delta/list --target native  -> Total tests: 42, passed: 42, failed: 0.
+moon test -p fluxionlab/delta/list --target js      -> Total tests: 42, passed: 42, failed: 0.
+moon test -p fluxionlab/delta/list --target wasm-gc -> Total tests: 42, passed: 42, failed: 0.
+
+--- Independent Exact Abort-Message Probes (js & wasm-gc on clean clone) ---
+1. reposition(2147483647, 2147483647)         -> Error: start index out of range    (src/list/list.mbt:641)
+2. swap(2147483647, 2147483647)               -> Error: start index out of range    (src/list/list.mbt:641)
+3. reposition(0, 2147483647)                  -> Error: newStart index out of range (src/list/list.mbt:644)
+4. swap(0, 2147483647)                        -> Error: newStart index out of range (src/list/list.mbt:644)
+5. reposition(1, 2, limit=2147483647)         -> Error: start index out of range    (src/list/list.mbt:641)
+6. reposition(0, 2, limit=2)                  -> Error: newStart index out of range (src/list/list.mbt:644)
+7. swap(1, 2, limit=2) on len 4               -> Error: swap ranges overlap         (src/list/list.mbt:705)
+Result: 7/7 exact messages & source lines verified on both js and wasm-gc.
+
+--- Independent Additional Edge Probes (native / js / wasm-gc on clean clone) ---
+1. splice Int32 min/max (-2147483648 / 2147483647) + tracked at(2147483647) & at(-2147483648) zero misfire + clean dispose
+2. exact tight-fit block reposition/swap (start + limit == len) & full-length no-op
+3. panic empty list reposition(-2147483648, -2147483648)
+4. panic empty list swap(2147483647, 2147483647)
+5. panic swap(1, 2, limit=2) on len 3
+Result: 47/47 passed across native, js, and wasm-gc (temporary clone deleted after verification).

@@ -1,0 +1,26 @@
+=== M-01-S1 Pre-Acceptance Mutation Self-Check ===
+
+1. Mutation 1 (Depth Ordering): Flattened driver_inner to same scope depth as eval_scope in src/patch/computed.mbt.
+   - Result: FAILED as expected (15/18 passed, 3/18 failed).
+   - Caught by:
+     * PatchableComputed: concurrent batch PatchChannel + fallback Atom/Computed skips stale apply_patch with zero residual wave (apply_runs: 1 != 0)
+     * PatchableComputed: track_signal_with coalescing with PatchChannel and fallback preemption ([[10], [3], [14]] != [[10], [3, 14]])
+     * wb: detached PatchableComputed (without_owner) preserves depth ordering and zero residue (apply_calls: 1 != 0)
+   - Restored: YES.
+
+2. Mutation 2 (N-02 Residual Wave Short-Circuit): Removed `if !state.needs_full.val && state.pending.is_empty() { return }` in src/patch/computed.mbt.
+   - Result: FAILED as expected (14/18 passed, 4/18 failed).
+   - Caught by:
+     * PatchableComputed: concurrent batch PatchChannel + fallback Atom/Computed skips stale apply_patch with zero residual wave (apply_runs: 1 != 0)
+     * PatchableComputed: track_signal_with coalescing with PatchChannel and fallback preemption ([[10], [3, 14], []] != [[10], [3, 14]])
+     * wb: stale emit during eval_scope cleanup does not leak into pending or trigger apply_patch (apply_calls: 1 != 0)
+     * wb: detached PatchableComputed (without_owner) preserves depth ordering and zero residue (apply_calls: 1 != 0)
+   - Restored: YES.
+
+3. Mutation 3 (Unsubscribe Cleanup): Omitted `remove_patch_sub(subs, token)` in `eval_scope.on_cleanup` in src/patch/computed.mbt.
+   - Result: FAILED as expected (9/18 passed, 9/18 failed + unused_value warning).
+   - Caught by 9 whitebox & blackbox tests checking subscriber_count() == 0 and stale channel isolation.
+   - Restored: YES.
+
+4. Post-restoration full CI (`bash scripts/ci.sh`):
+   - All 6 gates PASSED (moon fmt --check, .mbti zero drift, moon check --deny-warn native/js/wasm-gc, moon test 104/104 native/js/wasm-gc).

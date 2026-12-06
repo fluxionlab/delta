@@ -1,0 +1,6 @@
+=== list native ===
+Total tests: 79, passed: 79, failed: 0.
+=== list js ===
+Total tests: 79, passed: 79, failed: 0.
+=== list wasm-gc ===
+Total tests: 79, passed: 79, failed: 0.

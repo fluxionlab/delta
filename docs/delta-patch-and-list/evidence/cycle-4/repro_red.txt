@@ -1,0 +1,10 @@
+=== [DEF-02 Repro Red] js ===
+[fluxionlab/delta] test list/list_test.mbt:1032 ("panic reposition: Int32 max start == new_start must abort (DEF-02)") failed: panic is expected
+[fluxionlab/delta] test list/list_test.mbt:1039 ("panic swap: Int32 max start == new_start must abort (DEF-02)") failed: panic is expected
+Total tests: 32, passed: 30, failed: 2.
+JS_REPRO_RED_OK
+=== [DEF-02 Repro Red] wasm-gc ===
+[fluxionlab/delta] test list/list_test.mbt:1032 ("panic reposition: Int32 max start == new_start must abort (DEF-02)") failed: panic is expected
+[fluxionlab/delta] test list/list_test.mbt:1039 ("panic swap: Int32 max start == new_start must abort (DEF-02)") failed: panic is expected
+Total tests: 32, passed: 30, failed: 2.
+WASM_GC_REPRO_RED_OK

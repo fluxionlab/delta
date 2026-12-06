@@ -1,0 +1,41 @@
+=== git rev-parse HEAD ===
+85aed7467fd47325dece8e97487130970857b85a
+=== git diff --name-only origin/main -- src/ ===
+src/list/derived.mbt
+src/list/derived_test.mbt
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+=== git diff --name-only 03ad474..HEAD -- src/ ===
+src/list/derived.mbt
+src/list/derived_test.mbt
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+=== bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 31 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 180, passed: 180, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 180, passed: 180, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 180, passed: 180, failed: 0.
+==> All delta CI gates passed.

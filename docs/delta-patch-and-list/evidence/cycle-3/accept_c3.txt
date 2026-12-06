@@ -1,0 +1,77 @@
+Cloning into '/tmp/delta_accept_c3'...
+done.
+Note: switching to '399f3dfbbe08f479d9147f9e2415dcb842949fb3'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+HEAD is now at 399f3df feat(list): implement mutable RxList container, 12 mutators, fine-grained tracking, and fast paths (M-02-S1)
+=== [1] Directory boundary check ===
+--- diff cf5ad27..399f3df -- src/ ---
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+--- diff 03ad474..399f3df -- src/ ---
+src/list/list.mbt
+src/list/list_test.mbt
+src/list/list_wbtest.mbt
+src/list/moon.pkg
+src/list/pkg.generated.mbti
+--- data0 read-only check ---
+?? .cursor/
+?? prompt/
+=== [2] Full CI on clean clone ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 29 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 8 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 138, passed: 138, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 138, passed: 138, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 138, passed: 138, failed: 0.
+==> All delta CI gates passed.
+=== [3] src/list tests across 3 targets ===
+Total tests: 30, passed: 30, failed: 0.
+Total tests: 30, passed: 30, failed: 0.
+Total tests: 30, passed: 30, failed: 0.
+=== [4] Adversarial probes (Probes 1-4 + DEF-02 repro Probes 5-6) ===
+--- native ---
+Total tests: 36, passed: 36, failed: 0.
+native_rc=0
+--- js ---
+[fluxionlab/delta] test list/accept_c3_probe_test.mbt:205 ("panic probe 5 (DEF-02): reposition Int32 overflow start == new_start must abort") failed: panic is expected
+[fluxionlab/delta] test list/accept_c3_probe_test.mbt:212 ("panic probe 6 (DEF-02): swap Int32 overflow start == new_start must abort") failed: panic is expected
+Total tests: 36, passed: 34, failed: 2.
+js_rc=2
+--- wasm-gc ---
+[fluxionlab/delta] test list/accept_c3_probe_test.mbt:205 ("panic probe 5 (DEF-02): reposition Int32 overflow start == new_start must abort") failed: panic is expected
+[fluxionlab/delta] test list/accept_c3_probe_test.mbt:212 ("panic probe 6 (DEF-02): swap Int32 overflow start == new_start must abort") failed: panic is expected
+Total tests: 36, passed: 34, failed: 2.
+wasm_gc_rc=2

@@ -1,0 +1,24 @@
+=== [Mutation 1] splice shrink end_idx = new_len (omit deleted tail wake-up) ===
+[fluxionlab/delta] test list/list_test.mbt:454 ("fine-grained at(index): zero misfires on unrelated mutations, OOB growth, and shrink wake-up") failed: src/list/list_test.mbt:549:3-549:28@fluxionlab/delta FAILED: `Some(400) != None`
+diff:
+-Some(400) +None
+[fluxionlab/delta] test list/list_wbtest.mbt:102 ("wb: sparse index_sigs allocation, negative index skip, and disposal cleanup") failed: src/list/list_wbtest.mbt:144:3-144:28@fluxionlab/delta FAILED: `Some(9) != None`
+diff:
+-Some(9) +None
+Total tests: 30, passed: 28, failed: 2.
+MUTATION_1_REJECTED_OK
+=== [Mutation 2] set_unchecked notifies full range instead of single index ===
+[fluxionlab/delta] test list/list_test.mbt:454 ("fine-grained at(index): zero misfires on unrelated mutations, OOB growth, and shrink wake-up") failed: src/list/list_test.mbt:488:3-488:26@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 30, passed: 29, failed: 1.
+MUTATION_2_REJECTED_OK
+=== [Mutation 3] length() allocates Atom in caller scope instead of own_scope ===
+[fluxionlab/delta] test list/list_test.mbt:212 ("set, replace_data, and clear emit exact patches and respect no-ops") failed: src/list/list_test.mbt:263:3-263:37@fluxionlab/delta FAILED: `3 != 0`
+diff:
+-3 +0
+[fluxionlab/delta] test list/list_test.mbt:600 ("lazy length() owned by list scope survives transient autorun reruns/disposal and works with once") failed: src/list/list_test.mbt:617:3-617:40@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test list/list_test.mbt:750 ("scope detachment: without_owner, pause_collect_child, autorun pause_collect_child, and disposed safety") failed: src/list/list_test.mbt:788:3-788:43@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test list/list_wbtest.mbt:102 ("wb: sparse index_sigs allocation, negative index skip, and disposal cleanup") failed: src/list/list_wbtest.mbt:160:3-160:43@fluxionlab/delta FAILED: `false` is not true
+Total tests: 30, passed: 26, failed: 4.
+MUTATION_3_REJECTED_OK

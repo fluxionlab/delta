@@ -1,0 +1,63 @@
+# Cycle 2 Independent Acceptance Verification Evidence (M-01-S1 / DEF-01 Closure)
+
+- Verified commit (clean clone `/tmp/delta_accept_c2`): `03ad4749281a061693c7fee285929699f0e61f63`
+- Base commit (`origin/main`): `cf5ad27bbfc71e787f7a6e48b417513d74b686ea`
+
+## 1. Directory Boundary Check (`git diff --name-only cf5ad27..03ad474 -- src/`)
+```text
+src/patch/channel.mbt
+src/patch/computed.mbt
+src/patch/moon.pkg
+src/patch/patch_test.mbt
+src/patch/patch_wbtest.mbt
+src/patch/pkg.generated.mbti
+src/patch/types.mbt
+```
+- Only `src/patch/` modified under `src/` (zero changes to `src/core/`, `src/delta.mbt`, or any other package).
+- Read-only reference `/Users/camus/Work/axii/data0`: zero tracked modifications (`git status -s` shows only pre-existing untracked `.cursor/` and `prompt/`).
+
+## 2. Full Repository CI Gate (`bash scripts/ci.sh` on clean clone)
+```text
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 25 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 6 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 8 tasks, now up to date
+Finished. moon: ran 8 tasks, now up to date
+Finished. moon: ran 8 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 108, passed: 108, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 108, passed: 108, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 108, passed: 108, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 3. `src/patch` Package Tests (`native` / `js` / `wasm-gc`)
+```text
+moon test -p fluxionlab/delta/patch --target native  -> Total tests: 22, passed: 22, failed: 0.
+moon test -p fluxionlab/delta/patch --target js      -> Total tests: 22, passed: 22, failed: 0.
+moon test -p fluxionlab/delta/patch --target wasm-gc -> Total tests: 22, passed: 22, failed: 0.
+```
+- `DEF-01` regression coverage verified:
+  - `rt.pause_collect_child()` (`PatchChannel`, `on_patch`, `PatchableComputed`) survives parent disposal, delivers subsequent `emit` / `emit_batch`, zero residue after explicit `dispose`.
+  - `autorun_with_options` & `Computed::new_with_options` (`ctx.pause_collect_child()`) survives reruns and disposal, external subscribers remain intact (`subscriber_count() == 2 / 1`), zero residue after explicit `dispose`.
+  - `without_owner` & top-level unowned vs normal owned scope cascade cleanup.
+  - Whitebox early `ch.dispose()` inside long-lived parent scope immediately reclaims Arena scopes/signals/effects/edges.
+
+## 4. Additional Independent Adversarial Probes (6 tests in clean clone, cleaned up after run)
+1. `adv-c2: nested pause_collect_child count semantics for PatchChannel` (double pause + single resume remains detached; second resume re-attaches).
+2. `adv-c2: track_signal_with registered before track_signal_fallback still skips apply_patch in same batch` (`apply_calls == 0`, `compute_calls == 2`).
+3. `adv-c2: re-entrant emit during apply_patch returning FallbackFullRecompute leaves no residual wave` (`apply_calls == 1`, `compute_calls == 2`, `pc.peek() == 50`).
+4. `adv-c2: re-entrant emit during non-initial full recompute compute(ctx) is delivered` (`pc.peek() == 25`).
+5. `adv-c2: sub1 map_patch disposing upstream PatchChannel mid-emit safely skips sub2` (`sub2_calls == 0`, `subscriber_count() == 0`).
+6. `adv-c2: on_replace disposing self suppresses downstream output_sig notification` (`out_runs == 1`, `is_clean() == true`).
+
+Result across all 3 backends (`native`, `js`, `wasm-gc`):
+```text
+Total tests: 28, passed: 28, failed: 0.
+Total tests: 28, passed: 28, failed: 0.
+Total tests: 28, passed: 28, failed: 0.
+```

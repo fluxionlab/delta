@@ -1,0 +1,6 @@
+=== patch native ===
+Total tests: 24, passed: 24, failed: 0.
+=== patch js ===
+Total tests: 24, passed: 24, failed: 0.
+=== patch wasm-gc ===
+Total tests: 24, passed: 24, failed: 0.

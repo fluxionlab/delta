@@ -1,0 +1,60 @@
+# c=6 Independent Acceptance Evidence (M-03 & Final Task Verification)
+
+- Checkpoint commit: `8d534e39f5e17c67475a8132b37aa322183cb929`
+- Clean clone path: `/tmp/delta_accept_c6` (removed after verification)
+- Date: 2026-12-06
+
+## 1. Full CI Gate on Clean Clone (`bash scripts/ci.sh`)
+
+```text
+HEAD is now at 8d534e3 test(patch,list): add data0 spec parity tests and >=100-node dynamic zero-residue stress suite (M-03-S1)
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 32 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 8 tasks, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+Finished. moon: ran 11 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 189, passed: 189, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 189, passed: 189, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 189, passed: 189, failed: 0.
+==> All delta CI gates passed.
+```
+
+## 2. Per-Package Verification Across All 3 Backends
+
+- `fluxionlab/delta/patch`: `native` 24/24, `js` 24/24, `wasm-gc` 24/24 (0 failed)
+- `fluxionlab/delta/list`: `native` 79/79, `js` 79/79, `wasm-gc` 79/79 (0 failed)
+- `fluxionlab/delta/core`: `native` 85/85 (0 failed; no regression)
+- `fluxionlab/delta` (root facade): `native` 1/1 (0 failed; no regression)
+- Total: `85 + 1 + 24 + 79 = 189/189` across all 3 targets.
+
+## 3. Directory Boundary, Dependency Graph & Read-Only Reference Verification
+
+- `git diff --name-only origin/main..8d534e39f5e17c67475a8132b37aa322183cb929 -- src/`:
+  - `src/patch/`: `channel.mbt`, `computed.mbt`, `moon.pkg`, `patch_test.mbt`, `patch_wbtest.mbt`, `pkg.generated.mbti`, `types.mbt` (7 files; `moon.pkg` imports ONLY `fluxionlab/delta/core`)
+  - `src/list/`: `derived.mbt`, `derived_test.mbt`, `list.mbt`, `list_test.mbt`, `list_wbtest.mbt`, `moon.pkg`, `pkg.generated.mbti`, `stress_test.mbt` (8 files; `moon.pkg` imports ONLY `fluxionlab/delta/core`, `fluxionlab/delta/patch`)
+- `git diff --name-only origin/main..8d534e39f5e17c67475a8132b37aa322183cb929 -- src/core/ src/delta.mbt`: empty (zero modifications)
+- `git -C /Users/camus/Work/axii/data0 diff --stat`: empty (zero modifications to tracked reference files)
+
+## 4. Independent Downstream API Readiness & Adversarial Probes (Clean Clone)
+
+Created a temporary external test package `src/probe_downstream/` inside `/tmp/delta_accept_c6` importing ONLY `fluxionlab/delta/core`, `fluxionlab/delta/patch`, and `fluxionlab/delta/list` (for `"test"`), exercising 5 independent scenarios:
+
+1. **Q-03 (`map_with_index` on 100 items)**: `RxList::derived` + per-item `OwnerScope` + per-item index `Atom[Int32]` + `ReorderInfo` swap; verified `push` executes map closure strictly 1 time ($O(1)$), `swap(10, 20)` executes map closure 0 times, unrelated index-0 atom watcher has 0 re-runs, and `root.dispose()` cleans all 101 item scopes with `RetainedDiagnostics::is_clean() == true`.
+2. **Q-04 (`RxMap` / `RxSet` Patch ADT + scope-owned derived `keys()`)**: constructed & matched all `MapPatch` (`Add`/`Update`/`Delete`/`Replace`/`Clear`) and `SetPatch` (`Add`/`Delete`/`Replace`) variants; verified `RxList::derived` created under `map_scope` survives transient `autorun` rerun & disposal and leaves `RetainedDiagnostics::is_clean() == true`.
+3. **Q-06 (`create_selection` $O(1)$ toggle + `auto_reset`)**: multi-source heterogeneous `RxList` + `Atom[Int32?]` via `track_channel` + `track_atom_with`; verified switching selection triggers only old & new indices (unrelated index 0 recomputes = 0), deleting selected item auto-resets `Atom` to `None`, and disposal leaves zero residue.
+4. **Adversarial (`rt.batch` throwing checked error)**: verified mutations inside a `rt.batch` block that raises a MoonBit `suberror` still flush pending patches to derived `RxList` and `PatchableComputed` and leave `RetainedDiagnostics::is_clean() == true`.
+5. **Adversarial (zero allocation on disposed channel/list)**: verified calling `on_patch`, `on_change`, `length()`, and `at(0)` after `dispose()` allocates 0 Arena scopes/atoms/signals/effects (`created_*` unchanged, `is_clean() == true`).
+
+Results across all 3 targets:
+- `moon check --deny-warn --target native / js / wasm-gc`: 0 warnings, 0 errors
+- `moon test -p fluxionlab/delta/probe_downstream --target native`: 5/5 passed
+- `moon test -p fluxionlab/delta/probe_downstream --target js`: 5/5 passed
+- `moon test -p fluxionlab/delta/probe_downstream --target wasm-gc`: 5/5 passed
+
+Temporary clone `/tmp/delta_accept_c6` removed after verification.
