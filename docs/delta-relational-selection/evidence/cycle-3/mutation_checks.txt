@@ -1,0 +1,76 @@
+=== M1: Break group_by source-order insertion (append to end instead of find_bucket_insert_pos) ===
+[fluxionlab/delta] test relational/relational_test.mbt:289 ("group_by: Clear, ReplaceAll, duplicates without Eq, dynamic Atom/Computed keys, and same-batch delete+key change") failed: src/relational/relational_test.mbt:332:3-335:4@fluxionlab/delta FAILED: `[2, 1] != [1, 2]`
+diff:
+-[2, 1] +[1, 2]
+[fluxionlab/delta] test relational/relational_test.mbt:1057 ("group_by: dynamically created bucket survives deletion of its creator item; mixed-key Splice and SetAt migration") failed: src/relational/relational_test.mbt:1116:3-1118:5@fluxionlab/delta FAILED: `[0, 6, 7] != [0, 7, 6]`
+diff:
+[0, -6 +7, -7 +6]
+[fluxionlab/delta] test relational/differential_test.mbt:880 ("diff fuzz: group_by 150-step SyncScheduler + 120-step QueueScheduler deterministic differential model") failed: src/relational/differential_test.mbt:66:5-66:35@fluxionlab/delta FAILED: `[35, 37] != [37, 35]`
+diff:
+-[35, 37] +[37, 35]
+Total tests: 35, passed: 32, failed: 3.
+M1 exit_code=2 (expected != 0)
+
+=== M2: Break to_map slot_keys alignment on Reorder (omit apply_reorder) ===
+to_map: duplicate key
+PanicError
+    at @fluxionlab/delta/relational.to_map_with_eq[Int, Int].anon(l43) (/Users/camus/Work/fluxionlab/delta/src/relational/to_map.mbt:67)
+    at @fluxionlab/delta/map.RxMap::derived_with_eq[Int, Int, @fluxionlab/delta/patch.ListPatch[(Int, Int)]].anon(l152) (/Users/camus/Work/fluxionlab/delta/src/map/derived.mbt:152)
+    at @fluxionlab/delta/core.Runtime::batch[@fluxionlab/delta/patch.PatchApplyResult] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:320)
+    at @fluxionlab/delta/map.RxMap::derived_with_eq[Int, Int, @fluxionlab/delta/patch.ListPatch[(Int, Int)]].anon(l148) (/Users/camus/Work/fluxionlab/delta/src/map/derived.mbt:152)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/patch.ListPatch[(Int, Int)]].anon(l363) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/scope.mbt:43)
+    at @fluxionlab/delta/core.OwnerScope::with_scope[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/scope.mbt:118)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/patch.ListPatch[(Int, Int)]].anon(l362) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:363)
+    at @fluxionlab/delta/core.Runtime::untrack[@fluxionlab/delta/patch.PatchOutcome[Unit]] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:286)
+    at @fluxionlab/delta/patch.PatchableComputed::new[Unit, @fluxionlab/delta/patch.ListPatch[(Int, Int)]].anon(l319) (/Users/camus/Work/fluxionlab/delta/src/patch/computed.mbt:362)
+    at @fluxionlab/delta/core.Runtime::run_effect_guarded (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1386)
+    at @fluxionlab/delta/core.Runtime::flush_isolated (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1676)
+    at @fluxionlab/delta/core.Runtime::flush.anon(l1476) (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1476)
+    at @fluxionlab/delta/core.Runtime::with_isolated_context[Unit] (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:303)
+    at @fluxionlab/delta/core.Runtime::flush (/Users/camus/Work/fluxionlab/delta/src/core/runtime.mbt:1476)
+    ...
+Error: failed to run test for target Native
+
+Caused by:
+    Failed to run the test: /Users/camus/Work/fluxionlab/delta/_build/native/debug/test/relational/relational.blackbox_test.exe
+    The test executable exited with signal: 6 (SIGABRT)
+    Active test at executable exit:
+      - /Users/camus/Work/fluxionlab/delta/src/relational/differential_test.mbt:892 "diff fuzz: to_map and to_map_with_eq 150-step SyncScheduler + 120-step QueueScheduler deterministic differential model"
+M2 exit_code=255 (expected != 0)
+
+=== M3: Break duplicate-element auto_reset guard in selection.mbt ===
+[fluxionlab/delta] test selection/selection_test.mbt:990 ("N-02(1): duplicate source elements handle Splice, SetAt, Reorder, and auto_reset safely") failed: src/selection/selection_test.mbt:1005:5-1005:42@fluxionlab/delta FAILED: `None != Some("a")`
+diff:
+-None +Some("a")
+[fluxionlab/delta] test selection/selection_test.mbt:1033 ("all 5 ListPatch kinds across create_selection, create_selections, and non-Eq create_index_key_selection") failed: src/selection/selection_test.mbt:1064:5-1064:35@fluxionlab/delta FAILED: `None != Some(2)`
+diff:
+-None +Some(2)
+[fluxionlab/delta] test selection/differential_test.mbt:1007 ("diff fuzz: create_selection (Single & Multi, auto_reset false/true) 150-step Sync + 120-step Queue differential model") failed: src/selection/differential_test.mbt:60:3-60:57@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+[fluxionlab/delta] test selection/differential_test.mbt:1013 ("diff fuzz: create_selections (mixed Single/Multi, shared sources, auto_reset) 150-step Sync + 120-step Queue differential model") failed: src/selection/differential_test.mbt:382:5-382:47@fluxionlab/delta FAILED: `1 != 2`
+diff:
+-1 +2
+Total tests: 33, passed: 29, failed: 4.
+M3 exit_code=2 (expected != 0)
+
+=== M4: Break Pass 2 (lighting up shifted selected indices) in index_key_selection.mbt Multi Splice ===
+[fluxionlab/delta] test selection/selection_test.mbt:340 ("spec 7: createMultiMatch using index key") failed: src/selection/selection_test.mbt:381:5-381:71@fluxionlab/delta FAILED: `[false, false, false] != [true, false, true]`
+diff:
+[-false +true, false, -false +true]
+[fluxionlab/delta] test selection/selection_test.mbt:770 ("B-01: concurrent batch Single + auto_reset has zero stale true across Splice/SetAt/Clear/ReplaceAll") failed: src/selection/selection_test.mbt:910:5-910:69@fluxionlab/delta FAILED: `[false, false, false] != [true, false, false]`
+diff:
+[-false +true, false, false]
+[fluxionlab/delta] test selection/selection_test.mbt:918 ("B-02: create_index_key_selection handles out-of-bounds and negative indices safely") failed: src/selection/selection_test.mbt:965:5-965:70@fluxionlab/delta FAILED: `[true, false, false, true] != [true, false, true, true]`
+diff:
+[true, false, -false +true, true]
+[fluxionlab/delta] test selection/differential_test.mbt:1019 ("diff fuzz: create_index_key_selection (non-Eq, negative/OOB indices, auto_reset) 150-step Sync + 120-step Queue differential model") failed: src/selection/differential_test.mbt:626:7-626:54@fluxionlab/delta FAILED: `false != true`
+diff:
+-false +true
+Total tests: 33, passed: 29, failed: 4.
+M4 exit_code=2 (expected != 0)
+
+=== Post-restore verification (all 4 mutations reverted) ===
+Total tests: 68, passed: 68, failed: 0.
+RESTORE exit_code=0 (expected == 0)

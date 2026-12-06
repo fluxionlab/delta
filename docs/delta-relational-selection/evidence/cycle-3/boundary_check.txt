@@ -1,0 +1,124 @@
+=== code checkpoint ===
+c0c9ee45414b31cbb98d9a8a66d3081363489ef1
+
+=== git diff --name-only e5e7a8e -- src/ ===
+src/relational/differential_test.mbt
+src/relational/group_by.mbt
+src/relational/helpers.mbt
+src/relational/index_by.mbt
+src/relational/moon.pkg
+src/relational/pkg.generated.mbti
+src/relational/relational_test.mbt
+src/relational/relational_wbtest.mbt
+src/relational/to_map.mbt
+src/relational/to_set.mbt
+src/selection/differential_test.mbt
+src/selection/index_key_selection.mbt
+src/selection/moon.pkg
+src/selection/pkg.generated.mbti
+src/selection/selection.mbt
+src/selection/selection_test.mbt
+src/selection/selection_wbtest.mbt
+
+=== git diff --stat 18207c1..HEAD -- src/ ===
+ src/relational/differential_test.mbt |  901 ++++++++++++++++++++++++++
+ src/selection/differential_test.mbt  | 1150 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 2051 insertions(+)
+
+=== git -C /Users/camus/Work/axii/data0 diff --stat ===
+(empty above means zero modifications to data0)
+
+=== src/relational/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/map",
+  "fluxionlab/delta/set",
+}
+
+import {
+  "fluxionlab/delta/list_ops",
+} for "test"
+
+=== src/selection/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/patch",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/set",
+}
+
+import {
+  "fluxionlab/delta/list_ops",
+  "fluxionlab/delta/relational",
+} for "test"
+
+=== src/relational/pkg.generated.mbti ===
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/relational"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/map",
+  "fluxionlab/delta/set",
+}
+
+// Values
+pub fn[T, K : Hash + Eq] group_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, @list.RxList[T]]
+
+pub fn[T : Eq, K : Hash + Eq] index_by(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[T, K : Hash + Eq] index_by_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> K) -> @map.RxMap[K, T]
+
+pub fn[K : Hash + Eq, V : Eq] to_map(@list.RxList[(K, V)], scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[K : Hash + Eq, V] to_map_with_eq(@list.RxList[(K, V)], eq~ : (V, V) -> Bool, scheduler? : &@core.Scheduler) -> @map.RxMap[K, V]
+
+pub fn[T : Hash + Eq] to_set(@list.RxList[T], scheduler? : &@core.Scheduler) -> @set.RxSet[T]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
+
+=== src/selection/pkg.generated.mbti ===
+// Generated using `moon info`, DON'T EDIT IT
+package "fluxionlab/delta/selection"
+
+import {
+  "fluxionlab/delta/core",
+  "fluxionlab/delta/list",
+  "fluxionlab/delta/set",
+}
+
+// Values
+pub fn[T] create_index_key_selection(@list.RxList[T], SelectionSource[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selection(@list.RxList[T], SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
+
+pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+// Errors
+
+// Types and methods
+pub(all) enum SelectionSource[T] {
+  Single(@core.Atom[T?])
+  Multi(@set.RxSet[T])
+}
+
+// Type aliases
+
+// Traits

@@ -192,3 +192,66 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `12 分钟`。
 - **下一步**：交由主 agent 派发 `cycle 2` 验收者独立复验 `M-02`。
+
+### c2 · 主 agent（派发 `c=2` 验收者）
+- **核对**：`M-02-S1` 工作者已留下代码检查点 `18207c1` 与文档证据提交 `840626f`（工作树干净，`git diff --name-only e5e7a8e -- src/` 严格仅含 `src/relational/` 9 个文件与 `src/selection/` 6 个文件，且 `src/relational/` 相对 `aad0dd3` 零改动），验收记录末尾已写明完整「工作者提案」，`M-02` 已标 `待审`。
+- **派发对象**：验收者（圈编号 `c=2`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c2 · 验收者（`cycle 2`，`M-02` 独立验收）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（`cycle 2/5`）
+- **结论**：**接受**——`M-02` 验收通过标为 `已完成`，`R-05` 标为 `已退休`，`milestones` 更新为 `2/3`，`risks` 更新为 `5/6`，`current-milestone` 推进至 `M-03`，进度量先记录 `未完成里程碑数(down)` 追加 `1`（`3, 2, 1`）并按设计文档圈计划换量为 `M-03 收口清单剩余数(down)` 初值 `4`（`3, 2, 1 || 4`；理由：剩余 `M-03` 含 4 项独立收口交付物——1. `spec_alignment.md` 逐项规格对照与补测、2. 跨包联测与 ≥100 步随机差分压测、3. ≥3 组变异自查、4. 终态三后端 CI 与目录边界核查，原「未完成里程碑数」已仅剩 `1` 无法反映 `M-03` 内部剩余工作，经核实当前 4 项均未落盘故实测初值为 `4`），`cycle` 推进至 `2/5`，`next-step` 推进至 `M-03-S1`。
+- **上一轮预期核对**（核对 `c1` 验收者写下的 `cycle 2` 三条预期与预计投入）：
+  - **预期 1（完成 `src/selection/` 全部选区公开 API 与测试并留下检查点提交，干净克隆复跑 `bash scripts/ci.sh` 三后端全绿、零警告、`.mbti` 零漂移，`src/` 改动仅含 `src/relational/` 与 `src/selection/` 且 `src/relational/` 相对 `aad0dd3` 无回归改动，`data0` 零修改）**：**命中**——独立在干净克隆 `/tmp/delta_q06_c2_verify`（检出 `18207c1`，经 `git diff --stat 18207c1..HEAD -- src/` 确认与工作区 `src/` 完全一致）运行 `bash scripts/ci.sh` 六段全绿，`native`/`js`/`wasm-gc` 三后端均 `443/443 passed`、零警告、`.mbti` 零漂移；`git diff --name-only e5e7a8e -- src/` 严格仅含 `src/relational/` 9 文件与 `src/selection/` 6 文件，`git diff --stat aad0dd3 -- src/relational/` 为空，`git -C /Users/camus/Work/axii/data0 diff --stat` 为空；`src/selection/pkg.generated.mbti` 精确导出 `SelectionSource[T]` 与 7 个公开函数且无私有类型泄漏，`moon.pkg` 生产依赖严格仅含 `core`/`patch`/`list`/`set`（`list_ops`/`relational` 隔离在 `for "test"`）。
+  - **预期 2（逐条通过 `createSelection.spec.ts` 全部 8 条精确 `innerRuns` 用例、`rxList.spec.ts` `chained with createSelection`、$N \ge 100$ $O(1)$ 非相关项 0 重算、并发 `batch`（`B-01`）、越界索引安全（`B-02`）、重复元素、`QueueScheduler` 与 `RetainedDiagnostics::is_clean() == true`，且 `evidence/cycle-2/` 留存 ≥3 组真实变异正负对照证据）**：**命中**——在干净克隆三后端复跑 `moon test -p fluxionlab/delta/selection --target native/js/wasm-gc -v` 均 `27/27 passed`，逐行对照 `/Users/camus/Work/axii/data0/__tests__/createSelection.spec.ts`（8/8 精确 `innerRuns`）与 `rxList.spec.ts` 选区联测无遗漏；核实 `evidence/cycle-2/mutation_checks.txt` 含 4 组有效变异（`M1`–`M4`）；验收者另在干净克隆独立运行 5 组对抗测试（200 步 `create_selection` 含重复项与并发 `batch` 随机差分、200 步 `create_index_key_selection` 含越界/负索引与并发 `batch` 随机差分、150 步 `create_selections` 共享 `Atom`/`RxSet` 与交错补丁随机差分、`MultiChanged` `clear`/`replace`+`add`/`delete` 零闪烁、100 步 `QueueScheduler` 延迟刷新含 `auto_reset` 级联），三后端 `32/32 passed` 且 `RetainedDiagnostics::is_clean() == true`；独立执行 2 组额外变异检验（`M5a` 省略 `index_key_selection` `Reorder` 同步、`M5b` 禁用 `MultiChanged` 连续区间合并）分别被 `selection_test.mbt:1123` 与 `selection_test.mbt:696` 即时拦截、还原后 `27/27 passed`（临时克隆已清理）。
+  - **预期 3（`M-02` 标为 `已完成`，`R-05` 标为 `已退休`，`未完成里程碑数(down)` 由 `2` 推进至 `1`）**：**命中**——零阻塞缺陷与验证缺口，已完成状态落盘并依设计文档在进入 `M-03` 时换量。
+  - **预计投入核对**：预计工作者 `10–14 分钟` + 验收者 `4–6 分钟`（`0 美元`）；实测工作者约 `12 分钟` + 验收者约 `5 分钟`（`0 美元`），与估算吻合，无需修正 `C = 5`。
+- **本轮预期与预计投入**（同步写入 `delta-relational-selection-acceptance.md`「下一步要达成的结果」）：
+  - 预期 1：工作者完成 `spec_alignment.md`、跨包联测（含 `map_with_index -> to_map_with_eq`）、≥100 步确定性随机差分压测与 ≥3 组变异自查并留下检查点提交，验收者在干净克隆复跑全量终态核验三后端全绿、零警告、`.mbti` 零漂移且无私有类型泄漏，`src/` 仅含 `src/relational/` 与 `src/selection/`、`data0` 零修改。
+  - 预期 2：`evidence/cycle-3/spec_alignment.md` 逐条核对无遗漏，确定性随机差分压测覆盖两包 7 组核心算子且 `RetainedDiagnostics::is_clean() == true`，`evidence/cycle-3/` 留存 ≥3 组有效变异自查证据。
+  - 预期 3：`M-03` 标为 `已完成`，`R-06` 标为 `已退休`，`M-03 收口清单剩余数(down)` 归零至 `0`，任务终态核验全部通过并置为 `status: 已完成`。
+  - 预计投入：工作者 `M-03-S1` 约 `8–12 分钟` + 验收者 `cycle 3`（含终态全量核验）约 `4–6 分钟`（总计 `1 圈`，费用 `0 美元`）。
+- **做法偏离**：本轮无偏离；已核对 `c2` 工作者在 `MultiChanged` 路径增加连续区间合并（`apply_multi_patch_run`）的强化实现，经源码审计、`adv 4` 与 `M5b` 独立检验确认不改变任何跨 `Source` 补丁顺序并严格实现同 `batch` 往返零闪烁，完全满足目的。
+- **证据位置**：
+  - 验收记录：`docs/delta-relational-selection/delta-relational-selection-acceptance.md`
+  - 状态头与里程碑/风险更新：`docs/delta-relational-selection/delta-relational-selection.md`
+  - 核验代码检查点：`18207c1`（及工作区 `evidence/cycle-2/` 全量证据）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `5 分钟`。
+- **下一步**：交由主 agent 派发新工作者执行 `M-03-S1`（全量规格对齐、跨包联测、随机差分模糊压测与终态收口）。
+
+### c2 -> c3 · 主 agent（处理 `c=2` 验收结论并派发 `M-03-S1` 工作者）
+- **验收结论摘要**：`接受`（3/3 预期命中，0 缺陷，5 组独立对抗差分与边界测试三后端 `32/32 passed` 零残留，2 组独立变异均被即时拦截；`M-02` 标为 `已完成`，`milestones: 2/3`；`R-05` 退休，`risks: 5/6`；`cycle: 2/5`；`progress: M-03 收口清单剩余数(down): 3, 2, 1 || 4`；`current-milestone: M-03`；`next-step: M-03-S1`）。
+- **状态核对**：状态头 `next-step: M-03-S1` 与验收记录「下一步要达成的结果」完全一致。
+- **派发对象**：工作者（`M-03-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`，`TypeName: "self"`，`Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c3 · 工作者（`M-03-S1`）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（`M-03-S1`）
+- **结论**：完成 `M-03` 全量规格逐项核对与补测、`map_with_index -> to_map_with_eq` 及全链路跨包集成测试、覆盖两包全部 7 大算子族的确定性随机差分压测（各 `150` 步 `SyncScheduler` + `120` 步 `QueueScheduler` 及 `120` 步 3-op 延迟合批压测），通过 `bash scripts/ci.sh` 三后端 `455/455 passed` 零警告、`.mbti` 零漂移及 `4` 组真实代码变异正负对照自查，留下代码检查点提交 `c0c9ee4`，已将 `M-03` 标为 `待审` 并在 `delta-relational-selection-acceptance.md` 写入「工作者提案」，交验收者独立复验。
+- **上一轮预期核对**：不适用（工作者不判定自身成果，留由 `c3` 验收者核对 `c2` 验收者写下的 `cycle 3` 预期）。
+- **本轮预期与预计投入**：由 `c3` 验收者在干净克隆复验 `M-03` 及终态全量核验（预计验收 `4–6 分钟`，费用 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 代码检查点提交：`c0c9ee4`（仅新增 `src/relational/differential_test.mbt` 与 `src/selection/differential_test.mbt`）
+  - 逐项规格对照表：`docs/delta-relational-selection/evidence/cycle-3/spec_alignment.md`
+  - 全量 CI 六段门禁：`docs/delta-relational-selection/evidence/cycle-3/ci_full.txt`
+  - 两包三后端详细测试：`docs/delta-relational-selection/evidence/cycle-3/package_tests.txt`
+  - 4 组真实代码变异自查正负对照：`docs/delta-relational-selection/evidence/cycle-3/mutation_checks.txt`
+  - 目录边界、`.mbti` 与 `data0` 只读核查：`docs/delta-relational-selection/evidence/cycle-3/boundary_check.txt`
+  - 工作者提案：`docs/delta-relational-selection/delta-relational-selection-acceptance.md`（「工作者提案」段）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `10 分钟`。
+- **下一步**：交由主 agent 派发 `cycle 3` 验收者独立复验 `M-03` 并执行任务终态全量核验。
