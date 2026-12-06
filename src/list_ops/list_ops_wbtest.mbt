@@ -189,3 +189,140 @@ test "wb: to_sorted, slice, and concat_all allocate exactly one driver effect ea
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: reduce_to_atom pure reducer keeps active_effects == 1 and self-cleans on early out.dispose()" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [1, 2, 3]) })
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  let sum = root.with_scope(fn() {
+    reduce_to_atom(src, 0, fn(acc, x, _i) { acc + x })
+  })
+  // Pure reducer disposes temporary tracking watcher immediately -> only 1 driver effect
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(sum.peek(), 6)
+
+  for i = 4; i <= 30; i = i + 1 {
+    src.push(i)
+  }
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(sum.peek(), 465)
+
+  src.clear()
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(sum.peek(), 0)
+
+  src.push(10)
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(sum.peek(), 10)
+
+  // Early out.dispose() followed by source mutation self-cleans op_scope (0 active effects!)
+  sum.dispose()
+  src.push(20)
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: reduce_to_atom reactive reducer releases watchers on Clear, fallback, and early out.dispose()" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let ext = root.with_scope(fn() { @core.Atom::new(rt, 2) })
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [1, 2]) })
+
+  let sum = root.with_scope(fn() {
+    reduce_to_atom(src, 0, fn(acc, x, _i) { acc + x * ext.get() })
+  })
+  // 1 driver effect + 1 initial watcher effect
+  assert_eq(rt.diagnostics().active_effects, 2)
+  assert_eq(sum.peek(), 6)
+
+  // Incremental append adds 1 append watcher
+  src.push(3)
+  assert_eq(rt.diagnostics().active_effects, 3)
+  assert_eq(sum.peek(), 12)
+
+  // Fallback full recompute consolidates watchers back to 1
+  src.set(0, 10)
+  assert_eq(rt.diagnostics().active_effects, 2)
+  assert_eq(sum.peek(), 30)
+
+  // Clear disposes all watchers -> back to 1 driver effect only
+  src.clear()
+  assert_eq(rt.diagnostics().active_effects, 1)
+  assert_eq(sum.peek(), 0)
+
+  // Re-populate and test early out.dispose() self-cleaning on external signal change
+  src.push(5)
+  assert_eq(rt.diagnostics().active_effects, 2)
+  sum.dispose()
+  ext.set(3)
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: find_engine active_effects equals 1 + prefix_count, drops strictly on earlier match, and self-cleans on early out.dispose()" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let threshold = root.with_scope(fn() { @core.Atom::new(rt, 10) })
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [1, 2, 3, 4, 20, 30]) })
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  let fi = root.with_scope(fn() {
+    find_index(src, fn(x) { x > threshold.get() })
+  })
+  assert_eq(fi.peek(), 4)
+  // 1 driver effect + 5 prefix candidate listeners (indices 0..=4); index 5 is NOT watched
+  assert_eq(rt.diagnostics().active_effects, 6)
+
+  // Post-match push adds 0 candidate listeners
+  src.push(40)
+  assert_eq(rt.diagnostics().active_effects, 6)
+
+  // Match moves earlier from index 4 to index 1 -> indices 2, 3, 4 immediately disposed!
+  src.set(1, 50)
+  assert_eq(fi.peek(), 1)
+  // 1 driver effect + 2 prefix candidate listeners (indices 0..=1)
+  assert_eq(rt.diagnostics().active_effects, 3)
+
+  // Match moves to index 0 via external threshold drop -> index 1 immediately disposed!
+  threshold.set(0)
+  assert_eq(fi.peek(), 0)
+  assert_eq(rt.diagnostics().active_effects, 2)
+
+  // No match watches all 7 elements (1 driver + 7 candidates = 8)
+  threshold.set(100)
+  assert_eq(fi.peek(), -1)
+  assert_eq(rt.diagnostics().active_effects, 8)
+
+  // Clear disposes all candidate listeners -> only 1 driver effect remains
+  src.clear()
+  assert_eq(fi.peek(), -1)
+  assert_eq(rt.diagnostics().active_effects, 1)
+
+  // Early out.dispose() followed by reactive signal change self-cleans op_scope to 0 effects
+  src.push_all([1, 2, 3])
+  assert_eq(rt.diagnostics().active_effects, 4)
+  fi.dispose()
+  threshold.set(0)
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  // Early out.dispose() followed by list mutation self-cleans op_scope to 0 effects
+  let some_atom = root.with_scope(fn() {
+    some(src, fn(x) { x > threshold.get() })
+  })
+  assert_eq(rt.diagnostics().active_effects, 2)
+  some_atom.dispose()
+  src.push(99)
+  assert_eq(rt.diagnostics().active_effects, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

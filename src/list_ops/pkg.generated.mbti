@@ -12,13 +12,27 @@ pub fn[T] concat(@list.RxList[T], Array[@list.RxList[T]], scheduler? : &@core.Sc
 
 pub fn[T] concat_all(@core.Runtime, Array[@list.RxList[T]], scheduler? : &@core.Scheduler) -> @list.RxList[T]
 
+pub fn[T] every(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
+
 pub fn[T] filter(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @list.RxList[T]
+
+pub fn[T] find(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
+
+pub fn[T] find_index(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Int32]
+
+pub fn[T] find_with_eq(@list.RxList[T], eq~ : (T, T) -> Bool, scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[T?]
 
 pub fn[T, U] map(@list.RxList[T], skip_item_effect? : Bool, on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T) -> U) -> @list.RxList[U]
 
 pub fn[T, U] map_with_index(@list.RxList[T], on_cleanup? : (U) -> Unit, before_patch? : (@patch.ListPatch[T]) -> Unit, scheduler? : &@core.Scheduler, (T, @core.Atom[Int32], MapContext) -> U) -> @list.RxList[U]
 
+pub fn[T, U : Eq] reduce_to_atom(@list.RxList[T], U, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
+pub fn[T, U] reduce_to_atom_with_eq(@list.RxList[T], U, eq~ : (U, U) -> Bool, scheduler? : &@core.Scheduler, (U, T, Int32) -> U) -> @core.Atom[U]
+
 pub fn[T] slice(@list.RxList[T], start? : Int32, end? : Int32, scheduler? : &@core.Scheduler) -> @list.RxList[T]
+
+pub fn[T] some(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
 
 pub fn[T] to_sorted(@list.RxList[T], scheduler? : &@core.Scheduler, (T, T) -> Int32) -> @list.RxList[T]
 
