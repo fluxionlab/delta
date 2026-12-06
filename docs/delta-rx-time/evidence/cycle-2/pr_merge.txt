@@ -1,0 +1,14 @@
+=== Create PR ===
+https://github.com/fluxionlab/delta/pull/1
+
+=== Merge PR (--merge) ===
+
+=== Verify PR State ===
+{"mergeCommit":{"oid":"12d6c699a23202253d2980f375937c3a324ddbaf"},"mergedAt":"2026-12-06T12:47:21Z","number":1,"state":"MERGED","title":"delta rx time","url":"https://github.com/fluxionlab/delta/pull/1"}
+
+=== Fetch origin and verify ancestor ===
+From https://github.com/fluxionlab/delta
+   9d32af9..12d6c69  main       -> origin/main
+origin/main = 12d6c699a23202253d2980f375937c3a324ddbaf
+product_commit = 095bfbb6b73d7726e9f6687664272af59ed57024
+merge-base --is-ancestor exit=0

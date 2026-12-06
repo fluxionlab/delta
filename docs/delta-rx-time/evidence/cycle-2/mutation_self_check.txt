@@ -1,0 +1,112 @@
+=== M-02-S1 Negative Mutation Self-Check ===
+
+--- Mutation 1: Break FIFO tie-breaking in VirtualClock (cand.seq < best.seq -> cand.seq > best.seq) ---
+[fluxionlab/delta] test time/time_test.mbt:104 ("virtual_clock: ordering, same-timestamp FIFO, negative clamp, and cancel idempotency") failed: src/time/time_test.mbt:147:3-152:5@fluxionlab/delta FAILED: `[
+  ("neg-clamped", 100, 3),
+  ("t10", 110, 2),
+  ("t50-b", 150, 1),
+  ("t50-a", 150, 0),
+] != [
+  ("neg-clamped", 100, 3),
+  ("t10", 110, 2),
+  ("t50-a", 150, 1),
+  ("t50-b", 150, 0),
+]`
+diff:
+[
+  ("neg-clamped", 100, 3),
+  ("t10", 110, 2),
+  (-"t50-b" +"t50-a", 150, 1),
+  (-"t50-a" +"t50-b", 150, 0),
+]
+[fluxionlab/delta] test time/stress_test.mbt:50 ("edge virtual_clock: 0-delay callback chained 0-delay timers fire in strict FIFO within advance_by(0.0)") failed: src/time/stress_test.mbt:66:3-66:46@fluxionlab/delta FAILED: `["B", "A", "D", "C", "E"] != ["A", "B", "C", "D", "E"]`
+diff:
+[-"B" +"A", -"A" +"B", -"D" +"C", -"C" +"D", "E"]
+[fluxionlab/delta] test time/stress_test.mbt:70 ("edge virtual_clock: same-timestamp FIFO across periodic reschedule and same-tick cancellation") failed: src/time/stress_test.mbt:104:3-109:5@fluxionlab/delta FAILED: `[
+  ("periodic", 10),
+  ("periodic", 20),
+  ("s3", 20),
+  ("s2-cancelled", 20),
+  ("s1", 20),
+] != [("periodic", 10), ("s1", 20), ("s3", 20), ("periodic", 20)]`
+diff:
+[
+  ("periodic", 10),
+  (-"periodic" +"s1", 20),
+  ("s3", 20),
+  (-"s2-cancelled" +"periodic", 20),
+  -("s1", 20),
+]
+[fluxionlab/delta] test time/stress_test.mbt:113 ("edge virtual_clock: negative initial_ms crossing 0.0 and re-entrant register/cancel") failed: src/time/stress_test.mbt:157:3-165:5@fluxionlab/delta FAILED: `[
+  ("interval", -50),
+  ("at-neg50", -50),
+  ("reentrant-0", -50),
+  ("reentrant-neg40", -40),
+  ("interval", 0),
+  ("at-0", 0),
+  ("interval", 50),
+] != [
+  ("at-neg50", -50),
+  ("interval", -50),
+  ("reentrant-0", -50),
+  ("reentrant-neg40", -40),
+  ("at-0", 0),
+  ("interval", 0),
+  ("interval", 50),
+]`
+diff:
+[
+  (-"interval" +"at-neg50", -50),
+  (-"at-neg50" +"interval", -50),
+  ("reentrant-0", -50),
+  ("reentrant-neg40", -40),
+  (-"interval" +"at-0", 0),
+  (-"at-0" +"interval", 0),
+  ("interval", 50),
+]
+[fluxionlab/delta] test time/time_wbtest.mbt:20 ("wb: VirtualClock internal monotonic IDs, advancing flag, and swap-remove cancel") failed: src/time/time_wbtest.mbt:35:3-35:27@fluxionlab/delta FAILED: `[3, 1] != [1, 3]`
+diff:
+-[3, 1] +[1, 3]
+Total tests: 79, passed: 74, failed: 5.
+[EXPECTED RED] Mutation 1 rejected with exit=2
+Total tests: 79, passed: 79, failed: 0.
+[RESTORED GREEN] Mutation 1 restored exit=0
+
+--- Mutation 2: Remove epoch/alive guards in resolve_eq schedule_exit (allowing stale +2ms exit timer leak) ---
+[fluxionlab/delta] test time/time_test.mbt:508 ("rx_time: eq exact hit, +2ms exit, floating-point residual, t_flip == now, and re-entrant atom update (N-02)") failed: src/time/time_test.mbt:574:3-574:39@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/stress_test.mbt:663 ("edge rx_time: eq dynamic Atom hitting t_flip == now with re-entrant Atom mutation to past and future") failed: src/time/stress_test.mbt:716:3-716:38@fluxionlab/delta FAILED: `2 != 1`
+diff:
+-2 +1
+Total tests: 79, passed: 77, failed: 2.
+[EXPECTED RED] Mutation 2 rejected with exit=2
+Total tests: 79, passed: 79, failed: 0.
+[RESTORED GREEN] Mutation 2 restored exit=0
+
+--- Mutation 3: Omit cancel_box_timer in RxTime::subscribe own_scope.on_cleanup ---
+[fluxionlab/delta] test time/time_test.mbt:581 ("rx_time: subscribe periodic updates, re-entrant dispose inside tick, and scope cleanup") failed: src/time/time_test.mbt:605:3-605:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/stress_test.mbt:470 ("edge rx_time: negative initial_ms crossing 0.0 for gt, lt, eq, and subscribe") failed: src/time/stress_test.mbt:509:3-509:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/stress_test.mbt:514 ("edge rx_time: outer autorun rerun automatically disposes inner RxTime timers and scopes") failed: src/time/stress_test.mbt:572:3-572:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/stress_test.mbt:583 ("edge rx_time: synchronous self-dispose and parent-scope dispose inside gt/lt/eq/subscribe callbacks") failed: src/time/stress_test.mbt:658:3-658:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/stress_test.mbt:895 ("stress rx_time: 120 dynamic RxTime nodes across nested scopes, mixed operators, and staged disposal leave zero leaks") failed: src/time/stress_test.mbt:1041:3-1041:38@fluxionlab/delta FAILED: `25 != 0`
+diff:
+-25 +0
+[fluxionlab/delta] test time/stress_test.mbt:1067 ("stress rx_time: 100 rapid create-resolve-dispose churn cycles maintain zero timer and Arena residue") failed: src/time/stress_test.mbt:1098:5-1098:40@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+[fluxionlab/delta] test time/time_wbtest.mbt:134 ("wb: subscribe keeps timer_id active across periodic ticks until dispose (N-01)") failed: src/time/time_wbtest.mbt:156:3-156:38@fluxionlab/delta FAILED: `1 != 0`
+diff:
+-1 +0
+Total tests: 79, passed: 72, failed: 7.
+[EXPECTED RED] Mutation 3 rejected with exit=2
+Total tests: 79, passed: 79, failed: 0.
+[RESTORED GREEN] Mutation 3 restored exit=0

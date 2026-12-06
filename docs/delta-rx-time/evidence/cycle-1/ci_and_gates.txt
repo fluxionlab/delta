@@ -1,0 +1,41 @@
+=== [1] bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: ran 2 tasks, now up to date
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: ran 1 task, now up to date
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+Finished. moon: ran 3 tasks, now up to date
+==> [4/6] Running test suite on native backend...
+Total tests: 229, passed: 229, failed: 0.
+==> [5/6] Running test suite on js backend...
+Total tests: 229, passed: 229, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 229, passed: 229, failed: 0.
+==> All delta CI gates passed.
+
+=== [2] src/time/moon.pkg ===
+import {
+  "fluxionlab/delta/core",
+}
+
+=== [3] src/ changes vs origin/main (including untracked) ===
+?? src/time/
+
+=== [4] read-only reference /Users/camus/Work/axii/data0 status ===
+?? .cursor/
+?? prompt/
+(exit=0)
+
+=== [5] Committed checkpoint verification ===
+HEAD: d15f4f7ea52a3bb0b65a31c9319e6a739a9d9f88 (pushed to origin delta-rx-time)
+git diff --name-only origin/main -- src/:
+src/time/clock.mbt
+src/time/moon.pkg
+src/time/pkg.generated.mbti
+src/time/rx_time.mbt
+src/time/time_test.mbt
+src/time/time_wbtest.mbt
+src/time/virtual_clock.mbt
+git -C /Users/camus/Work/axii/data0 diff --stat: (empty, 0 modified tracked files)
