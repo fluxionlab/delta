@@ -4980,3 +4980,116 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: merged #6+#7+#9 lazy scope isolation across notify_signal_slot, flush, dispose_scope, and notify_kind re-entry" {
+  let rt = Runtime::new()
+  let spawned : Array[Atom[Int32]] = []
+  let observed_scopes : Array[ScopeId?] = []
+
+  // 1. Single-effect, linear-chain, multi-effect, batch flush, and dispose_scope
+  //    triggered inside an unmaterialized enter_lazy_scope() must isolate it so
+  //    the caller's lazy scope stays None and spawned atoms remain detached.
+  let a_single = Atom::new(rt, 0)
+  let e_single = rt.create_manual_effect_for_signal(a_single.id().unwrap(), fn() {
+    observed_scopes.push(rt.current_scope())
+    spawned.push(Atom::new(rt, a_single.peek()))
+  })
+
+  let a_chain = Atom::new(rt, 0)
+  let c_chain = Computed::new(rt, fn() { a_chain.get() + 1 })
+  let e_chain = rt.create_manual_effect_for_signal(c_chain.id(), fn() {
+    observed_scopes.push(rt.current_scope())
+    spawned.push(Atom::new(rt, c_chain.peek()))
+  })
+
+  let a_multi = Atom::new(rt, 0)
+  let e_m1 = rt.create_manual_effect_for_signal(a_multi.id().unwrap(), fn() {
+    observed_scopes.push(rt.current_scope())
+    spawned.push(Atom::new(rt, 1))
+  })
+  let e_m2 = rt.create_manual_effect_for_signal(a_multi.id().unwrap(), fn() {
+    observed_scopes.push(rt.current_scope())
+    spawned.push(Atom::new(rt, 2))
+  })
+
+  let cl_scope = rt.create_detached_scope()
+  cl_scope.on_cleanup(fn() {
+    observed_scopes.push(rt.current_scope())
+    spawned.push(Atom::new(rt, 99))
+  })
+
+  let created_scopes_before = rt.diagnostics().created_scopes
+  rt.enter_lazy_scope()
+  a_single.set(1)
+  a_chain.set(1)
+  a_multi.set(1)
+  rt.batch(fn() {
+    a_single.set(2)
+    a_multi.set(2)
+  })
+  cl_scope.dispose()
+  let materialized = rt.exit_lazy_scope()
+  assert_true(materialized is None)
+  assert_eq(rt.diagnostics().created_scopes, created_scopes_before)
+  assert_eq(observed_scopes.length(), 8)
+  for i = 0; i < observed_scopes.length(); i = i + 1 {
+    assert_eq(observed_scopes[i], None)
+  }
+  assert_eq(spawned.length(), 8)
+  for i = 0; i < spawned.length(); i = i + 1 {
+    let sid = spawned[i].id().unwrap()
+    assert_eq(rt.signals[sid.index].owner, None)
+    spawned[i].dispose()
+  }
+
+  // 2. Autorun & attach_probed_autorun_plain (notify_kind != MANUAL) re-entry
+  //    via run_effect_guarded_active + notify_signal_slot + QueueScheduler.
+  let counter = Atom::new(rt, 0)
+  let seen_auto : Array[Int32] = []
+  let h_auto = autorun(rt, fn() {
+    let v = counter.get()
+    seen_auto.push(v)
+    if v == 1 {
+      counter.set(2)
+    }
+  })
+  counter.set(1)
+  assert_eq(seen_auto, [0, 1, 2])
+
+  let q = QueueScheduler::new()
+  let q_atom = Atom::new(rt, 0)
+  let seen_probed : Array[Int32] = []
+  let probe_deps : Array[SignalId] = []
+  rt.enter_lazy_scope()
+  rt.enter_dep_probe(probe_deps)
+  seen_probed.push(q_atom.get())
+  rt.exit_dep_probe()
+  let probe_sc = rt.exit_lazy_scope()
+  assert_true(probe_sc is None)
+  let h_probed = rt.attach_probed_autorun_plain(scheduler=q, probe_deps, fn() {
+    let v = q_atom.get()
+    seen_probed.push(v)
+    if v == 1 {
+      q_atom.set(2)
+    }
+  })
+  q_atom.set(1)
+  q.flush()
+  assert_eq(seen_probed, [0, 1, 2])
+
+  h_probed.dispose()
+  q_atom.dispose()
+  h_auto.dispose()
+  counter.dispose()
+  rt.dispose_effect(e_m2)
+  rt.dispose_effect(e_m1)
+  a_multi.dispose()
+  rt.dispose_effect(e_chain)
+  c_chain.dispose()
+  a_chain.dispose()
+  rt.dispose_effect(e_single)
+  a_single.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}

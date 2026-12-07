@@ -943,3 +943,59 @@ test "issue4: end-to-end reorder pipeline across map_with_index, filter, slice, 
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "facade parity: issues #4-#9 public APIs exported through root @delta" {
+  let rt = @delta.Runtime::new()
+  let root = rt.create_scope()
+  root.with_scope(() => {
+    // Issue #5: RxList::peek_for_each / peek_for_eachi
+    let list = @delta.rx_list(rt, [10, 20, 30])
+    let vals : Array[Int32] = []
+    let pairs : Array[(Int32, Int32)] = []
+    list.peek_for_each(fn(v) { vals.push(v) })
+    list.peek_for_eachi(fn(i, v) { pairs.push((i, v)) })
+    assert_eq(vals, [10, 20, 30])
+    assert_eq(pairs, [(0, 10), (1, 20), (2, 30)])
+
+    // Issue #4: ReorderInfo canonical constructors and lazy methods via @delta
+    let swap_info = @delta.ReorderInfo::from_swap(0, 2, 1)
+    assert_true(swap_info.is_canonical_swap())
+    assert_eq(swap_info.new_index_of(0), Some(2))
+    assert_eq(swap_info.moves(), [(0, 2), (2, 0)])
+    let rep_info = @delta.ReorderInfo::from_reposition(0, 2, 1)
+    assert_true(rep_info.is_canonical_reposition())
+    let arr = [10, 20, 30]
+    rep_info.apply_to_array(arr)
+    assert_eq(arr, [20, 30, 10])
+    let dests : Array[Int32] = []
+    rep_info.for_each_moved_dest(fn(d) { dests.push(d) })
+    assert_eq(dests, [0, 1, 2])
+    let perm_info = @delta.ReorderInfo::from_permutation(Sort, [2, 0, 1])
+    assert_true(perm_info.is_permutation())
+    assert_eq(perm_info.permutation_length(), 3)
+
+    // Issue #7: Runtime::create_manual_effect_for_signal & enter_lazy_scope/exit_lazy_scope
+    let a = @delta.atom(rt, 1)
+    let hits = Ref(0)
+    let eff = rt.create_manual_effect_for_signal(a.id().unwrap(), fn() {
+      hits.val += 1
+    })
+    a.set(2)
+    assert_eq(hits.val, 1)
+    rt.dispose_effect(eff)
+
+    rt.enter_lazy_scope()
+    ignore(a.get())
+    assert_true(rt.exit_lazy_scope() is None)
+
+    // Issue #9: Runtime::enter_without_owner / exit_without_owner
+    rt.enter_without_owner()
+    let detached = @delta.atom(rt, 99)
+    rt.exit_without_owner()
+    assert_true(detached.is_alive())
+    detached.dispose()
+  })
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
