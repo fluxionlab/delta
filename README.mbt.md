@@ -1,9 +1,6 @@
 # fluxionlab/delta
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fluxionlab/delta/main/docs/brand/delta-white.png">
-  <img src="https://raw.githubusercontent.com/fluxionlab/delta/main/docs/brand/delta.png" alt="delta logo" width="112" height="112">
-</picture>
+<img src="https://raw.githubusercontent.com/fluxionlab/delta/refs/heads/main/docs/brand/delta.png" alt="delta logo" width="112" height="112">
 
 Arena-backed incremental reactivity & collection patch algebra for MoonBit 1.0. Cycle-free signals, hierarchical `OwnerScope` lifecycles, and $O(|\Delta|)$ incremental `RxList` / `RxMap` / `RxSet` / `RxTime` pipelines across `native`, `js`, and `wasm-gc`.
 

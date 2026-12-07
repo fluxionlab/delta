@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"
-     fill="currentColor" role="img" aria-labelledby="title">
+     fill="#fff" role="img" aria-labelledby="title">
   <title id="title">delta</title>
+  <rect width="160" height="160" fill="#000"/>
   <path d="M80 24 L151 126 H71 L107 76 Q96 65 82 60 L35 126 H8 Z"/>
 </svg>
