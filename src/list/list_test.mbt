@@ -1111,3 +1111,427 @@ test "panic reposition: newStart + limit exceeds len aborts (DEF-02)" {
   let list = @list.RxList::new(rt, [1, 2, 3])
   list.reposition(0, 2, limit=2)
 }
+
+///|
+test "peek_for_each and peek_for_eachi: untracked iteration, derived writer, non-Eq, disposed" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let autorun_hits = Ref(0)
+  let collected_vals : Array[Int32] = []
+  let collected_pairs : Array[(Int32, Int32)] = []
+  let list = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, [10, 20, 30])
+    ignore(
+      @core.autorun(rt, fn() {
+        autorun_hits.val += 1
+        l.peek_for_each(fn(v) { collected_vals.push(v) })
+        l.peek_for_eachi(fn(i, v) { collected_pairs.push((i, v)) })
+      }),
+    )
+    l
+  })
+  assert_eq(autorun_hits.val, 1)
+  assert_eq(collected_vals, [10, 20, 30])
+  assert_eq(collected_pairs, [(0, 10), (1, 20), (2, 30)])
+
+  // Mutations must NOT re-trigger the autorun because peek_for_each/peek_for_eachi are untracked
+  list.push(40)
+  list.replace_data([1, 2])
+  list.clear()
+  assert_eq(autorun_hits.val, 1)
+
+  // Empty list runs callback 0 times
+  let empty_hits = Ref(0)
+  list.peek_for_each(fn(_v) { empty_hits.val += 1 })
+  list.peek_for_eachi(fn(_i, _v) { empty_hits.val += 1 })
+  assert_eq(empty_hits.val, 0)
+
+  // Works with stored function values and non-Eq items
+  let labels : Array[String] = []
+  let indexed_labels : Array[(Int32, String)] = []
+  let non_eq = root.with_scope(fn() {
+    @list.RxList::new(rt, [{ label: "x", }, { label: "y", }])
+  })
+  let push_label : (NonEqItem) -> Unit = fn(it) { labels.push(it.label) }
+  let push_indexed : (Int32, NonEqItem) -> Unit = fn(i, it) {
+    indexed_labels.push((i, it.label))
+  }
+  non_eq.peek_for_each(push_label)
+  non_eq.peek_for_eachi(push_indexed)
+  assert_eq(labels, ["x", "y"])
+  assert_eq(indexed_labels, [(0, "x"), (1, "y")])
+
+  // Works on derived RxList and RxListWriter
+  let writer_seen : Array[(Int32, Int32)] = []
+  let writer_vals : Array[Int32] = []
+  let src = root.with_scope(fn() { @list.RxList::new(rt, [5, 6]) })
+  let der = root.with_scope(fn() {
+    @list.RxList::derived(
+      rt,
+      compute=fn(ctx, _w) {
+        ctx.track_channel_same(src.patch_channel())
+        let out : Array[Int32] = []
+        src.peek_for_each(fn(v) { out.push(v * 2) })
+        out
+      },
+      apply_patch=fn(_ctx, w, patches) {
+        for i = 0; i < patches.length(); i = i + 1 {
+          match patches[i] {
+            Splice(start~, delete_count~, deleted=_, inserted~) =>
+              ignore(
+                w.splice(
+                  start,
+                  delete_count,
+                  inserted=inserted.map(fn(v) { v * 2 }),
+                ),
+              )
+            _ => return @patch.PatchApplyResult::FallbackFullRecompute
+          }
+        }
+        w.peek_for_each(fn(v) { writer_vals.push(v) })
+        w.peek_for_eachi(fn(idx, v) { writer_seen.push((idx, v)) })
+        @patch.PatchApplyResult::Applied
+      },
+    )
+  })
+  src.push(7)
+  assert_eq(writer_vals, [10, 12, 14])
+  assert_eq(writer_seen, [(0, 10), (1, 12), (2, 14)])
+  let der_vals : Array[Int32] = []
+  der.peek_for_each(fn(v) { der_vals.push(v) })
+  assert_eq(der_vals, [10, 12, 14])
+
+  // Disposed list remains safely readable via peek_for_each/peek_for_eachi
+  der.dispose()
+  let after_dispose : Array[(Int32, Int32)] = []
+  der.peek_for_eachi(fn(i, v) { after_dispose.push((i, v)) })
+  assert_eq(after_dispose, [(0, 10), (1, 12), (2, 14)])
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "push_all, replace_data, clear fast paths: 0-observer, patch-only, partial-observer, and defensive isolation" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 1. 0-observer fast paths: fresh cap=0 push_all -> clear -> capacity-reused push_all -> replace_data -> clear
+  let l0 = root.with_scope(fn() { @list.RxList::empty(rt) })
+  let in1 = [1, 2, 3]
+  l0.push_all(in1)
+  in1[0] = -1
+  in1.push(999)
+  assert_eq(l0.peek_array(), [1, 2, 3])
+
+  l0.clear()
+  assert_eq(l0.peek_array(), [])
+  l0.clear() // idempotent no-op
+  let in2 = [4, 5]
+  l0.push_all(in2)
+  in2[1] = -2
+  assert_eq(l0.peek_array(), [4, 5])
+
+  // Non-empty push_all on 0-observer list
+  let in3 = [6, 7, 8]
+  l0.push_all(in3)
+  in3[0] = -3
+  assert_eq(l0.peek_array(), [4, 5, 6, 7, 8])
+
+  // replace_data 0-observer: same len (cap reuse), shrink, grow, empty, no-op empty->empty
+  let r1 = [10, 20, 30, 40, 50]
+  l0.replace_data(r1)
+  r1[0] = -10
+  assert_eq(l0.peek_array(), [10, 20, 30, 40, 50])
+  let r2 = [11, 22]
+  l0.replace_data(r2)
+  r2[1] = -22
+  assert_eq(l0.peek_array(), [11, 22])
+  let r3 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  l0.replace_data(r3)
+  r3[9] = -99
+  assert_eq(l0.peek_array(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  l0.replace_data([])
+  assert_eq(l0.peek_array(), [])
+  l0.replace_data([])
+  assert_eq(l0.peek_array(), [])
+
+  // 2. Patch-only fast path with strict defensive isolation (mutating input, list, AND retained patch arrays)
+  let retained_batches : Array[Array[@patch.ListPatch[Int32]]] = []
+  let lp = root.with_scope(fn() {
+    let l : @list.RxList[Int32] = @list.RxList::empty(rt)
+    // Pre-warm buffer with 0-observer push_all + clear before attaching patch observer
+    l.push_all([90, 91, 92, 93])
+    l.clear()
+    ignore(l.on_change(fn(b) { retained_batches.push(b) }))
+    l
+  })
+  // Empty -> non-empty replace_data when backing array has non-zero capacity must still emit old_items=[]
+  let p_in1 = [10, 20]
+  lp.replace_data(p_in1)
+  p_in1[0] = -1
+  let p_in2 = [30, 40]
+  lp.push_all(p_in2)
+  p_in2[0] = -2
+  let p_in3 = [100, 200, 300]
+  lp.replace_data(p_in3)
+  p_in3[2] = -3
+  lp.set(0, 999)
+  lp.clear()
+  lp.push_all([7, 8])
+
+  assert_eq(retained_batches.length(), 6)
+  assert_eq(retained_batches[0], [
+    @patch.ListPatch::ReplaceAll(old_items=[], new_items=[10, 20]),
+  ])
+  assert_eq(retained_batches[1], [
+    @patch.ListPatch::Splice(start=2, delete_count=0, deleted=[], inserted=[
+      30, 40,
+    ]),
+  ])
+  assert_eq(retained_batches[2], [
+    @patch.ListPatch::ReplaceAll(old_items=[10, 20, 30, 40], new_items=[
+      100, 200, 300,
+    ]),
+  ])
+  assert_eq(retained_batches[3], [
+    @patch.ListPatch::SetAt(index=0, old_value=100, new_value=999),
+  ])
+  assert_eq(retained_batches[4], [
+    @patch.ListPatch::Clear(deleted=[999, 200, 300]),
+  ])
+  assert_eq(retained_batches[5], [
+    @patch.ListPatch::Splice(start=0, delete_count=0, deleted=[], inserted=[
+      7, 8,
+    ]),
+  ])
+
+  // Mutating retained patch payload arrays must NOT corrupt lp
+  match retained_batches[4][0] {
+    Clear(deleted~) => deleted.push(777)
+    _ => fail("expected Clear")
+  }
+  match retained_batches[5][0] {
+    Splice(inserted~, ..) => inserted[0] = -777
+    _ => fail("expected Splice")
+  }
+  assert_eq(lp.peek_array(), [7, 8])
+
+  // 3. No-patch partial observers (length, iterate, per-index only — no on_change)
+  let len_hits = Ref(0)
+  let iter_hits = Ref(0)
+  let idx0_hits = Ref(0)
+  let idx2_hits = Ref(0)
+  let idx5_hits = Ref(0)
+  let (lo, c0, c2, c5) = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, [1, 2])
+    ignore(
+      @core.autorun(rt, fn() {
+        len_hits.val += 1
+        ignore(l.length().get())
+      }),
+    )
+    ignore(
+      @core.autorun(rt, fn() {
+        iter_hits.val += 1
+        ignore(l.to_array())
+      }),
+    )
+    let c0 = @core.Computed::new(rt, fn() {
+      idx0_hits.val += 1
+      l.at(0)
+    })
+    let c2 = @core.Computed::new(rt, fn() {
+      idx2_hits.val += 1
+      l.at(2)
+    })
+    let c5 = @core.Computed::new(rt, fn() {
+      idx5_hits.val += 1
+      l.at(5)
+    })
+    (l, c0, c2, c5)
+  })
+  assert_eq(c0.get(), Some(1))
+  assert_eq(c2.get(), None)
+  assert_eq(c5.get(), None)
+  assert_eq(len_hits.val, 1)
+  assert_eq(iter_hits.val, 1)
+
+  // push_all wakes index 2 (in [2, 4)), not 0 or 5
+  lo.push_all([3, 4])
+  assert_eq(lo.length().peek(), 4)
+  assert_eq(len_hits.val, 2)
+  assert_eq(iter_hits.val, 2)
+  assert_eq(c0.get(), Some(1))
+  assert_eq(c2.get(), Some(3))
+  assert_eq(c5.get(), None)
+  assert_eq(idx0_hits.val, 1)
+  assert_eq(idx2_hits.val, 2)
+  assert_eq(idx5_hits.val, 1)
+
+  // Same-length replace_data does NOT wake length_atom, wakes iter & indices [0, 4)
+  lo.replace_data([10, 20, 30, 40])
+  assert_eq(len_hits.val, 2)
+  assert_eq(iter_hits.val, 3)
+  assert_eq(c0.get(), Some(10))
+  assert_eq(c2.get(), Some(30))
+  assert_eq(c5.get(), None)
+  assert_eq(idx0_hits.val, 2)
+  assert_eq(idx2_hits.val, 3)
+  assert_eq(idx5_hits.val, 1)
+
+  // clear wakes length_atom, iter, and indices [0, 4) (not 5)
+  lo.clear()
+  assert_eq(lo.length().peek(), 0)
+  assert_eq(len_hits.val, 3)
+  assert_eq(iter_hits.val, 4)
+  assert_eq(c0.get(), None)
+  assert_eq(c2.get(), None)
+  assert_eq(c5.get(), None)
+  assert_eq(idx0_hits.val, 3)
+  assert_eq(idx2_hits.val, 4)
+  assert_eq(idx5_hits.val, 1)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "splice all branches across 0-observer, patch-only, and full-observer paths with defensive isolation" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  // 1. 0-observer coverage of every internal branch
+  let l0 = root.with_scope(fn() { @list.RxList::empty(rt) })
+  // pure append on fresh cap=0
+  let ins_a = [1, 2, 3, 4, 5, 6]
+  assert_eq(l0.splice(0, 0, inserted=ins_a), [])
+  ins_a[0] = -1
+  assert_eq(l0.peek_array(), [1, 2, 3, 4, 5, 6])
+  // single remove
+  assert_eq(l0.splice(1, 1), [2])
+  assert_eq(l0.peek_array(), [1, 3, 4, 5, 6])
+  // single insert
+  let ins_single = [2]
+  assert_eq(l0.splice(1, 0, inserted=ins_single), [])
+  ins_single[0] = -2
+  assert_eq(l0.peek_array(), [1, 2, 3, 4, 5, 6])
+  // drain multi-delete (ins_len == 0, norm_delete > 1) in middle and at tail
+  assert_eq(l0.splice(1, 3), [2, 3, 4])
+  assert_eq(l0.peek_array(), [1, 5, 6])
+  assert_eq(l0.splice(1, 2), [5, 6])
+  assert_eq(l0.peek_array(), [1])
+  // pure append on non-empty
+  assert_eq(l0.splice(1, 0, inserted=[2, 3, 4, 5]), [])
+  assert_eq(l0.peek_array(), [1, 2, 3, 4, 5])
+  // same-length replace
+  let ins_same = [20, 30]
+  assert_eq(l0.splice(1, 2, inserted=ins_same), [2, 3])
+  ins_same[0] = -20
+  assert_eq(l0.peek_array(), [1, 20, 30, 4, 5])
+  // grow with tail_len > 0 (exceeds existing capacity)
+  let ins_grow = [100, 101, 102, 103, 104, 105, 106, 107]
+  assert_eq(l0.splice(2, 1, inserted=ins_grow), [30])
+  ins_grow[0] = -100
+  assert_eq(l0.peek_array(), [
+    1, 20, 100, 101, 102, 103, 104, 105, 106, 107, 4, 5,
+  ])
+  // grow with tail_len == 0 (delete tail 1, insert 3)
+  assert_eq(l0.splice(11, 1, inserted=[50, 51, 52]), [5])
+  assert_eq(l0.peek_array(), [
+    1, 20, 100, 101, 102, 103, 104, 105, 106, 107, 4, 50, 51, 52,
+  ])
+  // shrink with tail_len > 0 (delete 6, insert 2)
+  assert_eq(l0.splice(2, 6, inserted=[77, 88]), [100, 101, 102, 103, 104, 105])
+  assert_eq(l0.peek_array(), [1, 20, 77, 88, 106, 107, 4, 50, 51, 52])
+  // shrink with tail_len == 0 (delete last 4, insert 1)
+  assert_eq(l0.splice(6, 4, inserted=[99]), [4, 50, 51, 52])
+  assert_eq(l0.peek_array(), [1, 20, 77, 88, 106, 107, 99])
+  // pure clear via splice(0, len) — mutate returned deleted, push new, verify isolation
+  let cleared = l0.splice(0, 7)
+  assert_eq(cleared, [1, 20, 77, 88, 106, 107, 99])
+  cleared[0] = -999
+  cleared.push(888)
+  assert_eq(l0.peek_array(), [])
+  l0.push(42)
+  assert_eq(l0.peek_array(), [42])
+  assert_eq(cleared[0], -999)
+
+  // 2. Patch-only isolation: mutating returned deleted & input inserted must not corrupt retained patches
+  let patches : Array[@patch.ListPatch[Int32]] = []
+  let lp = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, [1, 2, 3, 4, 5])
+    ignore(
+      l.on_change(fn(b) {
+        for i = 0; i < b.length(); i = i + 1 {
+          patches.push(b[i])
+        }
+      }),
+    )
+    l
+  })
+  let d_drain = lp.splice(1, 3)
+  d_drain[0] = -1
+  d_drain.push(999)
+  let ins_g = [10, 20, 30, 40]
+  let d_grow = lp.splice(1, 1, inserted=ins_g)
+  d_grow[0] = -2
+  ins_g[0] = -3
+  let d_clear = lp.splice(0, 100)
+  d_clear[0] = -4
+  assert_eq(patches, [
+    @patch.ListPatch::Splice(start=1, delete_count=3, deleted=[2, 3, 4], inserted=[]),
+    @patch.ListPatch::Splice(start=1, delete_count=1, deleted=[5], inserted=[
+      10, 20, 30, 40,
+    ]),
+    @patch.ListPatch::Splice(
+      start=0,
+      delete_count=5,
+      deleted=[1, 10, 20, 30, 40],
+      inserted=[],
+    ),
+  ])
+
+  // 3. Same-length splice with length() + at(i) + on_change: length() does not misfire, only affected index range fires
+  let len_runs = Ref(0)
+  let r0 = Ref(0)
+  let r1 = Ref(0)
+  let r3 = Ref(0)
+  let (lf, c0, c1, c3) = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, [10, 20, 30, 40])
+    ignore(
+      @core.autorun(rt, fn() {
+        len_runs.val += 1
+        ignore(l.length().get())
+      }),
+    )
+    let c0 = @core.Computed::new(rt, fn() {
+      r0.val += 1
+      l.at(0)
+    })
+    let c1 = @core.Computed::new(rt, fn() {
+      r1.val += 1
+      l.at(1)
+    })
+    let c3 = @core.Computed::new(rt, fn() {
+      r3.val += 1
+      l.at(3)
+    })
+    (l, c0, c1, c3)
+  })
+  assert_eq(c0.get(), Some(10))
+  assert_eq(c1.get(), Some(20))
+  assert_eq(c3.get(), Some(40))
+  assert_eq(len_runs.val, 1)
+  assert_eq(lf.splice(1, 2, inserted=[200, 300]), [20, 30])
+  assert_eq(len_runs.val, 1)
+  assert_eq(c0.get(), Some(10))
+  assert_eq(c1.get(), Some(200))
+  assert_eq(c3.get(), Some(40))
+  assert_eq(r0.val, 1)
+  assert_eq(r1.val, 2)
+  assert_eq(r3.val, 1)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

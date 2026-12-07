@@ -13,7 +13,7 @@ pub struct PatchTrackContext[P] {
   priv eval_scope : @core.OwnerScope
   priv main_effect_id : @core.EffectId
   priv trigger_sig : @core.SignalId
-  priv pending : Array[P]
+  priv pending : PendingPatches[P]
   priv needs_full : Ref[Bool]
 }
 
@@ -197,7 +197,7 @@ priv struct PatchState[T, P] {
   mut phase : PatchPhase
   mut eval_scope : @core.OwnerScope?
   mut cached_ctx : PatchTrackContext[P]?
-  pending : Array[P]
+  pending : PendingPatches[P]
   needs_full : Ref[Bool]
 }
 
@@ -236,7 +236,7 @@ pub fn[T, P] PatchableComputed::new(
     phase: FullRecompute,
     eval_scope: None,
     cached_ctx: None,
-    pending: [],
+    pending: PendingPatches::new(),
     needs_full: Ref(false),
   }
   own_scope.on_cleanup(fn() {
@@ -359,8 +359,15 @@ pub fn[T, P] PatchableComputed::new(
           return
         }
       }
-      let patches = state.pending.copy()
-      state.pending.clear()
+      let patches = match state.pending.buf {
+        None => return
+        Some(ps) => {
+          state.pending.buf = None
+          let len = ps.length()
+          state.pending.hint_cap = if len > 256 { 256 } else { len }
+          ps
+        }
+      }
       let ctx = match state.cached_ctx {
         Some(c) => c
         None => {

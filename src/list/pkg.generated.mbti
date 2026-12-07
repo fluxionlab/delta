@@ -30,6 +30,8 @@ pub fn[T] RxList::patch_channel(Self[T]) -> @patch.PatchChannel[@patch.ListPatch
 pub fn[T] RxList::peek_array(Self[T]) -> Array[T]
 pub fn[T] RxList::peek_at(Self[T], Int32) -> T?
 pub fn[T, U] RxList::peek_fold(Self[T], U, (U, T, Int32) -> U) -> U
+pub fn[T] RxList::peek_for_each(Self[T], (T) -> Unit) -> Unit
+pub fn[T] RxList::peek_for_eachi(Self[T], (Int32, T) -> Unit) -> Unit
 pub fn[T] RxList::peek_length(Self[T]) -> Int32
 pub fn[T] RxList::pop(Self[T]) -> T?
 pub fn[T] RxList::push(Self[T], T) -> Unit
@@ -57,6 +59,8 @@ pub fn[T] RxListWriter::insert_at(Self[T], Int32, T) -> Unit
 pub fn[T] RxListWriter::is_alive(Self[T]) -> Bool
 pub fn[T] RxListWriter::peek_array(Self[T]) -> Array[T]
 pub fn[T] RxListWriter::peek_at(Self[T], Int32) -> T?
+pub fn[T] RxListWriter::peek_for_each(Self[T], (T) -> Unit) -> Unit
+pub fn[T] RxListWriter::peek_for_eachi(Self[T], (Int32, T) -> Unit) -> Unit
 pub fn[T] RxListWriter::peek_length(Self[T]) -> Int32
 pub fn[T] RxListWriter::pop(Self[T]) -> T?
 pub fn[T] RxListWriter::push(Self[T], T) -> Unit

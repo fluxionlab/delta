@@ -185,6 +185,34 @@ pub fn[T] RxListWriter::peek_length(self : RxListWriter[T]) -> Int32 {
 }
 
 ///|
+/// Iterates over all current elements of the derived list without tracking or
+/// copying the backing array.
+#locals(f)
+pub fn[T] RxListWriter::peek_for_each(
+  self : RxListWriter[T],
+  f : (T) -> Unit,
+) -> Unit {
+  let data = self.list.data
+  for v in data {
+    f(v)
+  }
+}
+
+///|
+/// Iterates over all current `(index, item)` pairs of the derived list without
+/// tracking or copying the backing array.
+#locals(f)
+pub fn[T] RxListWriter::peek_for_eachi(
+  self : RxListWriter[T],
+  f : (Int32, T) -> Unit,
+) -> Unit {
+  let data = self.list.data
+  for i, v in data {
+    f(i, v)
+  }
+}
+
+///|
 /// Returns a defensive snapshot of the derived list's elements without
 /// tracking.
 pub fn[T] RxListWriter::peek_array(self : RxListWriter[T]) -> Array[T] {
@@ -234,10 +262,7 @@ pub fn[T, P] RxList::derived(
         }
         if is_initial.val {
           is_initial.val = false
-          list.data.clear()
-          for i = 0; i < items.length(); i = i + 1 {
-            list.data.push(items[i])
-          }
+          list.data = items.copy()
           list.sync_length()
         } else {
           pending_replace.val = Some(items)
@@ -247,7 +272,9 @@ pub fn[T, P] RxList::derived(
         if !list.is_alive() {
           return @patch.PatchOutcome::Unchanged
         }
-        let res = rt.batch(fn() { apply_patch(ctx, writer, patches) })
+        rt.enter_batch()
+        let res = apply_patch(ctx, writer, patches)
+        rt.exit_batch()
         match res {
           Applied => @patch.PatchOutcome::Unchanged
           FallbackFullRecompute => @patch.PatchOutcome::FallbackFullRecompute
