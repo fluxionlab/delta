@@ -36,10 +36,9 @@ pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
 /// disposed before the next re-run or upon disposal. Attached to the currently
 /// active `OwnerScope`, if any.
 pub fn autorun(rt : Runtime, f : () -> Unit) -> EffectHandle {
-  let id = rt.alloc_effect(None, None)
-  let run_cb = fn() { rt.run_tracked_autorun(id, f) }
-  rt.effects[id.index].on_notify = Some(run_cb)
-  rt.run_effect_guarded(id, run_cb)
+  let id = rt.alloc_effect(None, Some(f))
+  rt.effects[id.index].notify_kind = EFFECT_NOTIFY_AUTORUN
+  rt.run_effect_guarded(id, f)
   { rt, id, }
 }
 
@@ -113,22 +112,18 @@ pub fn[T] on_change(
         return { rt, id: { index: -1, gen: 0, }, }
       }
       let prev = Ref(cell.val)
-      let id = rt.alloc_effect(
-        None,
-        Some(fn() {
-          if !rt.is_signal_alive(sig_id) {
-            return
-          }
-          let next = cell.val
-          let old = prev.val
-          if (cell.eq)(old, next) {
-            return
-          }
-          prev.val = next
-          handler(old, next)
-        }),
-      )
-      ignore(rt.add_edge(sig_id, SubscriberId::from_effect(id)))
+      let id = rt.create_manual_effect_for_signal(sig_id, fn() {
+        if !rt.is_signal_alive(sig_id) {
+          return
+        }
+        let next = cell.val
+        let old = prev.val
+        if (cell.eq)(old, next) {
+          return
+        }
+        prev.val = next
+        handler(old, next)
+      })
       { rt, id, }
     }
     Fixed(_) | Lazy(_) => { rt, id: { index: -1, gen: 0, }, }

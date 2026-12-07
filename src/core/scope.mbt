@@ -38,8 +38,8 @@ pub fn[T] Runtime::with_scope(
   if !physical_equal(self, scope.rt) {
     abort("OwnerScope belongs to a different Runtime")
   }
-  self.scope_stack.push({ scope: Some(scope.id), paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(Some(scope.id))
+  defer self.pop_scope_frame()
   f()
 }
 
@@ -50,8 +50,8 @@ pub fn[T] Runtime::without_owner(
   self : Runtime,
   f : () -> T raise?,
 ) -> T raise? {
-  self.scope_stack.push({ scope: None, paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(None)
+  defer self.pop_scope_frame()
   f()
 }
 

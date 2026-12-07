@@ -119,6 +119,7 @@ pub fn Runtime::clear_effect_deps(Self, EffectId) -> Unit
 pub fn Runtime::create_custom_signal(Self) -> SignalId
 pub fn Runtime::create_detached_scope(Self) -> OwnerScope
 pub fn Runtime::create_manual_effect(Self, scheduler? : &Scheduler, () -> Unit) -> EffectId
+pub fn Runtime::create_manual_effect_for_signal(Self, scheduler? : &Scheduler, SignalId, () -> Unit) -> EffectId
 pub fn Runtime::create_scope(Self) -> OwnerScope
 pub fn Runtime::current_scope(Self) -> ScopeId?
 pub fn Runtime::diagnostics(Self) -> RetainedDiagnostics
@@ -127,10 +128,12 @@ pub fn Runtime::dispose_scope(Self, ScopeId) -> Unit
 pub fn Runtime::dispose_signal(Self, SignalId) -> Unit
 pub fn Runtime::enter_batch(Self) -> Unit
 pub fn Runtime::enter_dep_probe(Self, Array[SignalId]) -> Unit
+pub fn Runtime::enter_lazy_scope(Self) -> Unit
 pub fn Runtime::enter_scope(Self, OwnerScope) -> Unit
 pub fn Runtime::enter_untrack(Self) -> Unit
 pub fn Runtime::exit_batch(Self) -> Unit
 pub fn Runtime::exit_dep_probe(Self) -> Unit
+pub fn Runtime::exit_lazy_scope(Self) -> OwnerScope?
 pub fn Runtime::exit_scope(Self) -> Unit
 pub fn Runtime::exit_untrack(Self) -> Unit
 pub fn Runtime::has_subscribers(Self, SignalId) -> Bool

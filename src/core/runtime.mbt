@@ -20,6 +20,24 @@ const STATE_CHECK : Int32 = 1
 const STATE_DIRTY : Int32 = 2
 
 ///|
+const LAZY_SCOPE_NONE : Int32 = 0
+
+///|
+const LAZY_SCOPE_EFFECT : Int32 = 1
+
+///|
+const LAZY_SCOPE_DETACHED : Int32 = 2
+
+///|
+const EFFECT_NOTIFY_MANUAL : Int32 = 0
+
+///|
+const EFFECT_NOTIFY_AUTORUN : Int32 = 1
+
+///|
+const EFFECT_NOTIFY_AUTORUN_LAZY : Int32 = 2
+
+///|
 priv struct ScopeSlot {
   mut alive : Bool
   mut gen : Int32
@@ -42,11 +60,20 @@ priv struct SignalSlot {
   mut owner : ScopeId?
   mut owner_pos : Int32
   mut disposing : Bool
-  subscribers : Array[SubscriberId]
-  sub_dep_pos : Array[Int32]
+  mut sub_len : Int32
+  mut sub0_kind : Int32
+  mut sub0_index : Int32
+  mut sub0_gen : Int32
+  mut sub0_dep_pos : Int32
+  mut subscribers : Array[SubscriberId]?
+  mut sub_dep_pos : Array[Int32]?
   mut comp_sub_count : Int32
-  deps : Array[SignalId]
-  dep_sub_pos : Array[Int32]
+  mut dep_len : Int32
+  mut dep0_index : Int32
+  mut dep0_gen : Int32
+  mut dep0_sub_pos : Int32
+  mut deps : Array[SignalId]?
+  mut dep_sub_pos : Array[Int32]?
   mut eval_scope : ScopeId?
   mut eval_fn : (() -> Bool)?
   mut scheduler : &Scheduler?
@@ -54,7 +81,7 @@ priv struct SignalSlot {
   mut in_wave : Bool
   mut wave_done : Bool
   mut dirty_in_degree : Int32
-  wave_children : Array[SignalId]
+  mut wave_children : Array[SignalId]?
   mut wave_child_mark : Int32
   mut dirty_queued : Bool
   mut dep_mark : Int32
@@ -65,6 +92,122 @@ priv struct SignalSlot {
   mut last_eval_seq : Int32
   mut evaluating : Bool
   mut pending_rerun : Bool
+}
+
+///|
+fn SignalSlot::push_sub_raw(
+  self : SignalSlot,
+  sub_kind : Int32,
+  sub_index : Int32,
+  sub_gen : Int32,
+  dep_pos : Int32,
+) -> Int32 {
+  let slen = self.sub_len
+  if slen == 0 {
+    self.sub0_kind = sub_kind
+    self.sub0_index = sub_index
+    self.sub0_gen = sub_gen
+    self.sub0_dep_pos = dep_pos
+    self.sub_len = 1
+    return 0
+  }
+  if slen == 1 {
+    let subs : Array[SubscriberId] = match self.subscribers {
+      Some(a) => a
+      None => {
+        let a : Array[SubscriberId] = Array(capacity=4)
+        self.subscribers = Some(a)
+        a
+      }
+    }
+    let sub_dp : Array[Int32] = match self.sub_dep_pos {
+      Some(a) => a
+      None => {
+        let a : Array[Int32] = Array(capacity=4)
+        self.sub_dep_pos = Some(a)
+        a
+      }
+    }
+    subs.push({
+      kind: self.sub0_kind,
+      index: self.sub0_index,
+      gen: self.sub0_gen,
+    })
+    sub_dp.push(self.sub0_dep_pos)
+    subs.push({ kind: sub_kind, index: sub_index, gen: sub_gen, })
+    sub_dp.push(dep_pos)
+    self.sub_len = 2
+    return 1
+  }
+  let subs = self.subscribers.unwrap()
+  let sub_dp = self.sub_dep_pos.unwrap()
+  subs.push({ kind: sub_kind, index: sub_index, gen: sub_gen, })
+  sub_dp.push(dep_pos)
+  self.sub_len = slen + 1
+  slen
+}
+
+///|
+fn SignalSlot::push_dep_raw(
+  self : SignalSlot,
+  sig_idx : Int32,
+  sig_gen : Int32,
+  sub_pos : Int32,
+) -> Int32 {
+  let dlen = self.dep_len
+  if dlen == 0 {
+    self.dep0_index = sig_idx
+    self.dep0_gen = sig_gen
+    self.dep0_sub_pos = sub_pos
+    self.dep_len = 1
+    return 0
+  }
+  if dlen == 1 {
+    let deps : Array[SignalId] = match self.deps {
+      Some(a) => a
+      None => {
+        let a : Array[SignalId] = Array(capacity=4)
+        self.deps = Some(a)
+        a
+      }
+    }
+    let dep_sp : Array[Int32] = match self.dep_sub_pos {
+      Some(a) => a
+      None => {
+        let a : Array[Int32] = Array(capacity=4)
+        self.dep_sub_pos = Some(a)
+        a
+      }
+    }
+    deps.push({ index: self.dep0_index, gen: self.dep0_gen, })
+    dep_sp.push(self.dep0_sub_pos)
+    deps.push({ index: sig_idx, gen: sig_gen, })
+    dep_sp.push(sub_pos)
+    self.dep_len = 2
+    return 1
+  }
+  let deps = self.deps.unwrap()
+  let dep_sp = self.dep_sub_pos.unwrap()
+  deps.push({ index: sig_idx, gen: sig_gen, })
+  dep_sp.push(sub_pos)
+  self.dep_len = dlen + 1
+  dlen
+}
+
+///|
+fn SignalSlot::push_wave_child(self : SignalSlot, cid : SignalId) -> Unit {
+  match self.wave_children {
+    Some(wc) => wc.push(cid)
+    None => self.wave_children = Some([cid])
+  }
+}
+
+///|
+fn SignalSlot::clear_wave_children(self : SignalSlot) -> Unit {
+  match self.wave_children {
+    Some(wc) => wc.clear()
+    None => ()
+  }
 }
 
 ///|
@@ -86,10 +229,15 @@ priv struct EffectSlot {
   mut owner_pos : Int32
   mut owner_depth : Int32
   mut disposing : Bool
-  deps : Array[SignalId]
-  dep_sub_pos : Array[Int32]
+  mut dep_len : Int32
+  mut dep0_index : Int32
+  mut dep0_gen : Int32
+  mut dep0_sub_pos : Int32
+  mut deps : Array[SignalId]?
+  mut dep_sub_pos : Array[Int32]?
   mut eval_scope : ScopeId?
   mut on_notify : (() -> Unit)?
+  mut notify_kind : Int32
   mut scheduler : &Scheduler?
   mut dirty : Bool
   mut in_wave : Bool
@@ -100,6 +248,53 @@ priv struct EffectSlot {
   mut last_eval_seq : Int32
   mut running : Bool
   mut pending_rerun : Bool
+}
+
+///|
+fn EffectSlot::push_dep_raw(
+  self : EffectSlot,
+  sig_idx : Int32,
+  sig_gen : Int32,
+  sub_pos : Int32,
+) -> Int32 {
+  let dlen = self.dep_len
+  if dlen == 0 {
+    self.dep0_index = sig_idx
+    self.dep0_gen = sig_gen
+    self.dep0_sub_pos = sub_pos
+    self.dep_len = 1
+    return 0
+  }
+  if dlen == 1 {
+    let deps : Array[SignalId] = match self.deps {
+      Some(a) => a
+      None => {
+        let a : Array[SignalId] = Array(capacity=4)
+        self.deps = Some(a)
+        a
+      }
+    }
+    let dep_sp : Array[Int32] = match self.dep_sub_pos {
+      Some(a) => a
+      None => {
+        let a : Array[Int32] = Array(capacity=4)
+        self.dep_sub_pos = Some(a)
+        a
+      }
+    }
+    deps.push({ index: self.dep0_index, gen: self.dep0_gen, })
+    dep_sp.push(self.dep0_sub_pos)
+    deps.push({ index: sig_idx, gen: sig_gen, })
+    dep_sp.push(sub_pos)
+    self.dep_len = 2
+    return 1
+  }
+  let deps = self.deps.unwrap()
+  let dep_sp = self.dep_sub_pos.unwrap()
+  deps.push({ index: sig_idx, gen: sig_gen, })
+  dep_sp.push(sub_pos)
+  self.dep_len = dlen + 1
+  dlen
 }
 
 ///|
@@ -120,6 +315,9 @@ let empty_signal_ids : Array[SignalId] = []
 priv struct ScopeFrame {
   mut scope : ScopeId?
   mut paused : Int32
+  mut lazy_mode : Int32
+  mut lazy_idx : Int32
+  mut lazy_gen : Int32
 }
 
 ///|
@@ -127,17 +325,26 @@ priv struct FastTrackState {
   mut sub_kind : Int32
   mut sub_index : Int32
   mut sub_gen : Int32
+  mut old_dep_len : Int32
+  mut old_dep0_index : Int32
+  mut old_dep0_gen : Int32
   mut old_deps : Array[SignalId]
   mut match_pos : Int32
-  mut new_deps : Array[SignalId]?
+  mut has_new_deps : Bool
+  mut new_deps_buf : Array[SignalId]
   mut dep_epoch : Int32
+}
+
+///|
+priv struct ProbeState {
+  mut out : Array[SignalId]
 }
 
 ///|
 priv enum TrackingEntry {
   Untracked
   Fast(FastTrackState)
-  Probe(Array[SignalId])
+  Probe(ProbeState)
 }
 
 ///|
@@ -167,6 +374,7 @@ pub struct Runtime {
   priv mark_queue : Array[SignalId]
   priv dirty_effects_buf : Array[EffectId]
   priv fast_entry_pool : Array[TrackingEntry]
+  priv probe_entry_pool : Array[TrackingEntry]
   priv scope_frame_pool : Array[ScopeFrame]
   priv chain_idx_buf : Array[Int32]
   priv chain_gen_buf : Array[Int32]
@@ -212,6 +420,7 @@ pub fn Runtime::new() -> Runtime {
     mark_queue: [],
     dirty_effects_buf: [],
     fast_entry_pool: [],
+    probe_entry_pool: [],
     scope_frame_pool: [],
     chain_idx_buf: [],
     chain_gen_buf: [],
@@ -334,7 +543,7 @@ pub fn Runtime::has_subscribers(self : Runtime, id : SignalId) -> Bool {
     return false
   }
   let slot = self.signals[idx]
-  slot.alive && slot.gen == id.gen && slot.subscribers.length() > 0
+  slot.alive && slot.gen == id.gen && slot.sub_len > 0
 }
 
 ///|
@@ -404,16 +613,209 @@ pub fn Runtime::exit_scope(self : Runtime) -> Unit {
 /// Low-level dependency probe: pushes a probe frame onto `tracking_stack`.
 /// Must be paired with `exit_dep_probe`.
 pub fn Runtime::enter_dep_probe(self : Runtime, out : Array[SignalId]) -> Unit {
-  self.tracking_stack.push(Probe(out))
+  match self.probe_entry_pool.pop() {
+    Some(entry) =>
+      match entry {
+        Probe(ps) => {
+          ps.out = out
+          self.tracking_stack.push(entry)
+        }
+        _ => self.tracking_stack.push(Probe({ out, }))
+      }
+    None => self.tracking_stack.push(Probe({ out, }))
+  }
 }
 
 ///|
 /// Low-level dependency probe exit.
 pub fn Runtime::exit_dep_probe(self : Runtime) -> Unit {
-  ignore(self.tracking_stack.pop())
+  match self.tracking_stack.pop() {
+    Some(entry) =>
+      match entry {
+        Probe(ps) => {
+          ps.out = empty_signal_ids
+          self.probe_entry_pool.push(entry)
+        }
+        _ => ()
+      }
+    None => ()
+  }
 }
 
 ///|
+/// Low-level zero-allocation lazy scope entry; must be paired with
+/// `exit_lazy_scope`. Defers allocating a detached `ScopeSlot` until code inside
+/// actually accesses `current_scope()`, registers an `on_cleanup`, or creates
+/// a child scope/signal/effect (while not paused).
+pub fn Runtime::enter_lazy_scope(self : Runtime) -> Unit {
+  self.push_lazy_scope_frame(LAZY_SCOPE_DETACHED, -1, 0)
+}
+
+///|
+/// Low-level lazy scope exit paired with `enter_lazy_scope`. Returns
+/// `Some(scope)` if a detached `OwnerScope` was materialized on demand during
+/// the block, or `None` if zero owned resources or cleanups were registered
+/// (zero `ScopeSlot` allocation).
+pub fn Runtime::exit_lazy_scope(self : Runtime) -> OwnerScope? {
+  match self.scope_stack.pop() {
+    Some(f) => {
+      let res : OwnerScope? = match f.scope {
+        Some(sid) => Some({ rt: self, id: sid, })
+        None => None
+      }
+      f.scope = None
+      f.paused = 0
+      f.lazy_mode = LAZY_SCOPE_NONE
+      f.lazy_idx = -1
+      f.lazy_gen = 0
+      self.scope_frame_pool.push(f)
+      res
+    }
+    None => None
+  }
+}
+
+///|
+fn Runtime::dispose_empty_scope_fast(self : Runtime, id : ScopeId) -> Unit {
+  let slot = self.scopes[id.index]
+  slot.alive = false
+  slot.gen += 1
+  slot.disposing = false
+  slot.eval_owner = None
+  slot.depth = 0
+  self.active_scopes -= 1
+  let pos = slot.parent_pos
+  slot.parent_pos = -1
+  match slot.parent {
+    Some(pid) => {
+      slot.parent = None
+      if self.is_scope_alive(pid) {
+        let pchildren = self.scopes[pid.index].children
+        if pos >= 0 && pos < pchildren.length() {
+          let last_idx = pchildren.length() - 1
+          if pos != last_idx {
+            let moved = pchildren[last_idx]
+            pchildren[pos] = moved
+            self.scopes[moved.index].parent_pos = pos
+          }
+          ignore(pchildren.pop())
+        }
+      }
+    }
+    None => ()
+  }
+  self.free_scopes.push(id.index)
+}
+
+///|
+fn Runtime::adopt_initial_eval_scope(
+  self : Runtime,
+  eff_id : EffectId,
+  sc_id : ScopeId,
+) -> Unit {
+  if !self.is_scope_active(sc_id) {
+    return
+  }
+  let sslot = self.scopes[sc_id.index]
+  if sslot.children.is_empty() &&
+    sslot.owned_signals.is_empty() &&
+    sslot.owned_effects.is_empty() &&
+    sslot.cleanups.is_empty() {
+    self.dispose_empty_scope_fast(sc_id)
+    return
+  }
+  let pos = sslot.parent_pos
+  sslot.parent_pos = -1
+  match sslot.parent {
+    Some(pid) => {
+      sslot.parent = None
+      if self.is_scope_alive(pid) {
+        let pchildren = self.scopes[pid.index].children
+        if pos >= 0 && pos < pchildren.length() {
+          let last_idx = pchildren.length() - 1
+          if pos != last_idx {
+            let moved = pchildren[last_idx]
+            pchildren[pos] = moved
+            self.scopes[moved.index].parent_pos = pos
+          }
+          ignore(pchildren.pop())
+        }
+      }
+    }
+    None => ()
+  }
+  sslot.eval_owner = Some(SubscriberId::from_effect(eff_id))
+  let owner_depth = self.effects[eff_id.index].owner_depth
+  sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
+  self.effects[eff_id.index].eval_scope = Some(sc_id)
+}
+
+///|
+fn Runtime::attach_initial_effect_deps(
+  self : Runtime,
+  id : EffectId,
+  eff_slot : EffectSlot,
+  initial_deps : Array[SignalId],
+) -> Unit {
+  let dlen = initial_deps.length()
+  if dlen == 0 {
+    return
+  }
+  if dlen == 1 {
+    let sig_id = initial_deps[0]
+    let sidx = sig_id.index
+    if sidx >= 0 && sidx < self.signals.length() {
+      let sig_slot = self.signals[sidx]
+      if sig_slot.alive && sig_slot.gen == sig_id.gen {
+        let sub_pos = if sig_slot.sub_len == 0 {
+          sig_slot.sub0_kind = SUBSCRIBER_KIND_EFFECT
+          sig_slot.sub0_index = id.index
+          sig_slot.sub0_gen = id.gen
+          sig_slot.sub0_dep_pos = 0
+          sig_slot.sub_len = 1
+          0
+        } else {
+          sig_slot.push_sub_raw(SUBSCRIBER_KIND_EFFECT, id.index, id.gen, 0)
+        }
+        eff_slot.dep0_index = sidx
+        eff_slot.dep0_gen = sig_id.gen
+        eff_slot.dep0_sub_pos = sub_pos
+        eff_slot.dep_len = 1
+        self.active_edges += 1
+        self.created_edges += 1
+      }
+    }
+    return
+  }
+  let epoch = self.next_dep_epoch()
+  for i = 0; i < dlen; i = i + 1 {
+    let sig_id = initial_deps[i]
+    let sidx = sig_id.index
+    if sidx >= 0 && sidx < self.signals.length() {
+      let sig_slot = self.signals[sidx]
+      if sig_slot.alive &&
+        sig_slot.gen == sig_id.gen &&
+        sig_slot.dep_mark != epoch {
+        sig_slot.dep_mark = epoch
+        self.add_eff_edge_unchecked_raw(
+          sig_slot,
+          sidx,
+          sig_id.gen,
+          eff_slot,
+          id.index,
+          id.gen,
+        )
+      }
+    }
+  }
+}
+
+///|
+/// Creates a tracked plain `autorun` effect seeded with an already-collected
+/// list of initial dependencies `initial_deps` without re-running `on_rerun`
+/// immediately. Uses lazy `eval_scope` materialization on reruns and
+/// immediately recycles any empty `initial_eval_scope`, avoiding `ScopeSlot`
+/// allocation & disposal overhead when no cleanups or owned children exist.
 pub fn Runtime::attach_probed_autorun_plain(
   self : Runtime,
   scheduler? : &Scheduler,
@@ -421,55 +823,25 @@ pub fn Runtime::attach_probed_autorun_plain(
   initial_deps : Array[SignalId],
   on_rerun : () -> Unit,
 ) -> EffectHandle {
-  let id = self.alloc_effect(scheduler, None)
-  self.effects[id.index].on_notify = Some(fn() {
-    self.run_tracked_autorun(id, on_rerun)
-  })
-  let sub_id = SubscriberId::from_effect(id)
+  let id = self.alloc_effect(scheduler, Some(on_rerun))
+  let eff_slot = self.effects[id.index]
+  eff_slot.notify_kind = EFFECT_NOTIFY_AUTORUN_LAZY
   match initial_eval_scope {
-    Some(sc) =>
-      if self.is_scope_alive(sc.id) {
-        let sslot = self.scopes[sc.id.index]
-        let pos = sslot.parent_pos
-        sslot.parent_pos = -1
-        match sslot.parent {
-          Some(pid) => {
-            sslot.parent = None
-            if self.is_scope_alive(pid) {
-              let pchildren = self.scopes[pid.index].children
-              if pos >= 0 && pos < pchildren.length() {
-                let last_idx = pchildren.length() - 1
-                if pos != last_idx {
-                  let moved = pchildren[last_idx]
-                  pchildren[pos] = moved
-                  self.scopes[moved.index].parent_pos = pos
-                }
-                ignore(pchildren.pop())
-              }
-            }
-          }
-          None => ()
-        }
-        sslot.eval_owner = Some(sub_id)
-        let owner_depth = self.effects[id.index].owner_depth
-        sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
-        self.effects[id.index].eval_scope = Some(sc.id)
-      }
+    Some(sc) => self.adopt_initial_eval_scope(id, sc.id)
     None => ()
   }
-  for i = 0; i < initial_deps.length(); i = i + 1 {
-    ignore(self.add_edge(initial_deps[i], sub_id))
-  }
+  self.attach_initial_effect_deps(id, eff_slot, initial_deps)
   { rt: self, id, }
 }
 
 ///|
 /// Creates a tracked `autorun` effect seeded with an already-collected list of
 /// initial dependencies `initial_deps` without re-running `on_rerun` immediately.
-/// If `initial_eval_scope` is provided, transfers it from a normal child scope
-/// into the new effect's single-owner `eval_scope` so any `on_cleanup` or child
-/// resources registered during the initial probe run clean up identically to a
-/// regular `autorun` on the next re-run.
+/// If `initial_eval_scope` is provided and non-empty, transfers it from a normal
+/// child scope into the new effect's single-owner `eval_scope` so any
+/// `on_cleanup` or child resources registered during the initial probe run clean
+/// up identically to a regular `autorun` on the next re-run; if empty, recycles
+/// it immediately.
 pub fn Runtime::attach_probed_autorun(
   self : Runtime,
   scheduler? : &Scheduler,
@@ -478,48 +850,17 @@ pub fn Runtime::attach_probed_autorun(
   on_rerun : (TrackContext) -> Unit,
 ) -> EffectHandle {
   let id = self.alloc_effect(scheduler, None)
+  let eff_slot = self.effects[id.index]
   let body = fn(ctx : TrackContext) -> Bool {
     on_rerun(ctx)
     false
   }
-  self.effects[id.index].on_notify = Some(fn() {
-    self.run_tracked_effect(id, body)
-  })
-  let sub_id = SubscriberId::from_effect(id)
+  eff_slot.on_notify = Some(fn() { self.run_tracked_effect(id, body) })
   match initial_eval_scope {
-    Some(sc) =>
-      if self.is_scope_alive(sc.id) {
-        let sslot = self.scopes[sc.id.index]
-        let pos = sslot.parent_pos
-        sslot.parent_pos = -1
-        match sslot.parent {
-          Some(pid) => {
-            sslot.parent = None
-            if self.is_scope_alive(pid) {
-              let pchildren = self.scopes[pid.index].children
-              if pos >= 0 && pos < pchildren.length() {
-                let last_idx = pchildren.length() - 1
-                if pos != last_idx {
-                  let moved = pchildren[last_idx]
-                  pchildren[pos] = moved
-                  self.scopes[moved.index].parent_pos = pos
-                }
-                ignore(pchildren.pop())
-              }
-            }
-          }
-          None => ()
-        }
-        sslot.eval_owner = Some(sub_id)
-        let owner_depth = self.effects[id.index].owner_depth
-        sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
-        self.effects[id.index].eval_scope = Some(sc.id)
-      }
+    Some(sc) => self.adopt_initial_eval_scope(id, sc.id)
     None => ()
   }
-  for i = 0; i < initial_deps.length(); i = i + 1 {
-    ignore(self.add_edge(initial_deps[i], sub_id))
-  }
+  self.attach_initial_effect_deps(id, eff_slot, initial_deps)
   { rt: self, id, }
 }
 
@@ -529,9 +870,46 @@ fn Runtime::push_scope_frame(self : Runtime, scope : ScopeId?) -> Unit {
     Some(f) => {
       f.scope = scope
       f.paused = 0
+      f.lazy_mode = LAZY_SCOPE_NONE
+      f.lazy_idx = -1
+      f.lazy_gen = 0
       self.scope_stack.push(f)
     }
-    None => self.scope_stack.push({ scope, paused: 0, })
+    None =>
+      self.scope_stack.push({
+        scope,
+        paused: 0,
+        lazy_mode: LAZY_SCOPE_NONE,
+        lazy_idx: -1,
+        lazy_gen: 0,
+      })
+  }
+}
+
+///|
+fn Runtime::push_lazy_scope_frame(
+  self : Runtime,
+  lazy_mode : Int32,
+  lazy_idx : Int32,
+  lazy_gen : Int32,
+) -> Unit {
+  match self.scope_frame_pool.pop() {
+    Some(f) => {
+      f.scope = None
+      f.paused = 0
+      f.lazy_mode = lazy_mode
+      f.lazy_idx = lazy_idx
+      f.lazy_gen = lazy_gen
+      self.scope_stack.push(f)
+    }
+    None =>
+      self.scope_stack.push({
+        scope: None,
+        paused: 0,
+        lazy_mode,
+        lazy_idx,
+        lazy_gen,
+      })
   }
 }
 
@@ -541,6 +919,9 @@ fn Runtime::pop_scope_frame(self : Runtime) -> Unit {
     Some(f) => {
       f.scope = None
       f.paused = 0
+      f.lazy_mode = LAZY_SCOPE_NONE
+      f.lazy_idx = -1
+      f.lazy_gen = 0
       self.scope_frame_pool.push(f)
     }
     None => ()
@@ -578,11 +959,14 @@ fn Runtime::next_wave_mark_epoch(self : Runtime) -> Int32 {
 }
 
 ///|
-fn Runtime::push_fast_track(
+fn Runtime::push_fast_track_raw(
   self : Runtime,
   sub_kind : Int32,
   sub_index : Int32,
   sub_gen : Int32,
+  old_dep_len : Int32,
+  old_dep0_index : Int32,
+  old_dep0_gen : Int32,
   old_deps : Array[SignalId],
 ) -> FastTrackState {
   match self.fast_entry_pool.pop() {
@@ -592,9 +976,12 @@ fn Runtime::push_fast_track(
           st.sub_kind = sub_kind
           st.sub_index = sub_index
           st.sub_gen = sub_gen
+          st.old_dep_len = old_dep_len
+          st.old_dep0_index = old_dep0_index
+          st.old_dep0_gen = old_dep0_gen
           st.old_deps = old_deps
           st.match_pos = 0
-          st.new_deps = None
+          st.has_new_deps = false
           st.dep_epoch = 0
           self.tracking_stack.push(entry)
           st
@@ -604,9 +991,13 @@ fn Runtime::push_fast_track(
             sub_kind,
             sub_index,
             sub_gen,
+            old_dep_len,
+            old_dep0_index,
+            old_dep0_gen,
             old_deps,
             match_pos: 0,
-            new_deps: None,
+            has_new_deps: false,
+            new_deps_buf: [],
             dep_epoch: 0,
           }
           self.tracking_stack.push(Fast(st))
@@ -618,9 +1009,13 @@ fn Runtime::push_fast_track(
         sub_kind,
         sub_index,
         sub_gen,
+        old_dep_len,
+        old_dep0_index,
+        old_dep0_gen,
         old_deps,
         match_pos: 0,
-        new_deps: None,
+        has_new_deps: false,
+        new_deps_buf: [],
         dep_epoch: 0,
       }
       self.tracking_stack.push(Fast(st))
@@ -630,23 +1025,78 @@ fn Runtime::push_fast_track(
 }
 
 ///|
+fn Runtime::push_fast_track_signal(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+  slot : SignalSlot,
+) -> FastTrackState {
+  let dlen = slot.dep_len
+  let old_deps = if dlen >= 2 {
+    match slot.deps {
+      Some(a) => a
+      None => empty_signal_ids
+    }
+  } else {
+    empty_signal_ids
+  }
+  self.push_fast_track_raw(
+    SUBSCRIBER_KIND_COMPUTED,
+    idx,
+    gen,
+    dlen,
+    slot.dep0_index,
+    slot.dep0_gen,
+    old_deps,
+  )
+}
+
+///|
+fn Runtime::push_fast_track_effect(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+  slot : EffectSlot,
+) -> FastTrackState {
+  let dlen = slot.dep_len
+  let old_deps = if dlen >= 2 {
+    match slot.deps {
+      Some(a) => a
+      None => empty_signal_ids
+    }
+  } else {
+    empty_signal_ids
+  }
+  self.push_fast_track_raw(
+    SUBSCRIBER_KIND_EFFECT,
+    idx,
+    gen,
+    dlen,
+    slot.dep0_index,
+    slot.dep0_gen,
+    old_deps,
+  )
+}
+
+///|
 fn Runtime::pop_and_finish_fast_track(
   self : Runtime,
   st : FastTrackState,
   commit : Bool,
 ) -> Unit {
   let popped = self.tracking_stack.pop()
-  if commit {
-    match st.new_deps {
-      None =>
-        if st.match_pos != st.old_deps.length() {
-          self.commit_fast_track(st)
-        }
-      Some(_) => self.commit_fast_track(st)
-    }
+  if commit && (st.has_new_deps || st.match_pos != st.old_dep_len) {
+    self.commit_fast_track(st)
   }
-  st.new_deps = None
+  st.has_new_deps = false
+  if st.new_deps_buf.length() > 64 {
+    st.new_deps_buf = []
+  } else {
+    st.new_deps_buf.clear()
+  }
   st.old_deps = empty_signal_ids
+  st.old_dep_len = 0
+  st.old_dep0_index = -1
   match popped {
     Some(entry) => self.fast_entry_pool.push(entry)
     None => ()
@@ -675,8 +1125,8 @@ fn[T] Runtime::with_isolated_context(
 ) -> T raise? {
   self.tracking_stack.push(Untracked)
   defer ignore(self.tracking_stack.pop())
-  self.scope_stack.push({ scope: None, paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(None)
+  defer self.pop_scope_frame()
   f()
 }
 
@@ -698,23 +1148,70 @@ pub fn[T] Runtime::batch(self : Runtime, f : () -> T raise?) -> T raise? {
 }
 
 ///|
+fn Runtime::materialize_lazy_scope_frame(
+  self : Runtime,
+  frame : ScopeFrame,
+) -> ScopeId? {
+  let mode = frame.lazy_mode
+  frame.lazy_mode = LAZY_SCOPE_NONE
+  if mode == LAZY_SCOPE_EFFECT {
+    let eff_id : EffectId = { index: frame.lazy_idx, gen: frame.lazy_gen, }
+    if !self.is_effect_active(eff_id) {
+      return None
+    }
+    let eslot = self.effects[eff_id.index]
+    match eslot.eval_scope {
+      Some(existing) =>
+        if self.is_scope_active(existing) {
+          frame.scope = Some(existing)
+          Some(existing)
+        } else {
+          None
+        }
+      None => {
+        let sid = self.alloc_eval_scope(
+          SubscriberId::from_effect(eff_id),
+          eslot.owner,
+        )
+        eslot.eval_scope = Some(sid)
+        frame.scope = Some(sid)
+        Some(sid)
+      }
+    }
+  } else if mode == LAZY_SCOPE_DETACHED {
+    let sid = self.alloc_scope(None)
+    frame.scope = Some(sid)
+    Some(sid)
+  } else {
+    None
+  }
+}
+
+///|
 /// Returns the currently active live (non-disposing) `ScopeId` on the scope
-/// stack, if any.
+/// stack, if any. Materializes a lazy scope frame on demand when present.
 pub fn Runtime::current_scope(self : Runtime) -> ScopeId? {
   let len = self.scope_stack.length()
   if len == 0 {
     return None
   }
-  match self.scope_stack[len - 1].scope {
+  let frame = self.scope_stack[len - 1]
+  match frame.scope {
     Some(id) => if self.is_scope_active(id) { Some(id) } else { None }
-    None => None
+    None =>
+      if frame.lazy_mode != LAZY_SCOPE_NONE {
+        self.materialize_lazy_scope_frame(frame)
+      } else {
+        None
+      }
   }
 }
 
 ///|
 /// Returns the active (live, non-disposing) scope that should collect newly
 /// created children, or `None` if there is no active scope or child collection
-/// is currently paused.
+/// is currently paused. Materializes a lazy scope frame on demand only when
+/// collection is not paused.
 fn Runtime::active_owner_scope(self : Runtime) -> ScopeId? {
   let len = self.scope_stack.length()
   if len == 0 {
@@ -726,18 +1223,13 @@ fn Runtime::active_owner_scope(self : Runtime) -> ScopeId? {
   }
   match frame.scope {
     Some(id) => if self.is_scope_active(id) { Some(id) } else { None }
-    None => None
+    None =>
+      if frame.lazy_mode != LAZY_SCOPE_NONE {
+        self.materialize_lazy_scope_frame(frame)
+      } else {
+        None
+      }
   }
-}
-
-///|
-fn[T : Eq] array_contains(arr : Array[T], target : T) -> Bool {
-  for i = 0; i < arr.length(); i = i + 1 {
-    if arr[i] == target {
-      return true
-    }
-  }
-  false
 }
 
 ///|
@@ -913,9 +1405,9 @@ pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
     self.dispose_scope_isolated(id)
   } else {
     self.tracking_stack.push(Untracked)
-    self.scope_stack.push({ scope: None, paused: 0, })
+    self.push_scope_frame(None)
     self.dispose_scope_isolated(id)
-    ignore(self.scope_stack.pop())
+    self.pop_scope_frame()
     ignore(self.tracking_stack.pop())
   }
 }
@@ -1072,11 +1564,32 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       slot.owner = owner
       slot.owner_pos = -1
       slot.disposing = false
-      slot.subscribers.clear()
-      slot.sub_dep_pos.clear()
+      slot.sub_len = 0
+      slot.sub0_kind = 0
+      slot.sub0_index = -1
+      slot.sub0_gen = 0
+      slot.sub0_dep_pos = 0
+      match slot.subscribers {
+        Some(a) => a.clear()
+        None => ()
+      }
+      match slot.sub_dep_pos {
+        Some(a) => a.clear()
+        None => ()
+      }
       slot.comp_sub_count = 0
-      slot.deps.clear()
-      slot.dep_sub_pos.clear()
+      slot.dep_len = 0
+      slot.dep0_index = -1
+      slot.dep0_gen = 0
+      slot.dep0_sub_pos = 0
+      match slot.deps {
+        Some(a) => a.clear()
+        None => ()
+      }
+      match slot.dep_sub_pos {
+        Some(a) => a.clear()
+        None => ()
+      }
       slot.eval_scope = None
       slot.eval_fn = None
       slot.scheduler = None
@@ -1084,7 +1597,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       slot.in_wave = false
       slot.wave_done = false
       slot.dirty_in_degree = 0
-      slot.wave_children.clear()
+      slot.clear_wave_children()
       slot.wave_child_mark = 0
       slot.dirty_queued = false
       slot.dep_mark = 0
@@ -1107,11 +1620,20 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
         owner,
         owner_pos: -1,
         disposing: false,
-        subscribers: [],
-        sub_dep_pos: [],
+        sub_len: 0,
+        sub0_kind: 0,
+        sub0_index: -1,
+        sub0_gen: 0,
+        sub0_dep_pos: 0,
+        subscribers: None,
+        sub_dep_pos: None,
         comp_sub_count: 0,
-        deps: [],
-        dep_sub_pos: [],
+        dep_len: 0,
+        dep0_index: -1,
+        dep0_gen: 0,
+        dep0_sub_pos: 0,
+        deps: None,
+        dep_sub_pos: None,
         eval_scope: None,
         eval_fn: None,
         scheduler: None,
@@ -1119,7 +1641,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
         in_wave: false,
         wave_done: false,
         dirty_in_degree: 0,
-        wave_children: [],
+        wave_children: None,
         wave_child_mark: 0,
         dirty_queued: false,
         dep_mark: 0,
@@ -1164,6 +1686,66 @@ pub fn Runtime::create_custom_signal(self : Runtime) -> SignalId {
 }
 
 ///|
+fn Runtime::set_sub_dep_sub_pos(
+  self : Runtime,
+  sub : SubscriberId,
+  dep_pos : Int32,
+  new_sub_pos : Int32,
+) -> Unit {
+  if sub.kind == SUBSCRIBER_KIND_COMPUTED {
+    let mslot = self.signals[sub.index]
+    if mslot.alive && mslot.gen == sub.gen {
+      if mslot.dep_len == 1 {
+        if dep_pos == 0 {
+          mslot.dep0_sub_pos = new_sub_pos
+        }
+      } else if dep_pos >= 0 && dep_pos < mslot.dep_len {
+        match mslot.dep_sub_pos {
+          Some(arr) => arr[dep_pos] = new_sub_pos
+          None => ()
+        }
+      }
+    }
+  } else {
+    let mslot = self.effects[sub.index]
+    if mslot.alive && mslot.gen == sub.gen {
+      if mslot.dep_len == 1 {
+        if dep_pos == 0 {
+          mslot.dep0_sub_pos = new_sub_pos
+        }
+      } else if dep_pos >= 0 && dep_pos < mslot.dep_len {
+        match mslot.dep_sub_pos {
+          Some(arr) => arr[dep_pos] = new_sub_pos
+          None => ()
+        }
+      }
+    }
+  }
+}
+
+///|
+fn Runtime::set_sig_sub_dep_pos(
+  self : Runtime,
+  sig_id : SignalId,
+  sub_pos : Int32,
+  new_dep_pos : Int32,
+) -> Unit {
+  let mslot = self.signals[sig_id.index]
+  if mslot.alive && mslot.gen == sig_id.gen {
+    if mslot.sub_len == 1 {
+      if sub_pos == 0 {
+        mslot.sub0_dep_pos = new_dep_pos
+      }
+    } else if sub_pos >= 0 && sub_pos < mslot.sub_len {
+      match mslot.sub_dep_pos {
+        Some(arr) => arr[sub_pos] = new_dep_pos
+        None => ()
+      }
+    }
+  }
+}
+
+///|
 /// O(1) swap-remove of subscriber entry at `sub_pos` on `sig_slot`,
 /// updating the swapped subscriber's back-index (`dep_sub_pos`).
 fn Runtime::unlink_sig_sub_at(
@@ -1171,39 +1753,56 @@ fn Runtime::unlink_sig_sub_at(
   sig_slot : SignalSlot,
   sub_pos : Int32,
 ) -> Unit {
-  let subs = sig_slot.subscribers
-  let sub_dep_pos = sig_slot.sub_dep_pos
-  let last_idx = subs.length() - 1
-  if sub_pos < 0 || sub_pos > last_idx {
+  let slen = sig_slot.sub_len
+  if slen == 1 {
+    if sub_pos == 0 {
+      if sig_slot.sub0_kind == SUBSCRIBER_KIND_COMPUTED {
+        sig_slot.comp_sub_count -= 1
+      }
+      sig_slot.sub_len = 0
+      sig_slot.sub0_index = -1
+    }
     return
   }
-  let removed = subs[sub_pos]
-  if removed.kind == SUBSCRIBER_KIND_COMPUTED {
-    sig_slot.comp_sub_count -= 1
+  if sub_pos < 0 || sub_pos >= slen {
+    return
   }
-  if sub_pos != last_idx {
-    let moved = subs[last_idx]
-    let moved_dep_pos = sub_dep_pos[last_idx]
-    subs[sub_pos] = moved
-    sub_dep_pos[sub_pos] = moved_dep_pos
-    if moved.kind == SUBSCRIBER_KIND_COMPUTED {
-      let mslot = self.signals[moved.index]
-      if mslot.alive &&
-        mslot.gen == moved.gen &&
-        moved_dep_pos < mslot.dep_sub_pos.length() {
-        mslot.dep_sub_pos[moved_dep_pos] = sub_pos
+  match (sig_slot.subscribers, sig_slot.sub_dep_pos) {
+    (Some(subs), Some(sub_dep_pos)) => {
+      let last_idx = slen - 1
+      let removed = subs[sub_pos]
+      if removed.kind == SUBSCRIBER_KIND_COMPUTED {
+        sig_slot.comp_sub_count -= 1
       }
-    } else {
-      let mslot = self.effects[moved.index]
-      if mslot.alive &&
-        mslot.gen == moved.gen &&
-        moved_dep_pos < mslot.dep_sub_pos.length() {
-        mslot.dep_sub_pos[moved_dep_pos] = sub_pos
+      if slen == 2 {
+        let keep_idx = if sub_pos == 0 { 1 } else { 0 }
+        let kept = subs[keep_idx]
+        let kept_dep_pos = sub_dep_pos[keep_idx]
+        sig_slot.sub0_kind = kept.kind
+        sig_slot.sub0_index = kept.index
+        sig_slot.sub0_gen = kept.gen
+        sig_slot.sub0_dep_pos = kept_dep_pos
+        subs.clear()
+        sub_dep_pos.clear()
+        sig_slot.sub_len = 1
+        if keep_idx == 1 {
+          self.set_sub_dep_sub_pos(kept, kept_dep_pos, 0)
+        }
+        return
       }
+      if sub_pos != last_idx {
+        let moved = subs[last_idx]
+        let moved_dep_pos = sub_dep_pos[last_idx]
+        subs[sub_pos] = moved
+        sub_dep_pos[sub_pos] = moved_dep_pos
+        self.set_sub_dep_sub_pos(moved, moved_dep_pos, sub_pos)
+      }
+      ignore(subs.pop())
+      ignore(sub_dep_pos.pop())
+      sig_slot.sub_len = last_idx
     }
+    _ => ()
   }
-  ignore(subs.pop())
-  ignore(sub_dep_pos.pop())
 }
 
 ///|
@@ -1214,26 +1813,48 @@ fn Runtime::unlink_comp_dep_at(
   comp_slot : SignalSlot,
   dep_pos : Int32,
 ) -> Unit {
-  let deps = comp_slot.deps
-  let dep_sub_pos = comp_slot.dep_sub_pos
-  let last_idx = deps.length() - 1
-  if dep_pos < 0 || dep_pos > last_idx {
+  let dlen = comp_slot.dep_len
+  if dlen == 1 {
+    if dep_pos == 0 {
+      comp_slot.dep_len = 0
+      comp_slot.dep0_index = -1
+    }
     return
   }
-  if dep_pos != last_idx {
-    let moved = deps[last_idx]
-    let moved_sub_pos = dep_sub_pos[last_idx]
-    deps[dep_pos] = moved
-    dep_sub_pos[dep_pos] = moved_sub_pos
-    let mslot = self.signals[moved.index]
-    if mslot.alive &&
-      mslot.gen == moved.gen &&
-      moved_sub_pos < mslot.sub_dep_pos.length() {
-      mslot.sub_dep_pos[moved_sub_pos] = dep_pos
-    }
+  if dep_pos < 0 || dep_pos >= dlen {
+    return
   }
-  ignore(deps.pop())
-  ignore(dep_sub_pos.pop())
+  match (comp_slot.deps, comp_slot.dep_sub_pos) {
+    (Some(deps), Some(dep_sub_pos)) => {
+      let last_idx = dlen - 1
+      if dlen == 2 {
+        let keep_idx = if dep_pos == 0 { 1 } else { 0 }
+        let kept = deps[keep_idx]
+        let kept_sub_pos = dep_sub_pos[keep_idx]
+        comp_slot.dep0_index = kept.index
+        comp_slot.dep0_gen = kept.gen
+        comp_slot.dep0_sub_pos = kept_sub_pos
+        deps.clear()
+        dep_sub_pos.clear()
+        comp_slot.dep_len = 1
+        if keep_idx == 1 {
+          self.set_sig_sub_dep_pos(kept, kept_sub_pos, 0)
+        }
+        return
+      }
+      if dep_pos != last_idx {
+        let moved = deps[last_idx]
+        let moved_sub_pos = dep_sub_pos[last_idx]
+        deps[dep_pos] = moved
+        dep_sub_pos[dep_pos] = moved_sub_pos
+        self.set_sig_sub_dep_pos(moved, moved_sub_pos, dep_pos)
+      }
+      ignore(deps.pop())
+      ignore(dep_sub_pos.pop())
+      comp_slot.dep_len = last_idx
+    }
+    _ => ()
+  }
 }
 
 ///|
@@ -1244,26 +1865,48 @@ fn Runtime::unlink_eff_dep_at(
   eff_slot : EffectSlot,
   dep_pos : Int32,
 ) -> Unit {
-  let deps = eff_slot.deps
-  let dep_sub_pos = eff_slot.dep_sub_pos
-  let last_idx = deps.length() - 1
-  if dep_pos < 0 || dep_pos > last_idx {
+  let dlen = eff_slot.dep_len
+  if dlen == 1 {
+    if dep_pos == 0 {
+      eff_slot.dep_len = 0
+      eff_slot.dep0_index = -1
+    }
     return
   }
-  if dep_pos != last_idx {
-    let moved = deps[last_idx]
-    let moved_sub_pos = dep_sub_pos[last_idx]
-    deps[dep_pos] = moved
-    dep_sub_pos[dep_pos] = moved_sub_pos
-    let mslot = self.signals[moved.index]
-    if mslot.alive &&
-      mslot.gen == moved.gen &&
-      moved_sub_pos < mslot.sub_dep_pos.length() {
-      mslot.sub_dep_pos[moved_sub_pos] = dep_pos
-    }
+  if dep_pos < 0 || dep_pos >= dlen {
+    return
   }
-  ignore(deps.pop())
-  ignore(dep_sub_pos.pop())
+  match (eff_slot.deps, eff_slot.dep_sub_pos) {
+    (Some(deps), Some(dep_sub_pos)) => {
+      let last_idx = dlen - 1
+      if dlen == 2 {
+        let keep_idx = if dep_pos == 0 { 1 } else { 0 }
+        let kept = deps[keep_idx]
+        let kept_sub_pos = dep_sub_pos[keep_idx]
+        eff_slot.dep0_index = kept.index
+        eff_slot.dep0_gen = kept.gen
+        eff_slot.dep0_sub_pos = kept_sub_pos
+        deps.clear()
+        dep_sub_pos.clear()
+        eff_slot.dep_len = 1
+        if keep_idx == 1 {
+          self.set_sig_sub_dep_pos(kept, kept_sub_pos, 0)
+        }
+        return
+      }
+      if dep_pos != last_idx {
+        let moved = deps[last_idx]
+        let moved_sub_pos = dep_sub_pos[last_idx]
+        deps[dep_pos] = moved
+        dep_sub_pos[dep_pos] = moved_sub_pos
+        self.set_sig_sub_dep_pos(moved, moved_sub_pos, dep_pos)
+      }
+      ignore(deps.pop())
+      ignore(dep_sub_pos.pop())
+      eff_slot.dep_len = last_idx
+    }
+    _ => ()
+  }
 }
 
 ///|
@@ -1278,15 +1921,17 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   let slot = self.signals[id.index]
   let old_kind = slot.kind
   let old_eval_scope = slot.eval_scope
-  let pending_wave_children : Array[SignalId]? = if slot.in_wave &&
-    !slot.wave_done &&
-    slot.wave_children.length() > 0 {
-    let c = slot.wave_children.copy()
-    slot.wave_children.clear()
-    Some(c)
-  } else {
-    slot.wave_children.clear()
-    None
+  let pending_wave_children : Array[SignalId]? = match slot.wave_children {
+    Some(wc) =>
+      if slot.in_wave && !slot.wave_done && wc.length() > 0 {
+        let c = wc.copy()
+        wc.clear()
+        Some(c)
+      } else {
+        wc.clear()
+        None
+      }
+    None => None
   }
   slot.alive = false
   slot.gen += 1
@@ -1334,30 +1979,88 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
     None => ()
   }
   // 1. Remove all outgoing edges in O(1) each.
-  while slot.subscribers.length() > 0 {
-    let sub_id = slot.subscribers.pop().unwrap()
-    let dep_pos = slot.sub_dep_pos.pop().unwrap()
+  let slen = slot.sub_len
+  if slen == 1 {
+    let sub_kind = slot.sub0_kind
+    let sub_idx = slot.sub0_index
+    let sub_gen = slot.sub0_gen
+    let dep_pos = slot.sub0_dep_pos
+    slot.sub_len = 0
+    slot.sub0_index = -1
     self.active_edges -= 1
-    if sub_id.kind == SUBSCRIBER_KIND_COMPUTED {
-      let cslot = self.signals[sub_id.index]
-      if cslot.alive && cslot.gen == sub_id.gen {
-        self.unlink_comp_dep_at(cslot, dep_pos)
+    if sub_kind == SUBSCRIBER_KIND_COMPUTED {
+      let cslot = self.signals[sub_idx]
+      if cslot.alive && cslot.gen == sub_gen {
+        if cslot.dep_len == 1 && dep_pos == 0 {
+          cslot.dep_len = 0
+          cslot.dep0_index = -1
+        } else {
+          self.unlink_comp_dep_at(cslot, dep_pos)
+        }
       }
     } else {
-      let eslot = self.effects[sub_id.index]
-      if eslot.alive && eslot.gen == sub_id.gen {
-        self.unlink_eff_dep_at(eslot, dep_pos)
+      let eslot = self.effects[sub_idx]
+      if eslot.alive && eslot.gen == sub_gen {
+        if eslot.dep_len == 1 && dep_pos == 0 {
+          eslot.dep_len = 0
+          eslot.dep0_index = -1
+        } else {
+          self.unlink_eff_dep_at(eslot, dep_pos)
+        }
       }
+    }
+  } else if slen > 1 {
+    slot.sub_len = 0
+    slot.sub0_index = -1
+    match (slot.subscribers, slot.sub_dep_pos) {
+      (Some(subs), Some(sub_dp)) =>
+        while subs.length() > 0 {
+          let sub_id = subs.pop().unwrap()
+          let dep_pos = sub_dp.pop().unwrap()
+          self.active_edges -= 1
+          if sub_id.kind == SUBSCRIBER_KIND_COMPUTED {
+            let cslot = self.signals[sub_id.index]
+            if cslot.alive && cslot.gen == sub_id.gen {
+              self.unlink_comp_dep_at(cslot, dep_pos)
+            }
+          } else {
+            let eslot = self.effects[sub_id.index]
+            if eslot.alive && eslot.gen == sub_id.gen {
+              self.unlink_eff_dep_at(eslot, dep_pos)
+            }
+          }
+        }
+      _ => ()
     }
   }
   // 2. Remove all incoming dependency edges in O(1) each.
-  while slot.deps.length() > 0 {
-    let dep_id = slot.deps.pop().unwrap()
-    let sub_pos = slot.dep_sub_pos.pop().unwrap()
+  let dlen = slot.dep_len
+  if dlen == 1 {
+    let dep_idx = slot.dep0_index
+    let dep_gen = slot.dep0_gen
+    let sub_pos = slot.dep0_sub_pos
+    slot.dep_len = 0
+    slot.dep0_index = -1
     self.active_edges -= 1
-    let dslot = self.signals[dep_id.index]
-    if dslot.alive && dslot.gen == dep_id.gen {
+    let dslot = self.signals[dep_idx]
+    if dslot.alive && dslot.gen == dep_gen {
       self.unlink_sig_sub_at(dslot, sub_pos)
+    }
+  } else if dlen > 1 {
+    slot.dep_len = 0
+    slot.dep0_index = -1
+    match (slot.deps, slot.dep_sub_pos) {
+      (Some(deps), Some(dep_sp)) =>
+        while deps.length() > 0 {
+          let dep_id = deps.pop().unwrap()
+          let sub_pos = dep_sp.pop().unwrap()
+          self.active_edges -= 1
+          let dslot = self.signals[dep_id.index]
+          if dslot.alive && dslot.gen == dep_id.gen {
+            self.unlink_sig_sub_at(dslot, sub_pos)
+          }
+        }
+      _ => ()
     }
   }
   // 3. Dispose computed evaluation scope BEFORE recycling slot index to
@@ -1396,11 +2099,23 @@ fn Runtime::track_signal_raw(
   }
   match self.tracking_stack[len - 1] {
     Fast(st) =>
-      match st.new_deps {
-        None => {
-          let pos = st.match_pos
+      if !st.has_new_deps {
+        let pos = st.match_pos
+        let olen = st.old_dep_len
+        if olen == 1 {
+          if pos == 0 {
+            if st.old_dep0_index == sig_idx && st.old_dep0_gen == sig_gen {
+              st.match_pos = 1
+              return
+            }
+          } else if pos == 1 {
+            if st.old_dep0_index == sig_idx && st.old_dep0_gen == sig_gen {
+              return
+            }
+          }
+        } else if olen >= 2 {
           let old = st.old_deps
-          if pos < old.length() {
+          if pos < olen {
             let cur = old[pos]
             if cur.index == sig_idx && cur.gen == sig_gen {
               st.match_pos = pos + 1
@@ -1414,64 +2129,78 @@ fn Runtime::track_signal_raw(
               return
             }
           }
-          // Spill matched prefix into `new_deps` and transition to slow tracking.
-          let epoch = self.next_dep_epoch()
-          let nd : Array[SignalId] = Array(capacity=pos + 4)
-          for k = 0; k < pos; k = k + 1 {
-            let d = old[k]
-            self.signals[d.index].dep_mark = epoch
-            nd.push(d)
-          }
-          st.new_deps = Some(nd)
-          st.dep_epoch = epoch
-          if sig_slot.dep_mark != epoch {
-            sig_slot.dep_mark = epoch
-            let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
-            nd.push(sig_id)
-            if st.sub_kind == SUBSCRIBER_KIND_EFFECT {
-              ignore(
-                self.add_edge(sig_id, {
-                  kind: SUBSCRIBER_KIND_EFFECT,
-                  index: st.sub_index,
-                  gen: st.sub_gen,
-                }),
-              )
-            }
-          }
         }
-        Some(nd) => {
-          // If a nested evaluation bumped `self.dep_epoch`, refresh stamps on `nd`.
-          let epoch = if self.dep_epoch != st.dep_epoch {
-            let e = self.next_dep_epoch()
-            for k = 0; k < nd.length(); k = k + 1 {
-              self.signals[nd[k].index].dep_mark = e
-            }
-            st.dep_epoch = e
-            e
+        // Spill matched prefix into pooled `new_deps_buf` and transition to slow tracking.
+        let epoch = self.next_dep_epoch()
+        let nd = st.new_deps_buf
+        nd.clear()
+        if pos > 0 {
+          if olen == 1 {
+            self.signals[st.old_dep0_index].dep_mark = epoch
+            nd.push({ index: st.old_dep0_index, gen: st.old_dep0_gen, })
           } else {
-            st.dep_epoch
-          }
-          if sig_slot.dep_mark != epoch {
-            sig_slot.dep_mark = epoch
-            let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
-            nd.push(sig_id)
-            if st.sub_kind == SUBSCRIBER_KIND_EFFECT {
-              ignore(
-                self.add_edge(sig_id, {
-                  kind: SUBSCRIBER_KIND_EFFECT,
-                  index: st.sub_index,
-                  gen: st.sub_gen,
-                }),
-              )
+            let old = st.old_deps
+            for k = 0; k < pos; k = k + 1 {
+              let d = old[k]
+              self.signals[d.index].dep_mark = epoch
+              nd.push(d)
             }
           }
         }
+        st.has_new_deps = true
+        st.dep_epoch = epoch
+        if sig_slot.dep_mark != epoch {
+          sig_slot.dep_mark = epoch
+          let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
+          nd.push(sig_id)
+          if st.sub_kind == SUBSCRIBER_KIND_EFFECT {
+            ignore(
+              self.add_edge(sig_id, {
+                kind: SUBSCRIBER_KIND_EFFECT,
+                index: st.sub_index,
+                gen: st.sub_gen,
+              }),
+            )
+          }
+        }
+      } else {
+        let nd = st.new_deps_buf
+        // If a nested evaluation bumped `self.dep_epoch`, refresh stamps on `nd`.
+        let epoch = if self.dep_epoch != st.dep_epoch {
+          let e = self.next_dep_epoch()
+          for k = 0; k < nd.length(); k = k + 1 {
+            self.signals[nd[k].index].dep_mark = e
+          }
+          st.dep_epoch = e
+          e
+        } else {
+          st.dep_epoch
+        }
+        if sig_slot.dep_mark != epoch {
+          sig_slot.dep_mark = epoch
+          let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
+          nd.push(sig_id)
+          if st.sub_kind == SUBSCRIBER_KIND_EFFECT {
+            ignore(
+              self.add_edge(sig_id, {
+                kind: SUBSCRIBER_KIND_EFFECT,
+                index: st.sub_index,
+                gen: st.sub_gen,
+              }),
+            )
+          }
+        }
       }
-    Probe(out) => {
-      let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
-      if !array_contains(out, sig_id) {
-        out.push(sig_id)
+    Probe(ps) => {
+      let out = ps.out
+      let olen = out.length()
+      for i = 0; i < olen; i = i + 1 {
+        let d = out[i]
+        if d.index == sig_idx && d.gen == sig_gen {
+          return
+        }
       }
+      out.push({ index: sig_idx, gen: sig_gen, })
     }
     Untracked => ()
   }
@@ -1495,64 +2224,165 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
   if st.sub_kind == SUBSCRIBER_KIND_COMPUTED {
     let cslot = self.signals[st.sub_index]
     if cslot.alive && !cslot.disposing && cslot.gen == st.sub_gen {
-      match st.new_deps {
-        None => {
-          let pos = st.match_pos
-          let old = cslot.deps
-          while old.length() > pos {
-            let dep_id = old.pop().unwrap()
-            let sub_pos = cslot.dep_sub_pos.pop().unwrap()
+      if !st.has_new_deps {
+        let pos = st.match_pos
+        if cslot.dep_len == 1 {
+          if pos == 0 {
+            let dep_idx = cslot.dep0_index
+            let dep_gen = cslot.dep0_gen
+            let sub_pos = cslot.dep0_sub_pos
+            cslot.dep_len = 0
+            cslot.dep0_index = -1
             self.active_edges -= 1
-            let dslot = self.signals[dep_id.index]
-            if dslot.alive && dslot.gen == dep_id.gen {
+            let dslot = self.signals[dep_idx]
+            if dslot.alive && dslot.gen == dep_gen {
               self.unlink_sig_sub_at(dslot, sub_pos)
             }
           }
-        }
-        Some(nd) => {
-          let keep_epoch = self.next_dep_epoch()
-          for k = 0; k < nd.length(); k = k + 1 {
-            let d = nd[k]
-            if d.index >= 0 && d.index < self.signals.length() {
-              self.signals[d.index].dep_mark = keep_epoch
-            }
-          }
-          let old = cslot.deps
-          let mut i = old.length() - 1
-          while i >= 0 {
-            let d = old[i]
-            if self.signals[d.index].dep_mark != keep_epoch {
-              let sub_pos = cslot.dep_sub_pos[i]
-              self.unlink_comp_dep_at(cslot, i)
-              self.active_edges -= 1
-              let dslot = self.signals[d.index]
-              if dslot.alive && dslot.gen == d.gen {
-                self.unlink_sig_sub_at(dslot, sub_pos)
+        } else if cslot.dep_len >= 2 {
+          match (cslot.deps, cslot.dep_sub_pos) {
+            (Some(old), Some(old_sp)) => {
+              while old.length() > pos {
+                let dep_id = old.pop().unwrap()
+                let sub_pos = old_sp.pop().unwrap()
+                self.active_edges -= 1
+                let dslot = self.signals[dep_id.index]
+                if dslot.alive && dslot.gen == dep_id.gen {
+                  self.unlink_sig_sub_at(dslot, sub_pos)
+                }
+              }
+              let rem = old.length()
+              if rem == 1 {
+                let kept = old[0]
+                cslot.dep0_index = kept.index
+                cslot.dep0_gen = kept.gen
+                cslot.dep0_sub_pos = old_sp[0]
+                old.clear()
+                old_sp.clear()
+                cslot.dep_len = 1
+              } else {
+                cslot.dep_len = rem
               }
             }
-            i -= 1
+            _ => ()
           }
-          let have_epoch = self.next_dep_epoch()
-          for k = 0; k < old.length(); k = k + 1 {
-            self.signals[old[k].index].dep_mark = have_epoch
-          }
-          let sub_id : SubscriberId = {
-            kind: SUBSCRIBER_KIND_COMPUTED,
-            index: st.sub_index,
-            gen: st.sub_gen,
-          }
-          for k = 0; k < nd.length(); k = k + 1 {
+        }
+      } else {
+        let nd = st.new_deps_buf
+        let nd_len = nd.length()
+        // Fast path for brand-new Computed (0 existing deps): nd is already deduplicated.
+        if cslot.dep_len == 0 {
+          for k = 0; k < nd_len; k = k + 1 {
             let dep_id = nd[k]
             if dep_id.index == st.sub_index && dep_id.gen == st.sub_gen {
               continue
             }
             let dslot = self.signals[dep_id.index]
-            if dslot.alive &&
-              dslot.gen == dep_id.gen &&
-              dslot.dep_mark != have_epoch {
-              dslot.dep_mark = have_epoch
-              self.add_edge_unchecked(dslot, dep_id, cslot, sub_id)
+            if dslot.alive && dslot.gen == dep_id.gen {
+              self.add_comp_edge_unchecked_raw(
+                dslot,
+                dep_id.index,
+                dep_id.gen,
+                cslot,
+                st.sub_index,
+                st.sub_gen,
+              )
             }
+          }
+          return
+        }
+        let keep_epoch = self.next_dep_epoch()
+        for k = 0; k < nd_len; k = k + 1 {
+          let d = nd[k]
+          if d.index >= 0 && d.index < self.signals.length() {
+            self.signals[d.index].dep_mark = keep_epoch
+          }
+        }
+        if cslot.dep_len == 1 {
+          let d_idx = cslot.dep0_index
+          let d_gen = cslot.dep0_gen
+          if self.signals[d_idx].dep_mark != keep_epoch {
+            let sub_pos = cslot.dep0_sub_pos
+            cslot.dep_len = 0
+            cslot.dep0_index = -1
+            self.active_edges -= 1
+            let dslot = self.signals[d_idx]
+            if dslot.alive && dslot.gen == d_gen {
+              self.unlink_sig_sub_at(dslot, sub_pos)
+            }
+          }
+        } else if cslot.dep_len >= 2 {
+          match (cslot.deps, cslot.dep_sub_pos) {
+            (Some(old), Some(old_sp)) => {
+              let mut i = old.length() - 1
+              while i >= 0 {
+                let d = old[i]
+                if self.signals[d.index].dep_mark != keep_epoch {
+                  let sub_pos = old_sp[i]
+                  let last_idx = old.length() - 1
+                  if i != last_idx {
+                    let moved = old[last_idx]
+                    let moved_sub_pos = old_sp[last_idx]
+                    old[i] = moved
+                    old_sp[i] = moved_sub_pos
+                    self.set_sig_sub_dep_pos(moved, moved_sub_pos, i)
+                  }
+                  ignore(old.pop())
+                  ignore(old_sp.pop())
+                  self.active_edges -= 1
+                  let dslot = self.signals[d.index]
+                  if dslot.alive && dslot.gen == d.gen {
+                    self.unlink_sig_sub_at(dslot, sub_pos)
+                  }
+                }
+                i -= 1
+              }
+              let rem = old.length()
+              if rem == 1 {
+                let kept = old[0]
+                cslot.dep0_index = kept.index
+                cslot.dep0_gen = kept.gen
+                cslot.dep0_sub_pos = old_sp[0]
+                old.clear()
+                old_sp.clear()
+                cslot.dep_len = 1
+              } else {
+                cslot.dep_len = rem
+              }
+            }
+            _ => ()
+          }
+        }
+        let have_epoch = self.next_dep_epoch()
+        if cslot.dep_len == 1 {
+          self.signals[cslot.dep0_index].dep_mark = have_epoch
+        } else if cslot.dep_len >= 2 {
+          match cslot.deps {
+            Some(old) =>
+              for k = 0; k < old.length(); k = k + 1 {
+                self.signals[old[k].index].dep_mark = have_epoch
+              }
+            None => ()
+          }
+        }
+        for k = 0; k < nd_len; k = k + 1 {
+          let dep_id = nd[k]
+          if dep_id.index == st.sub_index && dep_id.gen == st.sub_gen {
+            continue
+          }
+          let dslot = self.signals[dep_id.index]
+          if dslot.alive &&
+            dslot.gen == dep_id.gen &&
+            dslot.dep_mark != have_epoch {
+            dslot.dep_mark = have_epoch
+            self.add_comp_edge_unchecked_raw(
+              dslot,
+              dep_id.index,
+              dep_id.gen,
+              cslot,
+              st.sub_index,
+              st.sub_gen,
+            )
           }
         }
       }
@@ -1563,61 +2393,141 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
       !eslot.disposing &&
       eslot.gen == st.sub_gen &&
       !eslot.pending_dispose {
-      match st.new_deps {
-        None => {
-          let pos = st.match_pos
-          let old = eslot.deps
-          while old.length() > pos {
-            let dep_id = old.pop().unwrap()
-            let sub_pos = eslot.dep_sub_pos.pop().unwrap()
+      if !st.has_new_deps {
+        let pos = st.match_pos
+        if eslot.dep_len == 1 {
+          if pos == 0 {
+            let dep_idx = eslot.dep0_index
+            let dep_gen = eslot.dep0_gen
+            let sub_pos = eslot.dep0_sub_pos
+            eslot.dep_len = 0
+            eslot.dep0_index = -1
             self.active_edges -= 1
-            let dslot = self.signals[dep_id.index]
-            if dslot.alive && dslot.gen == dep_id.gen {
+            let dslot = self.signals[dep_idx]
+            if dslot.alive && dslot.gen == dep_gen {
               self.unlink_sig_sub_at(dslot, sub_pos)
             }
           }
-        }
-        Some(nd) => {
-          let keep_epoch = self.next_dep_epoch()
-          for k = 0; k < nd.length(); k = k + 1 {
-            let d = nd[k]
-            if d.index >= 0 && d.index < self.signals.length() {
-              self.signals[d.index].dep_mark = keep_epoch
-            }
-          }
-          let old = eslot.deps
-          let mut i = old.length() - 1
-          while i >= 0 {
-            let d = old[i]
-            if self.signals[d.index].dep_mark != keep_epoch {
-              let sub_pos = eslot.dep_sub_pos[i]
-              self.unlink_eff_dep_at(eslot, i)
-              self.active_edges -= 1
-              let dslot = self.signals[d.index]
-              if dslot.alive && dslot.gen == d.gen {
-                self.unlink_sig_sub_at(dslot, sub_pos)
+        } else if eslot.dep_len >= 2 {
+          match (eslot.deps, eslot.dep_sub_pos) {
+            (Some(old), Some(old_sp)) => {
+              while old.length() > pos {
+                let dep_id = old.pop().unwrap()
+                let sub_pos = old_sp.pop().unwrap()
+                self.active_edges -= 1
+                let dslot = self.signals[dep_id.index]
+                if dslot.alive && dslot.gen == dep_id.gen {
+                  self.unlink_sig_sub_at(dslot, sub_pos)
+                }
+              }
+              let rem = old.length()
+              if rem == 1 {
+                let kept = old[0]
+                eslot.dep0_index = kept.index
+                eslot.dep0_gen = kept.gen
+                eslot.dep0_sub_pos = old_sp[0]
+                old.clear()
+                old_sp.clear()
+                eslot.dep_len = 1
+              } else {
+                eslot.dep_len = rem
               }
             }
-            i -= 1
+            _ => ()
           }
-          let have_epoch = self.next_dep_epoch()
-          for k = 0; k < old.length(); k = k + 1 {
-            self.signals[old[k].index].dep_mark = have_epoch
+        }
+      } else {
+        let nd = st.new_deps_buf
+        let nd_len = nd.length()
+        let keep_epoch = self.next_dep_epoch()
+        for k = 0; k < nd_len; k = k + 1 {
+          let d = nd[k]
+          if d.index >= 0 && d.index < self.signals.length() {
+            self.signals[d.index].dep_mark = keep_epoch
           }
-          let sub_id : SubscriberId = {
-            kind: SUBSCRIBER_KIND_EFFECT,
-            index: st.sub_index,
-            gen: st.sub_gen,
-          }
-          for k = 0; k < nd.length(); k = k + 1 {
-            let dep_id = nd[k]
-            let dslot = self.signals[dep_id.index]
-            if dslot.alive &&
-              dslot.gen == dep_id.gen &&
-              dslot.dep_mark != have_epoch {
-              dslot.dep_mark = have_epoch
-              self.add_eff_edge_unchecked(dslot, dep_id, eslot, sub_id)
+        }
+        if eslot.dep_len == 1 {
+          let d_idx = eslot.dep0_index
+          let d_gen = eslot.dep0_gen
+          if self.signals[d_idx].dep_mark != keep_epoch {
+            let sub_pos = eslot.dep0_sub_pos
+            eslot.dep_len = 0
+            eslot.dep0_index = -1
+            self.active_edges -= 1
+            let dslot = self.signals[d_idx]
+            if dslot.alive && dslot.gen == d_gen {
+              self.unlink_sig_sub_at(dslot, sub_pos)
             }
+          }
+        } else if eslot.dep_len >= 2 {
+          match (eslot.deps, eslot.dep_sub_pos) {
+            (Some(old), Some(old_sp)) => {
+              let mut i = old.length() - 1
+              while i >= 0 {
+                let d = old[i]
+                if self.signals[d.index].dep_mark != keep_epoch {
+                  let sub_pos = old_sp[i]
+                  let last_idx = old.length() - 1
+                  if i != last_idx {
+                    let moved = old[last_idx]
+                    let moved_sub_pos = old_sp[last_idx]
+                    old[i] = moved
+                    old_sp[i] = moved_sub_pos
+                    self.set_sig_sub_dep_pos(moved, moved_sub_pos, i)
+                  }
+                  ignore(old.pop())
+                  ignore(old_sp.pop())
+                  self.active_edges -= 1
+                  let dslot = self.signals[d.index]
+                  if dslot.alive && dslot.gen == d.gen {
+                    self.unlink_sig_sub_at(dslot, sub_pos)
+                  }
+                }
+                i -= 1
+              }
+              let rem = old.length()
+              if rem == 1 {
+                let kept = old[0]
+                eslot.dep0_index = kept.index
+                eslot.dep0_gen = kept.gen
+                eslot.dep0_sub_pos = old_sp[0]
+                old.clear()
+                old_sp.clear()
+                eslot.dep_len = 1
+              } else {
+                eslot.dep_len = rem
+              }
+            }
+            _ => ()
+          }
+        }
+        let have_epoch = self.next_dep_epoch()
+        if eslot.dep_len == 1 {
+          self.signals[eslot.dep0_index].dep_mark = have_epoch
+        } else if eslot.dep_len >= 2 {
+          match eslot.deps {
+            Some(old) =>
+              for k = 0; k < old.length(); k = k + 1 {
+                self.signals[old[k].index].dep_mark = have_epoch
+              }
+            None => ()
+          }
+        }
+        for k = 0; k < nd_len; k = k + 1 {
+          let dep_id = nd[k]
+          let dslot = self.signals[dep_id.index]
+          if dslot.alive &&
+            dslot.gen == dep_id.gen &&
+            dslot.dep_mark != have_epoch {
+            dslot.dep_mark = have_epoch
+            self.add_eff_edge_unchecked_raw(
+              dslot,
+              dep_id.index,
+              dep_id.gen,
+              eslot,
+              st.sub_index,
+              st.sub_gen,
+            )
           }
         }
       }
@@ -1627,20 +2537,37 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
 
 ///|
 fn Runtime::has_active_subscriber_idx(self : Runtime, idx : Int32) -> Bool {
-  let subs = self.signals[idx].subscribers
-  for i = 0; i < subs.length(); i = i + 1 {
-    let sub = subs[i]
-    if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-      let cslot = self.signals[sub.index]
-      if cslot.alive && !cslot.disposing && cslot.gen == sub.gen {
-        return true
-      }
+  let slot = self.signals[idx]
+  let slen = slot.sub_len
+  if slen == 0 {
+    return false
+  }
+  if slen == 1 {
+    if slot.sub0_kind == SUBSCRIBER_KIND_COMPUTED {
+      let cslot = self.signals[slot.sub0_index]
+      return cslot.alive && !cslot.disposing && cslot.gen == slot.sub0_gen
     } else {
-      let eslot = self.effects[sub.index]
-      if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
-        return true
-      }
+      let eslot = self.effects[slot.sub0_index]
+      return eslot.alive && !eslot.disposing && eslot.gen == slot.sub0_gen
     }
+  }
+  match slot.subscribers {
+    Some(subs) =>
+      for i = 0; i < subs.length(); i = i + 1 {
+        let sub = subs[i]
+        if sub.kind == SUBSCRIBER_KIND_COMPUTED {
+          let cslot = self.signals[sub.index]
+          if cslot.alive && !cslot.disposing && cslot.gen == sub.gen {
+            return true
+          }
+        } else {
+          let eslot = self.effects[sub.index]
+          if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
+            return true
+          }
+        }
+      }
+    None => ()
   }
   false
 }
@@ -1654,8 +2581,7 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
   if !slot.alive || slot.gen != gen {
     return
   }
-  let subs = slot.subscribers
-  let slen = subs.length()
+  let slen = slot.sub_len
   if slen == 0 {
     return
   }
@@ -1666,6 +2592,7 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
       // Multi-effect fast path: check if all active subscribers are sync effects
       // already in ascending `(owner_depth, creation_seq)` order, copying raw
       // indices into reusable `chain_idx_buf`/`chain_gen_buf` (zero EffectId alloc).
+      let subs = slot.subscribers.unwrap()
       let eidxs = self.chain_idx_buf
       let egens = self.chain_gen_buf
       eidxs.clear()
@@ -1737,10 +2664,12 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
       egens.clear()
     }
     if slen == 1 {
-      let sub = subs[0]
-      if sub.kind == SUBSCRIBER_KIND_EFFECT {
-        let eslot = self.effects[sub.index]
-        if !eslot.alive || eslot.disposing || eslot.gen != sub.gen {
+      let sub_kind = slot.sub0_kind
+      let sub_idx = slot.sub0_index
+      let sub_gen = slot.sub0_gen
+      if sub_kind == SUBSCRIBER_KIND_EFFECT {
+        let eslot = self.effects[sub_idx]
+        if !eslot.alive || eslot.disposing || eslot.gen != sub_gen {
           return
         }
         self.tx_seq += 1
@@ -1750,13 +2679,13 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
             !self.scope_stack.is_empty()
           if need_iso {
             self.tracking_stack.push(Untracked)
-            self.scope_stack.push({ scope: None, paused: 0, })
+            self.push_scope_frame(None)
           }
           self.flushing = true
           eslot.dirty = false
           match eslot.on_notify {
             Some(cb) =>
-              self.run_effect_guarded({ index: sub.index, gen: sub.gen, }, cb)
+              self.run_effect_guarded({ index: sub_idx, gen: sub_gen, }, cb)
             None => ()
           }
           if self.pending_dirty_roots.length() > 0 {
@@ -1764,14 +2693,14 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
           }
           self.flushing = false
           if need_iso {
-            ignore(self.scope_stack.pop())
+            self.pop_scope_frame()
             ignore(self.tracking_stack.pop())
           }
           return
         }
       } else {
-        let cslot = self.signals[sub.index]
-        if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
+        let cslot = self.signals[sub_idx]
+        if !cslot.alive || cslot.disposing || cslot.gen != sub_gen {
           return
         }
         self.tx_seq += 1
@@ -1786,8 +2715,8 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
           chain_idx.clear()
           chain_gen.clear()
           let cmark = self.next_wave_mark_epoch()
-          let mut scan_idx = sub.index
-          let mut scan_gen = sub.gen
+          let mut scan_idx = sub_idx
+          let mut scan_gen = sub_gen
           let mut tail_eff_idx : Int32 = -1
           let mut tail_eff_gen : Int32 = 0
           let mut pure_chain = true
@@ -1805,26 +2734,24 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
             cs.wave_child_mark = cmark
             chain_idx.push(scan_idx)
             chain_gen.push(scan_gen)
-            let nsubs = cs.subscribers
-            let nlen = nsubs.length()
+            let nlen = cs.sub_len
             if nlen == 0 {
               break
             }
             if nlen == 1 {
-              let nsub = nsubs[0]
-              if nsub.kind == SUBSCRIBER_KIND_COMPUTED {
-                scan_idx = nsub.index
-                scan_gen = nsub.gen
+              if cs.sub0_kind == SUBSCRIBER_KIND_COMPUTED {
+                scan_idx = cs.sub0_index
+                scan_gen = cs.sub0_gen
                 continue
               } else {
-                let es = self.effects[nsub.index]
+                let es = self.effects[cs.sub0_index]
                 if es.alive &&
                   !es.disposing &&
-                  es.gen == nsub.gen &&
+                  es.gen == cs.sub0_gen &&
                   es.scheduler is None &&
                   !es.running {
-                  tail_eff_idx = nsub.index
-                  tail_eff_gen = nsub.gen
+                  tail_eff_idx = cs.sub0_index
+                  tail_eff_gen = cs.sub0_gen
                   break
                 } else {
                   pure_chain = false
@@ -1953,38 +2880,75 @@ pub fn Runtime::notify_signal(self : Runtime, id : SignalId) -> Unit {
 }
 
 ///|
-fn Runtime::add_edge_unchecked(
+fn Runtime::add_comp_edge_unchecked_raw(
   self : Runtime,
   sig_slot : SignalSlot,
-  sig_id : SignalId,
+  sig_idx : Int32,
+  sig_gen : Int32,
   comp_slot : SignalSlot,
-  sub_id : SubscriberId,
+  comp_idx : Int32,
+  comp_gen : Int32,
 ) -> Unit {
-  let sub_pos = sig_slot.subscribers.length()
-  let dep_pos = comp_slot.deps.length()
-  sig_slot.subscribers.push(sub_id)
-  sig_slot.sub_dep_pos.push(dep_pos)
+  if sig_slot.sub_len == 0 && comp_slot.dep_len == 0 {
+    sig_slot.sub0_kind = SUBSCRIBER_KIND_COMPUTED
+    sig_slot.sub0_index = comp_idx
+    sig_slot.sub0_gen = comp_gen
+    sig_slot.sub0_dep_pos = 0
+    sig_slot.sub_len = 1
+    sig_slot.comp_sub_count += 1
+    comp_slot.dep0_index = sig_idx
+    comp_slot.dep0_gen = sig_gen
+    comp_slot.dep0_sub_pos = 0
+    comp_slot.dep_len = 1
+    self.active_edges += 1
+    self.created_edges += 1
+    return
+  }
+  let dep_pos = comp_slot.dep_len
+  let sub_pos = sig_slot.push_sub_raw(
+    SUBSCRIBER_KIND_COMPUTED,
+    comp_idx,
+    comp_gen,
+    dep_pos,
+  )
   sig_slot.comp_sub_count += 1
-  comp_slot.deps.push(sig_id)
-  comp_slot.dep_sub_pos.push(sub_pos)
+  ignore(comp_slot.push_dep_raw(sig_idx, sig_gen, sub_pos))
   self.active_edges += 1
   self.created_edges += 1
 }
 
 ///|
-fn Runtime::add_eff_edge_unchecked(
+fn Runtime::add_eff_edge_unchecked_raw(
   self : Runtime,
   sig_slot : SignalSlot,
-  sig_id : SignalId,
+  sig_idx : Int32,
+  sig_gen : Int32,
   eff_slot : EffectSlot,
-  sub_id : SubscriberId,
+  eff_idx : Int32,
+  eff_gen : Int32,
 ) -> Unit {
-  let sub_pos = sig_slot.subscribers.length()
-  let dep_pos = eff_slot.deps.length()
-  sig_slot.subscribers.push(sub_id)
-  sig_slot.sub_dep_pos.push(dep_pos)
-  eff_slot.deps.push(sig_id)
-  eff_slot.dep_sub_pos.push(sub_pos)
+  if sig_slot.sub_len == 0 && eff_slot.dep_len == 0 {
+    sig_slot.sub0_kind = SUBSCRIBER_KIND_EFFECT
+    sig_slot.sub0_index = eff_idx
+    sig_slot.sub0_gen = eff_gen
+    sig_slot.sub0_dep_pos = 0
+    sig_slot.sub_len = 1
+    eff_slot.dep0_index = sig_idx
+    eff_slot.dep0_gen = sig_gen
+    eff_slot.dep0_sub_pos = 0
+    eff_slot.dep_len = 1
+    self.active_edges += 1
+    self.created_edges += 1
+    return
+  }
+  let dep_pos = eff_slot.dep_len
+  let sub_pos = sig_slot.push_sub_raw(
+    SUBSCRIBER_KIND_EFFECT,
+    eff_idx,
+    eff_gen,
+    dep_pos,
+  )
+  ignore(eff_slot.push_dep_raw(sig_idx, sig_gen, sub_pos))
   self.active_edges += 1
   self.created_edges += 1
 }
@@ -2007,14 +2971,32 @@ fn Runtime::add_edge(
       return false
     }
     let comp_slot = self.signals[comp_id.index]
-    let deps = comp_slot.deps
-    for i = 0; i < deps.length(); i = i + 1 {
-      let d = deps[i]
-      if d.index == sig_id.index && d.gen == sig_id.gen {
+    let dlen = comp_slot.dep_len
+    if dlen == 1 {
+      if comp_slot.dep0_index == sig_id.index &&
+        comp_slot.dep0_gen == sig_id.gen {
         return false
       }
+    } else if dlen >= 2 {
+      match comp_slot.deps {
+        Some(deps) =>
+          for i = 0; i < deps.length(); i = i + 1 {
+            let d = deps[i]
+            if d.index == sig_id.index && d.gen == sig_id.gen {
+              return false
+            }
+          }
+        None => ()
+      }
     }
-    self.add_edge_unchecked(sig_slot, sig_id, comp_slot, sub_id)
+    self.add_comp_edge_unchecked_raw(
+      sig_slot,
+      sig_id.index,
+      sig_id.gen,
+      comp_slot,
+      comp_id.index,
+      comp_id.gen,
+    )
     true
   } else {
     let eff_id : EffectId = { index: sub_id.index, gen: sub_id.gen, }
@@ -2022,14 +3004,31 @@ fn Runtime::add_edge(
       return false
     }
     let eff_slot = self.effects[eff_id.index]
-    let deps = eff_slot.deps
-    for i = 0; i < deps.length(); i = i + 1 {
-      let d = deps[i]
-      if d.index == sig_id.index && d.gen == sig_id.gen {
+    let dlen = eff_slot.dep_len
+    if dlen == 1 {
+      if eff_slot.dep0_index == sig_id.index && eff_slot.dep0_gen == sig_id.gen {
         return false
       }
+    } else if dlen >= 2 {
+      match eff_slot.deps {
+        Some(deps) =>
+          for i = 0; i < deps.length(); i = i + 1 {
+            let d = deps[i]
+            if d.index == sig_id.index && d.gen == sig_id.gen {
+              return false
+            }
+          }
+        None => ()
+      }
     }
-    self.add_eff_edge_unchecked(sig_slot, sig_id, eff_slot, sub_id)
+    self.add_eff_edge_unchecked_raw(
+      sig_slot,
+      sig_id.index,
+      sig_id.gen,
+      eff_slot,
+      eff_id.index,
+      eff_id.gen,
+    )
     true
   }
 }
@@ -2052,12 +3051,7 @@ fn[T] Runtime::eval_computed_initial_plain(
   slot.last_eval_seq = self.tx_seq
   self.eval_stack.push(id)
   self.push_scope_frame(Some(eval_scope))
-  let st = self.push_fast_track(
-    SUBSCRIBER_KIND_COMPUTED,
-    id.index,
-    id.gen,
-    slot.deps,
-  )
+  let st = self.push_fast_track_signal(id.index, id.gen, slot)
   let result = getter()
   self.pop_and_finish_fast_track(st, true)
   self.pop_scope_frame()
@@ -2085,12 +3079,7 @@ fn[T] Runtime::eval_computed_initial(
   slot.last_eval_seq = self.tx_seq
   self.eval_stack.push(id)
   self.push_scope_frame(Some(eval_scope))
-  let st = self.push_fast_track(
-    SUBSCRIBER_KIND_COMPUTED,
-    id.index,
-    id.gen,
-    slot.deps,
-  )
+  let st = self.push_fast_track_signal(id.index, id.gen, slot)
   let result = getter({ rt: self, eval_scope, })
   self.pop_and_finish_fast_track(st, true)
   self.pop_scope_frame()
@@ -2167,7 +3156,7 @@ fn Runtime::eval_computed_raw(self : Runtime, idx : Int32, gen : Int32) -> Bool 
   }
   slot.last_eval_seq = self.tx_seq
   self.push_scope_frame(Some(new_eval_scope))
-  let st = self.push_fast_track(SUBSCRIBER_KIND_COMPUTED, idx, gen, slot.deps)
+  let st = self.push_fast_track_signal(idx, gen, slot)
   let result = eval_fn()
   self.pop_and_finish_fast_track(st, true)
   self.pop_scope_frame()
@@ -2246,9 +3235,43 @@ fn Runtime::release_wave_children(
 
 ///|
 fn Runtime::pull_computed_deps(self : Runtime, id : SignalId) -> SignalId? {
-  let deps_snapshot = self.signals[id.index].deps.copy()
+  let slot = self.signals[id.index]
+  let dlen = slot.dep_len
+  if dlen == 0 {
+    return None
+  }
+  if dlen == 1 {
+    let dep_id : SignalId = { index: slot.dep0_index, gen: slot.dep0_gen, }
+    let mut blocked_by_cycle : SignalId? = None
+    slot.in_eval_stack += 1
+    self.eval_stack.push(id)
+    defer {
+      ignore(self.eval_stack.pop())
+      if self.is_signal_alive(id) {
+        self.signals[id.index].in_eval_stack -= 1
+      }
+    }
+    if self.is_signal_alive(dep_id) {
+      let dslot = self.signals[dep_id.index]
+      if dslot.kind == KIND_COMPUTED && dslot.scheduler is None {
+        if dslot.in_eval_stack > 0 {
+          blocked_by_cycle = Some(dep_id)
+        } else if dslot.state != STATE_CLEAN {
+          self.ensure_computed_fresh(dep_id) catch {
+            CoreError::CyclicDependency(cyc_id) =>
+              blocked_by_cycle = Some(cyc_id)
+          }
+        }
+      }
+    }
+    return blocked_by_cycle
+  }
+  let deps_snapshot = match slot.deps {
+    Some(arr) => arr.copy()
+    None => return None
+  }
   let mut blocked_by_cycle : SignalId? = None
-  self.signals[id.index].in_eval_stack += 1
+  slot.in_eval_stack += 1
   self.eval_stack.push(id)
   defer {
     ignore(self.eval_stack.pop())
@@ -2343,30 +3366,59 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
   slot.state = STATE_CLEAN
   slot.wave_done = true
   // Propagate to recorded wave children (1-to-1 with Mark phase in-degree increments).
-  let wlen = slot.wave_children.length()
-  if wlen == 1 {
-    let child_id = slot.wave_children[0]
-    slot.wave_children.clear()
-    self.release_one_wave_child(child_id, changed)
-  } else if wlen > 1 {
-    let children = slot.wave_children.copy()
-    slot.wave_children.clear()
-    self.release_wave_children(children, changed)
+  match slot.wave_children {
+    Some(wc) => {
+      let wlen = wc.length()
+      if wlen == 1 {
+        let child_id = wc[0]
+        wc.clear()
+        self.release_one_wave_child(child_id, changed)
+      } else if wlen > 1 {
+        let children = wc.copy()
+        wc.clear()
+        self.release_wave_children(children, changed)
+      }
+    }
+    None => ()
   }
   if changed && self.is_signal_active(id) {
-    let subs = self.signals[id.index].subscribers
-    if subs.length() > slot.comp_sub_count {
-      for i = 0; i < subs.length(); i = i + 1 {
-        let sub = subs[i]
-        if sub.kind == SUBSCRIBER_KIND_EFFECT {
-          let eslot = self.effects[sub.index]
-          if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
+    let cur = self.signals[id.index]
+    let slen = cur.sub_len
+    if slen > cur.comp_sub_count {
+      if slen == 1 {
+        if cur.sub0_kind == SUBSCRIBER_KIND_EFFECT {
+          let eslot = self.effects[cur.sub0_index]
+          if eslot.alive && !eslot.disposing && eslot.gen == cur.sub0_gen {
             eslot.dirty = true
             if !eslot.in_wave {
               eslot.in_wave = true
-              self.active_wave_effects.push({ index: sub.index, gen: sub.gen, })
+              self.active_wave_effects.push({
+                index: cur.sub0_index,
+                gen: cur.sub0_gen,
+              })
             }
           }
+        }
+      } else {
+        match cur.subscribers {
+          Some(subs) =>
+            for i = 0; i < subs.length(); i = i + 1 {
+              let sub = subs[i]
+              if sub.kind == SUBSCRIBER_KIND_EFFECT {
+                let eslot = self.effects[sub.index]
+                if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
+                  eslot.dirty = true
+                  if !eslot.in_wave {
+                    eslot.in_wave = true
+                    self.active_wave_effects.push({
+                      index: sub.index,
+                      gen: sub.gen,
+                    })
+                  }
+                }
+              }
+            }
+          None => ()
         }
       }
     }
@@ -2420,7 +3472,7 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
     }
     if any_changed &&
       self.is_signal_active(id) &&
-      self.signals[id.index].subscribers.length() > 0 {
+      self.signals[id.index].sub_len > 0 {
       self.notify_signal(id)
     }
   })
@@ -2459,7 +3511,14 @@ fn Runtime::run_effect_guarded(
     }
     cur.dirty = false
     cur.pending_rerun = false
-    cb()
+    let nkind = cur.notify_kind
+    if nkind == EFFECT_NOTIFY_MANUAL {
+      cb()
+    } else if nkind == EFFECT_NOTIFY_AUTORUN_LAZY {
+      self.run_tracked_autorun_lazy(id, cb)
+    } else {
+      self.run_tracked_autorun(id, cb)
+    }
   }
   if self.is_effect_alive(id) {
     self.effects[id.index].running = false
@@ -2539,14 +3598,99 @@ fn Runtime::flush(self : Runtime) -> Unit {
   let need_iso = !self.tracking_stack.is_empty() || !self.scope_stack.is_empty()
   if need_iso {
     self.tracking_stack.push(Untracked)
-    self.scope_stack.push({ scope: None, paused: 0, })
+    self.push_scope_frame(None)
   }
   self.flushing = true
   self.flush_isolated_loop()
   self.flushing = false
   if need_iso {
-    ignore(self.scope_stack.pop())
+    self.pop_scope_frame()
     ignore(self.tracking_stack.pop())
+  }
+}
+
+///|
+fn Runtime::mark_root_subscriber(
+  self : Runtime,
+  sub_kind : Int32,
+  sub_index : Int32,
+  sub_gen : Int32,
+  root_seq : Int32,
+) -> Unit {
+  if sub_kind == SUBSCRIBER_KIND_COMPUTED {
+    let cslot = self.signals[sub_index]
+    if !cslot.alive || cslot.disposing || cslot.gen != sub_gen {
+      return
+    }
+    if root_seq <= cslot.last_eval_seq {
+      return
+    }
+    let cid : SignalId = { index: sub_index, gen: sub_gen, }
+    cslot.state = STATE_DIRTY
+    match cslot.scheduler {
+      Some(_) => self.enqueue_scheduled(cid)
+      None =>
+        if !cslot.in_wave {
+          cslot.in_wave = true
+          cslot.wave_done = false
+          cslot.dirty_in_degree = 0
+          cslot.clear_wave_children()
+          self.wave_computeds.push(cid)
+          self.mark_queue.push(cid)
+        }
+    }
+  } else {
+    let eslot = self.effects[sub_index]
+    if eslot.alive && !eslot.disposing && eslot.gen == sub_gen {
+      if root_seq <= eslot.last_eval_seq {
+        return
+      }
+      eslot.dirty = true
+      if !eslot.in_wave {
+        eslot.in_wave = true
+        self.active_wave_effects.push({ index: sub_index, gen: sub_gen, })
+      }
+    }
+  }
+}
+
+///|
+fn Runtime::mark_wave_child_subscriber(
+  self : Runtime,
+  uslot : SignalSlot,
+  sub_kind : Int32,
+  sub_index : Int32,
+  sub_gen : Int32,
+  wmark : Int32,
+) -> Unit {
+  if sub_kind != SUBSCRIBER_KIND_COMPUTED {
+    return
+  }
+  let vslot = self.signals[sub_index]
+  if !vslot.alive || vslot.disposing || vslot.gen != sub_gen {
+    return
+  }
+  let vid : SignalId = { index: sub_index, gen: sub_gen, }
+  if vslot.wave_child_mark != wmark {
+    vslot.wave_child_mark = wmark
+    uslot.push_wave_child(vid)
+  }
+  match vslot.scheduler {
+    Some(_) => ()
+    None =>
+      if !vslot.in_wave {
+        vslot.in_wave = true
+        vslot.wave_done = false
+        vslot.dirty_in_degree = 1
+        vslot.clear_wave_children()
+        if vslot.state == STATE_CLEAN {
+          vslot.state = STATE_CHECK
+        }
+        self.wave_computeds.push(vid)
+        self.mark_queue.push(vid)
+      } else {
+        vslot.dirty_in_degree += 1
+      }
   }
 }
 
@@ -2593,43 +3737,22 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
       }
       let root_slot = self.signals[root_id.index]
       let root_seq = root_slot.last_notify_seq
-      let subs = root_slot.subscribers
-      for j = 0; j < subs.length(); j = j + 1 {
-        let sub = subs[j]
-        if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-          let cslot = self.signals[sub.index]
-          if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
-            continue
-          }
-          if root_seq <= cslot.last_eval_seq {
-            continue
-          }
-          let cid : SignalId = { index: sub.index, gen: sub.gen, }
-          cslot.state = STATE_DIRTY
-          match cslot.scheduler {
-            Some(_) => self.enqueue_scheduled(cid)
-            None =>
-              if !cslot.in_wave {
-                cslot.in_wave = true
-                cslot.wave_done = false
-                cslot.dirty_in_degree = 0
-                cslot.wave_children.clear()
-                wave_computeds.push(cid)
-                mark_queue.push(cid)
-              }
-          }
-        } else {
-          let eslot = self.effects[sub.index]
-          if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
-            if root_seq <= eslot.last_eval_seq {
-              continue
+      let slen = root_slot.sub_len
+      if slen == 1 {
+        self.mark_root_subscriber(
+          root_slot.sub0_kind,
+          root_slot.sub0_index,
+          root_slot.sub0_gen,
+          root_seq,
+        )
+      } else if slen > 1 {
+        match root_slot.subscribers {
+          Some(subs) =>
+            for j = 0; j < subs.length(); j = j + 1 {
+              let sub = subs[j]
+              self.mark_root_subscriber(sub.kind, sub.index, sub.gen, root_seq)
             }
-            eslot.dirty = true
-            if !eslot.in_wave {
-              eslot.in_wave = true
-              self.active_wave_effects.push({ index: sub.index, gen: sub.gen, })
-            }
-          }
+          None => ()
         }
       }
     }
@@ -2644,37 +3767,30 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
         if uslot.comp_sub_count == 0 {
           continue
         }
-        let subs = uslot.subscribers
+        let slen = uslot.sub_len
         let wmark = self.next_wave_mark_epoch()
-        for j = 0; j < subs.length(); j = j + 1 {
-          let sub = subs[j]
-          if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-            let vslot = self.signals[sub.index]
-            if !vslot.alive || vslot.disposing || vslot.gen != sub.gen {
-              continue
-            }
-            let vid : SignalId = { index: sub.index, gen: sub.gen, }
-            if vslot.wave_child_mark != wmark {
-              vslot.wave_child_mark = wmark
-              uslot.wave_children.push(vid)
-            }
-            match vslot.scheduler {
-              Some(_) => ()
-              None =>
-                if !vslot.in_wave {
-                  vslot.in_wave = true
-                  vslot.wave_done = false
-                  vslot.dirty_in_degree = 1
-                  vslot.wave_children.clear()
-                  if vslot.state == STATE_CLEAN {
-                    vslot.state = STATE_CHECK
-                  }
-                  wave_computeds.push(vid)
-                  mark_queue.push(vid)
-                } else {
-                  vslot.dirty_in_degree += 1
-                }
-            }
+        if slen == 1 {
+          self.mark_wave_child_subscriber(
+            uslot,
+            uslot.sub0_kind,
+            uslot.sub0_index,
+            uslot.sub0_gen,
+            wmark,
+          )
+        } else if slen > 1 {
+          match uslot.subscribers {
+            Some(subs) =>
+              for j = 0; j < subs.length(); j = j + 1 {
+                let sub = subs[j]
+                self.mark_wave_child_subscriber(
+                  uslot,
+                  sub.kind,
+                  sub.index,
+                  sub.gen,
+                  wmark,
+                )
+              }
+            None => ()
           }
         }
       }
@@ -2705,7 +3821,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
           s.in_wave = false
           s.wave_done = false
           s.dirty_in_degree = 0
-          s.wave_children.clear()
+          s.clear_wave_children()
           s.state = STATE_CLEAN
         }
       }
@@ -2840,10 +3956,21 @@ fn Runtime::alloc_effect(
       slot.owner_pos = -1
       slot.owner_depth = owner_depth
       slot.disposing = false
-      slot.deps.clear()
-      slot.dep_sub_pos.clear()
+      slot.dep_len = 0
+      slot.dep0_index = -1
+      slot.dep0_gen = 0
+      slot.dep0_sub_pos = 0
+      match slot.deps {
+        Some(a) => a.clear()
+        None => ()
+      }
+      match slot.dep_sub_pos {
+        Some(a) => a.clear()
+        None => ()
+      }
       slot.eval_scope = None
       slot.on_notify = on_notify
+      slot.notify_kind = EFFECT_NOTIFY_MANUAL
       slot.scheduler = scheduler
       slot.dirty = false
       slot.in_wave = false
@@ -2866,10 +3993,15 @@ fn Runtime::alloc_effect(
         owner_pos: -1,
         owner_depth,
         disposing: false,
-        deps: [],
-        dep_sub_pos: [],
+        dep_len: 0,
+        dep0_index: -1,
+        dep0_gen: 0,
+        dep0_sub_pos: 0,
+        deps: None,
+        dep_sub_pos: None,
         eval_scope: None,
         on_notify,
+        notify_kind: EFFECT_NOTIFY_MANUAL,
         scheduler,
         dirty: false,
         in_wave: false,
@@ -2947,7 +4079,63 @@ fn Runtime::run_tracked_autorun(
   }
   slot.last_eval_seq = self.tx_seq
   self.push_scope_frame(Some(new_eval_scope))
-  let st = self.push_fast_track(SUBSCRIBER_KIND_EFFECT, idx, id.gen, slot.deps)
+  let st = self.push_fast_track_effect(idx, id.gen, slot)
+  body()
+  let do_commit = slot.alive && slot.gen == id.gen && !slot.pending_dispose
+  self.pop_and_finish_fast_track(st, do_commit)
+  self.pop_scope_frame()
+}
+
+///|
+/// Executes one tracked run of a probed plain `autorun` with lazy `eval_scope`
+/// materialization: reuses an existing empty `eval_scope`, disposes any
+/// non-empty previous `eval_scope`, and avoids allocating a `ScopeSlot` on
+/// reruns unless `body()` actually registers cleanups, queries `current_scope`,
+/// or creates owned children.
+fn Runtime::run_tracked_autorun_lazy(
+  self : Runtime,
+  id : EffectId,
+  body : () -> Unit,
+) -> Unit {
+  let idx = id.index
+  if idx < 0 || idx >= self.effects.length() {
+    return
+  }
+  let slot = self.effects[idx]
+  if !slot.alive || slot.disposing || slot.gen != id.gen {
+    return
+  }
+  let mut reused_scope : ScopeId? = None
+  match slot.eval_scope {
+    Some(sid) =>
+      if self.is_scope_active(sid) {
+        let sc = self.scopes[sid.index]
+        if sc.children.is_empty() &&
+          sc.owned_signals.is_empty() &&
+          sc.owned_effects.is_empty() &&
+          sc.cleanups.is_empty() {
+          reused_scope = Some(sid)
+        } else {
+          slot.eval_scope = None
+          self.dispose_scope(sid)
+        }
+      } else {
+        slot.eval_scope = None
+        self.dispose_scope(sid)
+      }
+    None => ()
+  }
+  if !slot.alive || slot.disposing || slot.gen != id.gen {
+    return
+  }
+  slot.dirty = false
+  slot.pending_rerun = false
+  slot.last_eval_seq = self.tx_seq
+  match reused_scope {
+    Some(sid) => self.push_scope_frame(Some(sid))
+    None => self.push_lazy_scope_frame(LAZY_SCOPE_EFFECT, idx, id.gen)
+  }
+  let st = self.push_fast_track_effect(idx, id.gen, slot)
   body()
   let do_commit = slot.alive && slot.gen == id.gen && !slot.pending_dispose
   self.pop_and_finish_fast_track(st, do_commit)
@@ -3003,12 +4191,7 @@ fn Runtime::run_tracked_effect(
   }
   slot.last_eval_seq = self.tx_seq
   self.push_scope_frame(Some(new_eval_scope))
-  let st = self.push_fast_track(
-    SUBSCRIBER_KIND_EFFECT,
-    id.index,
-    id.gen,
-    slot.deps,
-  )
+  let st = self.push_fast_track_effect(id.index, id.gen, slot)
   let should_dispose = body({ rt: self, eval_scope: new_eval_scope, })
   if should_dispose && self.is_effect_alive(id) {
     self.effects[id.index].pending_dispose = true
@@ -3036,6 +4219,50 @@ pub fn Runtime::create_manual_effect(
 }
 
 ///|
+/// Creates a low-level manually tracked effect and immediately subscribes it to
+/// `sig_id` in a single fused step (skipping redundant effect liveness checks
+/// and dependency duplicate scans). Attached to the active `OwnerScope` unless
+/// detached/paused. If `sig_id` is stale or disposed, allocates the effect with
+/// zero dependencies (identical to `create_manual_effect` + `manual_track`).
+pub fn Runtime::create_manual_effect_for_signal(
+  self : Runtime,
+  scheduler? : &Scheduler,
+  sig_id : SignalId,
+  on_notify : () -> Unit,
+) -> EffectId {
+  let eff_id = self.alloc_effect(scheduler, Some(on_notify))
+  let sidx = sig_id.index
+  if sidx >= 0 && sidx < self.signals.length() {
+    let sig_slot = self.signals[sidx]
+    if sig_slot.alive && sig_slot.gen == sig_id.gen {
+      let eff_slot = self.effects[eff_id.index]
+      let sub_pos = if sig_slot.sub_len == 0 {
+        sig_slot.sub0_kind = SUBSCRIBER_KIND_EFFECT
+        sig_slot.sub0_index = eff_id.index
+        sig_slot.sub0_gen = eff_id.gen
+        sig_slot.sub0_dep_pos = 0
+        sig_slot.sub_len = 1
+        0
+      } else {
+        sig_slot.push_sub_raw(
+          SUBSCRIBER_KIND_EFFECT,
+          eff_id.index,
+          eff_id.gen,
+          0,
+        )
+      }
+      eff_slot.dep0_index = sidx
+      eff_slot.dep0_gen = sig_id.gen
+      eff_slot.dep0_sub_pos = sub_pos
+      eff_slot.dep_len = 1
+      self.active_edges += 1
+      self.created_edges += 1
+    }
+  }
+  eff_id
+}
+
+///|
 /// Manually subscribes `effect_id` to `signal_id`, maintaining bidirectional
 /// Arena edges and `RetainedDiagnostics` counts. Safe no-op on stale,
 /// disposed, or disposing handles.
@@ -3059,16 +4286,42 @@ pub fn Runtime::clear_effect_deps(self : Runtime, effect_id : EffectId) -> Unit 
     return
   }
   let slot = self.effects[effect_id.index]
-  let deps = slot.deps
-  let dep_sub_pos = slot.dep_sub_pos
-  while deps.length() > 0 {
-    let sig_id = deps.pop().unwrap()
-    let sub_pos = dep_sub_pos.pop().unwrap()
+  let dlen = slot.dep_len
+  if dlen == 0 {
+    return
+  }
+  if dlen == 1 {
+    let sig_idx = slot.dep0_index
+    let sig_gen = slot.dep0_gen
+    let sub_pos = slot.dep0_sub_pos
+    slot.dep_len = 0
+    slot.dep0_index = -1
     self.active_edges -= 1
-    let sslot = self.signals[sig_id.index]
-    if sslot.alive && sslot.gen == sig_id.gen {
-      self.unlink_sig_sub_at(sslot, sub_pos)
+    let sslot = self.signals[sig_idx]
+    if sslot.alive && sslot.gen == sig_gen {
+      if sslot.sub_len == 1 && sub_pos == 0 {
+        sslot.sub_len = 0
+        sslot.sub0_index = -1
+      } else {
+        self.unlink_sig_sub_at(sslot, sub_pos)
+      }
     }
+    return
+  }
+  slot.dep_len = 0
+  slot.dep0_index = -1
+  match (slot.deps, slot.dep_sub_pos) {
+    (Some(deps), Some(dep_sub_pos)) =>
+      while deps.length() > 0 {
+        let sig_id = deps.pop().unwrap()
+        let sub_pos = dep_sub_pos.pop().unwrap()
+        self.active_edges -= 1
+        let sslot = self.signals[sig_id.index]
+        if sslot.alive && sslot.gen == sig_id.gen {
+          self.unlink_sig_sub_at(sslot, sub_pos)
+        }
+      }
+    _ => ()
   }
 }
 
@@ -3088,6 +4341,7 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
   slot.disposing = false
   slot.eval_scope = None
   slot.on_notify = None
+  slot.notify_kind = EFFECT_NOTIFY_MANUAL
   slot.scheduler = None
   slot.dirty = false
   slot.in_wave = false
@@ -3120,15 +4374,38 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
     }
     None => ()
   }
-  let deps = slot.deps
-  let dep_sub_pos = slot.dep_sub_pos
-  while deps.length() > 0 {
-    let sig_id = deps.pop().unwrap()
-    let sub_pos = dep_sub_pos.pop().unwrap()
+  let dlen = slot.dep_len
+  if dlen == 1 {
+    let sig_idx = slot.dep0_index
+    let sig_gen = slot.dep0_gen
+    let sub_pos = slot.dep0_sub_pos
+    slot.dep_len = 0
+    slot.dep0_index = -1
     self.active_edges -= 1
-    let sslot = self.signals[sig_id.index]
-    if sslot.alive && sslot.gen == sig_id.gen {
-      self.unlink_sig_sub_at(sslot, sub_pos)
+    let sslot = self.signals[sig_idx]
+    if sslot.alive && sslot.gen == sig_gen {
+      if sslot.sub_len == 1 && sub_pos == 0 {
+        sslot.sub_len = 0
+        sslot.sub0_index = -1
+      } else {
+        self.unlink_sig_sub_at(sslot, sub_pos)
+      }
+    }
+  } else if dlen > 1 {
+    slot.dep_len = 0
+    slot.dep0_index = -1
+    match (slot.deps, slot.dep_sub_pos) {
+      (Some(deps), Some(dep_sub_pos)) =>
+        while deps.length() > 0 {
+          let sig_id = deps.pop().unwrap()
+          let sub_pos = dep_sub_pos.pop().unwrap()
+          self.active_edges -= 1
+          let sslot = self.signals[sig_id.index]
+          if sslot.alive && sslot.gen == sig_id.gen {
+            self.unlink_sig_sub_at(sslot, sub_pos)
+          }
+        }
+      _ => ()
     }
   }
   // Dispose evaluation scope BEFORE recycling slot index so re-entrant
