@@ -119,7 +119,7 @@ pub fn[T] Atom::set(self : Atom[T], next : T) -> Unit {
         return
       }
       m.val = next
-      if slot.subscribers.length() > 0 {
+      if slot.sub_len > 0 {
         rt.notify_signal_slot(idx, slot)
       }
     }
@@ -149,7 +149,7 @@ pub fn[T] Atom::update(self : Atom[T], f : (T) -> T) -> Unit {
         return
       }
       m.val = next
-      if slot.subscribers.length() > 0 {
+      if slot.sub_len > 0 {
         rt.notify_signal_slot(idx, slot)
       }
     }

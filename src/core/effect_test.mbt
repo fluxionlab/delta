@@ -1023,3 +1023,140 @@ test "QueueScheduler::flush re-entrant call and clear() generation skip" {
   b.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "create_manual_effect_for_signal binds atom/computed/custom, supports scheduler & stale ids" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let q = @core.QueueScheduler::new()
+  let log : Array[String] = []
+
+  // Stale / disposed signal: creates live manual effect with 0 edges
+  let dead_atom = @core.Atom::new(rt, 0)
+  let dead_sig = dead_atom.id().unwrap()
+  dead_atom.dispose()
+  let stale_eff = rt.create_manual_effect_for_signal(dead_sig, fn() {
+    log.push("stale")
+  })
+  assert_true(rt.is_effect_alive(stale_eff))
+  assert_eq(rt.diagnostics().active_edges, 0)
+  rt.dispose_effect(stale_eff)
+
+  let mut a_opt : @core.Atom[Int32]? = None
+  let mut csig_opt : @core.SignalId? = None
+  root.with_scope(fn() {
+    let a = @core.Atom::new(rt, 1)
+    let csig = rt.create_custom_signal()
+    let comp = @core.Computed::new(rt, fn() { a.get() * 10 })
+    a_opt = Some(a)
+    csig_opt = Some(csig)
+
+    ignore(
+      rt.create_manual_effect_for_signal(a.id().unwrap(), fn() {
+        log.push("atom:" + a.peek().to_string())
+      }),
+    )
+    ignore(
+      rt.create_manual_effect_for_signal(comp.id(), fn() {
+        log.push("comp:" + comp.peek().to_string())
+      }),
+    )
+    ignore(
+      rt.create_manual_effect_for_signal(scheduler=q, csig, fn() {
+        log.push("custom-q")
+      }),
+    )
+  })
+
+  let a = a_opt.unwrap()
+  let csig = csig_opt.unwrap()
+  // Edges: a->comp, a->atom_eff, comp->comp_eff, csig->custom_eff = 4
+  assert_eq(rt.diagnostics().active_edges, 4)
+
+  a.set(2)
+  assert_eq(log, ["atom:2", "comp:20"])
+
+  rt.notify_signal(csig)
+  assert_eq(q.pending_count(), 1)
+  assert_eq(log, ["atom:2", "comp:20"])
+  q.flush()
+  assert_eq(log, ["atom:2", "comp:20", "custom-q"])
+
+  // Disposing root scope disposes all owned fused manual effects and signals cleanly
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "enter_lazy_scope and attach_probed_autorun_plain handle dedup, LIFO cleanups, and QueueScheduler" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let q = @core.QueueScheduler::new()
+  let a = @core.Atom::new(rt, 1)
+  let b = @core.Atom::new(rt, 10)
+  let events : Array[String] = []
+
+  // 1. enter_lazy_scope with cleanup materializes a detached scope whose ownership
+  //    transfers into attach_probed_autorun_plain and runs LIFO on rerun
+  let deps : Array[@core.SignalId] = []
+  rt.enter_lazy_scope()
+  rt.enter_dep_probe(deps)
+  let v0 = a.get() + a.get() + b.get()
+  rt.on_cleanup(fn() { events.push("init-c1") })
+  rt.on_cleanup(fn() { events.push("init-c2") })
+  rt.exit_dep_probe()
+  let init_scope = rt.exit_lazy_scope()
+  assert_eq(v0, 12)
+  assert_eq(deps.length(), 2)
+  assert_true(init_scope is Some(_))
+
+  // Also test duplicate & stale signal ids in initial_deps
+  let dead = @core.Atom::new(rt, 0)
+  let dead_id = dead.id().unwrap()
+  dead.dispose()
+  let noisy_deps = [a.id().unwrap(), dead_id, a.id().unwrap(), b.id().unwrap()]
+
+  let h = root.with_scope(fn() {
+    rt.attach_probed_autorun_plain(
+      scheduler=q,
+      initial_eval_scope?=init_scope,
+      noisy_deps,
+      fn() {
+        let av = a.get()
+        events.push("rerun:" + av.to_string())
+        if av == 2 {
+          rt.on_cleanup(fn() { events.push("run2-c1") })
+          rt.on_cleanup(fn() { events.push("run2-c2") })
+        }
+      },
+    )
+  })
+  // Duplicate `a` and dead signal were deduplicated/ignored -> exactly 2 edges
+  assert_eq(rt.diagnostics().active_edges, 2)
+
+  // Trigger scheduled rerun -> runs init cleanups LIFO, prunes `b`, registers run2 cleanups
+  a.set(2)
+  assert_eq(events, [])
+  q.flush()
+  assert_eq(events, ["init-c2", "init-c1", "rerun:2"])
+  assert_eq(rt.diagnostics().active_edges, 1)
+
+  // `b` was pruned
+  b.set(99)
+  q.flush()
+  assert_eq(events, ["init-c2", "init-c1", "rerun:2"])
+
+  // Second rerun -> runs run2 cleanups LIFO, registers zero cleanups (stays zero-scope)
+  a.set(3)
+  q.flush()
+  assert_eq(events, [
+    "init-c2", "init-c1", "rerun:2", "run2-c2", "run2-c1", "rerun:3",
+  ])
+  assert_true(h.is_alive())
+
+  root.dispose()
+  assert_false(h.is_alive())
+  a.dispose()
+  b.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

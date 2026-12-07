@@ -4,6 +4,66 @@ priv suberror TestWbError {
 }
 
 ///|
+fn[T : Eq] array_contains(arr : Array[T], target : T) -> Bool {
+  for i = 0; i < arr.length(); i = i + 1 {
+    if arr[i] == target {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn wb_signal_subs_snapshot(slot : SignalSlot) -> Array[SubscriberId] {
+  if slot.sub_len == 0 {
+    []
+  } else if slot.sub_len == 1 {
+    [{ kind: slot.sub0_kind, index: slot.sub0_index, gen: slot.sub0_gen, }]
+  } else {
+    match slot.subscribers {
+      Some(a) => a.copy()
+      None => []
+    }
+  }
+}
+
+///|
+fn wb_signal_deps_snapshot(slot : SignalSlot) -> Array[SignalId] {
+  if slot.dep_len == 0 {
+    []
+  } else if slot.dep_len == 1 {
+    [{ index: slot.dep0_index, gen: slot.dep0_gen, }]
+  } else {
+    match slot.deps {
+      Some(a) => a.copy()
+      None => []
+    }
+  }
+}
+
+///|
+fn wb_effect_deps_snapshot(slot : EffectSlot) -> Array[SignalId] {
+  if slot.dep_len == 0 {
+    []
+  } else if slot.dep_len == 1 {
+    [{ index: slot.dep0_index, gen: slot.dep0_gen, }]
+  } else {
+    match slot.deps {
+      Some(a) => a.copy()
+      None => []
+    }
+  }
+}
+
+///|
+fn wb_wave_children_len(slot : SignalSlot) -> Int32 {
+  match slot.wave_children {
+    Some(wc) => wc.length()
+    None => 0
+  }
+}
+
+///|
 fn wb_remove_edge(
   rt : Runtime,
   sig_id : SignalId,
@@ -19,16 +79,30 @@ fn wb_remove_edge(
       return false
     }
     let comp_slot = rt.signals[comp_id.index]
-    let deps = comp_slot.deps
-    for i = 0; i < deps.length(); i = i + 1 {
-      let d = deps[i]
-      if d.index == sig_id.index && d.gen == sig_id.gen {
-        let sub_pos = comp_slot.dep_sub_pos[i]
-        rt.unlink_comp_dep_at(comp_slot, i)
+    if comp_slot.dep_len == 1 {
+      if comp_slot.dep0_index == sig_id.index &&
+        comp_slot.dep0_gen == sig_id.gen {
+        let sub_pos = comp_slot.dep0_sub_pos
+        rt.unlink_comp_dep_at(comp_slot, 0)
         rt.unlink_sig_sub_at(sig_slot, sub_pos)
         rt.active_edges -= 1
         return true
       }
+      return false
+    }
+    match (comp_slot.deps, comp_slot.dep_sub_pos) {
+      (Some(deps), Some(dep_sp)) =>
+        for i = 0; i < deps.length(); i = i + 1 {
+          let d = deps[i]
+          if d.index == sig_id.index && d.gen == sig_id.gen {
+            let sub_pos = dep_sp[i]
+            rt.unlink_comp_dep_at(comp_slot, i)
+            rt.unlink_sig_sub_at(sig_slot, sub_pos)
+            rt.active_edges -= 1
+            return true
+          }
+        }
+      _ => ()
     }
     false
   } else {
@@ -37,16 +111,29 @@ fn wb_remove_edge(
       return false
     }
     let eff_slot = rt.effects[eff_id.index]
-    let deps = eff_slot.deps
-    for i = 0; i < deps.length(); i = i + 1 {
-      let d = deps[i]
-      if d.index == sig_id.index && d.gen == sig_id.gen {
-        let sub_pos = eff_slot.dep_sub_pos[i]
-        rt.unlink_eff_dep_at(eff_slot, i)
+    if eff_slot.dep_len == 1 {
+      if eff_slot.dep0_index == sig_id.index && eff_slot.dep0_gen == sig_id.gen {
+        let sub_pos = eff_slot.dep0_sub_pos
+        rt.unlink_eff_dep_at(eff_slot, 0)
         rt.unlink_sig_sub_at(sig_slot, sub_pos)
         rt.active_edges -= 1
         return true
       }
+      return false
+    }
+    match (eff_slot.deps, eff_slot.dep_sub_pos) {
+      (Some(deps), Some(dep_sp)) =>
+        for i = 0; i < deps.length(); i = i + 1 {
+          let d = deps[i]
+          if d.index == sig_id.index && d.gen == sig_id.gen {
+            let sub_pos = dep_sp[i]
+            rt.unlink_eff_dep_at(eff_slot, i)
+            rt.unlink_sig_sub_at(sig_slot, sub_pos)
+            rt.active_edges -= 1
+            return true
+          }
+        }
+      _ => ()
     }
     false
   }
@@ -105,13 +192,17 @@ fn[T] wb_with_tracking_effect(
   eff_id : EffectId,
   f : () -> T raise?,
 ) -> T raise? {
-  let st = rt.push_fast_track(
+  let st = rt.push_fast_track_raw(
     SUBSCRIBER_KIND_EFFECT,
     eff_id.index,
     eff_id.gen,
+    0,
+    -1,
+    0,
     empty_signal_ids,
   )
-  st.new_deps = Some([])
+  st.has_new_deps = true
+  st.new_deps_buf.clear()
   st.dep_epoch = rt.next_dep_epoch()
   defer rt.pop_and_finish_fast_track(st, false)
   f()
@@ -287,7 +378,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_false(slot.disposing)
       if slot.kind == KIND_ATOM {
         live_atoms += 1
-        assert_eq(slot.deps.length(), 0)
+        assert_eq(slot.dep_len, 0)
+        assert_eq(wb_signal_deps_snapshot(slot).length(), 0)
         assert_eq(slot.eval_scope, None)
         assert_true(slot.eval_fn is None)
         assert_true(slot.scheduler is None)
@@ -322,7 +414,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           assert_false(slot.in_wave)
           assert_false(slot.wave_done)
           assert_eq(slot.dirty_in_degree, 0)
-          assert_eq(slot.wave_children.length(), 0)
+          assert_eq(wb_wave_children_len(slot), 0)
           assert_false(slot.evaluating)
           assert_false(slot.pending_rerun)
           if slot.scheduler is None {
@@ -330,22 +422,57 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
             assert_false(slot.scheduled)
           }
         }
+        // Verify canonical inline/overflow dep representation
+        if slot.dep_len <= 1 {
+          match slot.deps {
+            Some(a) => assert_eq(a.length(), 0)
+            None => ()
+          }
+          match slot.dep_sub_pos {
+            Some(a) => assert_eq(a.length(), 0)
+            None => ()
+          }
+        } else {
+          assert_eq(slot.deps.unwrap().length(), slot.dep_len)
+          assert_eq(slot.dep_sub_pos.unwrap().length(), slot.dep_len)
+        }
         let self_sub = SubscriberId::from_computed(sig_id)
-        computed_dep_sum += slot.deps.length()
-        for j = 0; j < slot.deps.length(); j = j + 1 {
-          let dep_id = slot.deps[j]
+        let cdeps = wb_signal_deps_snapshot(slot)
+        assert_eq(cdeps.length(), slot.dep_len)
+        computed_dep_sum += cdeps.length()
+        for j = 0; j < cdeps.length(); j = j + 1 {
+          let dep_id = cdeps[j]
           assert_true(dep_id != sig_id)
-          for k = j + 1; k < slot.deps.length(); k = k + 1 {
-            assert_true(slot.deps[k] != dep_id)
+          for k = j + 1; k < cdeps.length(); k = k + 1 {
+            assert_true(cdeps[k] != dep_id)
           }
           assert_true(rt.is_signal_alive(dep_id))
+          let dslot = rt.signals[dep_id.index]
           assert_true(
-            wb_subs_contains(rt.signals[dep_id.index].subscribers, self_sub),
+            wb_subs_contains(wb_signal_subs_snapshot(dslot), self_sub),
           )
+          // Verify exact back-index symmetry
+          let sp = if slot.dep_len == 1 {
+            slot.dep0_sub_pos
+          } else {
+            slot.dep_sub_pos.unwrap()[j]
+          }
+          if dslot.sub_len == 1 {
+            assert_eq(sp, 0)
+            assert_eq(dslot.sub0_kind, SUBSCRIBER_KIND_COMPUTED)
+            assert_eq(dslot.sub0_index, sig_id.index)
+            assert_eq(dslot.sub0_gen, sig_id.gen)
+            assert_eq(dslot.sub0_dep_pos, j)
+          } else {
+            assert_true(sp >= 0 && sp < dslot.sub_len)
+            assert_true(wb_sub_eq(dslot.subscribers.unwrap()[sp], self_sub))
+            assert_eq(dslot.sub_dep_pos.unwrap()[sp], j)
+          }
         }
       } else {
         live_custom += 1
-        assert_eq(slot.deps.length(), 0)
+        assert_eq(slot.dep_len, 0)
+        assert_eq(wb_signal_deps_snapshot(slot).length(), 0)
         assert_eq(slot.eval_scope, None)
         assert_true(slot.eval_fn is None)
         assert_true(slot.scheduler is None)
@@ -359,36 +486,82 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         }
         None => ()
       }
-      signal_edge_sum += slot.subscribers.length()
-      for j = 0; j < slot.subscribers.length(); j = j + 1 {
-        let sub = slot.subscribers[j]
-        for k = j + 1; k < slot.subscribers.length(); k = k + 1 {
-          assert_false(wb_sub_eq(slot.subscribers[k], sub))
+      // Verify canonical inline/overflow subscriber representation & comp_sub_count
+      if slot.sub_len <= 1 {
+        match slot.subscribers {
+          Some(a) => assert_eq(a.length(), 0)
+          None => ()
+        }
+        match slot.sub_dep_pos {
+          Some(a) => assert_eq(a.length(), 0)
+          None => ()
+        }
+      } else {
+        assert_eq(slot.subscribers.unwrap().length(), slot.sub_len)
+        assert_eq(slot.sub_dep_pos.unwrap().length(), slot.sub_len)
+      }
+      let subs = wb_signal_subs_snapshot(slot)
+      assert_eq(subs.length(), slot.sub_len)
+      let mut actual_comp_subs = 0
+      signal_edge_sum += subs.length()
+      for j = 0; j < subs.length(); j = j + 1 {
+        let sub = subs[j]
+        if sub.kind == SUBSCRIBER_KIND_COMPUTED {
+          actual_comp_subs += 1
+        }
+        for k = j + 1; k < subs.length(); k = k + 1 {
+          assert_false(wb_sub_eq(subs[k], sub))
         }
         match wb_to_computed_id(sub) {
           Some(comp_id) => {
             assert_true(rt.is_signal_alive(comp_id))
             assert_true(rt.signals[comp_id.index].kind == KIND_COMPUTED)
-            assert_true(array_contains(rt.signals[comp_id.index].deps, sig_id))
+            assert_true(
+              array_contains(
+                wb_signal_deps_snapshot(rt.signals[comp_id.index]),
+                sig_id,
+              ),
+            )
           }
           None =>
             match wb_to_effect_id(sub) {
               Some(eff_id) => {
                 assert_true(rt.is_effect_alive(eff_id))
                 assert_true(
-                  array_contains(rt.effects[eff_id.index].deps, sig_id),
+                  array_contains(
+                    wb_effect_deps_snapshot(rt.effects[eff_id.index]),
+                    sig_id,
+                  ),
                 )
               }
               None => fail("unexpected subscriber kind")
             }
         }
       }
+      assert_eq(slot.comp_sub_count, actual_comp_subs)
     } else {
       dead_signals += 1
       assert_eq(slot.owner, None)
       assert_false(slot.disposing)
-      assert_eq(slot.subscribers.length(), 0)
-      assert_eq(slot.deps.length(), 0)
+      assert_eq(slot.sub_len, 0)
+      assert_eq(slot.comp_sub_count, 0)
+      match slot.subscribers {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
+      match slot.sub_dep_pos {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
+      assert_eq(slot.dep_len, 0)
+      match slot.deps {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
+      match slot.dep_sub_pos {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
       assert_eq(slot.eval_scope, None)
       assert_true(slot.eval_fn is None)
       assert_true(slot.scheduler is None)
@@ -396,7 +569,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_false(slot.in_wave)
       assert_false(slot.wave_done)
       assert_eq(slot.dirty_in_degree, 0)
-      assert_eq(slot.wave_children.length(), 0)
+      assert_eq(wb_wave_children_len(slot), 0)
       assert_false(slot.scheduled)
       assert_eq(slot.scheduled_epoch, 0)
       assert_false(slot.evaluating)
@@ -466,7 +639,21 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         }
         None => ()
       }
-      let deps = slot.deps
+      if slot.dep_len <= 1 {
+        match slot.deps {
+          Some(a) => assert_eq(a.length(), 0)
+          None => ()
+        }
+        match slot.dep_sub_pos {
+          Some(a) => assert_eq(a.length(), 0)
+          None => ()
+        }
+      } else {
+        assert_eq(slot.deps.unwrap().length(), slot.dep_len)
+        assert_eq(slot.dep_sub_pos.unwrap().length(), slot.dep_len)
+      }
+      let deps = wb_effect_deps_snapshot(slot)
+      assert_eq(deps.length(), slot.dep_len)
       effect_edge_sum += deps.length()
       for j = 0; j < deps.length(); j = j + 1 {
         let sig_id = deps[j]
@@ -474,15 +661,38 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           assert_true(deps[k] != sig_id)
         }
         assert_true(rt.is_signal_alive(sig_id))
-        assert_true(
-          wb_subs_contains(rt.signals[sig_id.index].subscribers, sub_id),
-        )
+        let sslot = rt.signals[sig_id.index]
+        assert_true(wb_subs_contains(wb_signal_subs_snapshot(sslot), sub_id))
+        let sp = if slot.dep_len == 1 {
+          slot.dep0_sub_pos
+        } else {
+          slot.dep_sub_pos.unwrap()[j]
+        }
+        if sslot.sub_len == 1 {
+          assert_eq(sp, 0)
+          assert_eq(sslot.sub0_kind, SUBSCRIBER_KIND_EFFECT)
+          assert_eq(sslot.sub0_index, eff_id.index)
+          assert_eq(sslot.sub0_gen, eff_id.gen)
+          assert_eq(sslot.sub0_dep_pos, j)
+        } else {
+          assert_true(sp >= 0 && sp < sslot.sub_len)
+          assert_true(wb_sub_eq(sslot.subscribers.unwrap()[sp], sub_id))
+          assert_eq(sslot.sub_dep_pos.unwrap()[sp], j)
+        }
       }
     } else {
       dead_effects += 1
       assert_eq(slot.owner, None)
       assert_false(slot.disposing)
-      assert_eq(slot.deps.length(), 0)
+      assert_eq(slot.dep_len, 0)
+      match slot.deps {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
+      match slot.dep_sub_pos {
+        Some(a) => assert_eq(a.length(), 0)
+        None => ()
+      }
       assert_eq(slot.eval_scope, None)
       assert_true(slot.on_notify is None)
       assert_true(slot.scheduler is None)
@@ -721,13 +931,13 @@ test "wb: signal dispose detaches subscriber and effect dispose detaches signal"
   // Dispose signal `a` while `eff` is still alive
   a.dispose()
   assert_eq(rt.diagnostics().active_edges, 1)
-  assert_eq(rt.effects[eff.index()].deps.length(), 1)
+  assert_eq(rt.effects[eff.index()].dep_len, 1)
   assert_diagnostics_consistent(rt)
 
   // Dispose `eff` while `b` is still alive
   rt.dispose_effect(eff)
   assert_eq(rt.diagnostics().active_edges, 0)
-  assert_eq(rt.signals[b.id().unwrap().index()].subscribers.length(), 0)
+  assert_eq(rt.signals[b.id().unwrap().index()].sub_len, 0)
   assert_true(rt.effects[eff.index()].on_notify is None)
   assert_diagnostics_consistent(rt)
 
@@ -1053,8 +1263,8 @@ test "wb: computed dynamic branch pruning and diagnostics reconciliation" {
     assert_eq(c.get(), 200)
     assert_eq(runs.val, 2)
     assert_eq(rt.diagnostics().active_edges, 2)
-    assert_eq(rt.signals[left.id().unwrap().index()].subscribers.length(), 0)
-    assert_eq(rt.signals[right.id().unwrap().index()].subscribers.length(), 1)
+    assert_eq(rt.signals[left.id().unwrap().index()].sub_len, 0)
+    assert_eq(rt.signals[right.id().unwrap().index()].sub_len, 1)
     assert_diagnostics_consistent(rt)
 
     // Old dep `left` triggers 0 recomputations
@@ -3929,7 +4139,7 @@ test "wb: scope_frame_pool reuse, empty dispose fast path, and non-empty dispose
   })
   assert_eq(cleanup_saw_scope.val, None)
   assert_false(cleanup_saw_tracking.val)
-  assert_eq(rt.effects[track_eff.index()].deps.length(), 0)
+  assert_eq(rt.effects[track_eff.index()].dep_len, 0)
   let spawned_atom = cleanup_spawned.val.unwrap()
   assert_eq(rt.signals[spawned_atom.id().unwrap().index()].owner, None)
   spawned_atom.dispose()
@@ -4223,6 +4433,178 @@ test "wb: large out-of-order wave effect heapsort and post-phase-2 suffix sort o
 }
 
 ///|
+test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->3 transitions" {
+  let rt = Runtime::new()
+
+  // 1. Fresh Atom & 1:1 fused manual effect allocate ZERO adjacency arrays
+  let a = Atom::new(rt, 10)
+  let a_id = a.id().unwrap()
+  let a_slot = rt.signals[a_id.index]
+  assert_eq(a_slot.sub_len, 0)
+  assert_eq(a_slot.dep_len, 0)
+  assert_true(a_slot.subscribers is None)
+  assert_true(a_slot.sub_dep_pos is None)
+  assert_true(a_slot.deps is None)
+  assert_true(a_slot.dep_sub_pos is None)
+  assert_true(a_slot.wave_children is None)
+
+  let hits1 = Ref(0)
+  let e1 = rt.create_manual_effect_for_signal(a_id, fn() { hits1.val += 1 })
+  let e1_slot = rt.effects[e1.index]
+  assert_eq(a_slot.sub_len, 1)
+  assert_eq(e1_slot.dep_len, 1)
+  assert_true(a_slot.subscribers is None)
+  assert_true(a_slot.sub_dep_pos is None)
+  assert_true(e1_slot.deps is None)
+  assert_true(e1_slot.dep_sub_pos is None)
+  assert_eq(rt.diagnostics().active_edges, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Notification works on inline 1-sub fast path
+  a.set(11)
+  assert_eq(hits1.val, 1)
+
+  // Duplicate manual_track on 1-dep effect is a safe no-op and stays inline
+  rt.manual_track(e1, a_id)
+  assert_eq(a_slot.sub_len, 1)
+  assert_eq(e1_slot.dep_len, 1)
+  assert_true(a_slot.subscribers is None)
+  assert_true(e1_slot.deps is None)
+  assert_eq(rt.diagnostics().active_edges, 1)
+  assert_diagnostics_consistent(rt)
+
+  // 2. Spill signal subscribers 1 -> 2 -> 3, then remove pos 0 (3 -> 2),
+  //    pos 0 (2 -> 1 collapsing keep_idx=1 to sub0), and pos 0 (1 -> 0).
+  let hits2 = Ref(0)
+  let hits3 = Ref(0)
+  let e2 = rt.create_manual_effect_for_signal(a_id, fn() { hits2.val += 1 })
+  let e3 = rt.create_manual_effect_for_signal(a_id, fn() { hits3.val += 1 })
+  assert_eq(a_slot.sub_len, 3)
+  assert_true(a_slot.subscribers is Some(_))
+  assert_true(rt.effects[e2.index].deps is None)
+  assert_true(rt.effects[e3.index].deps is None)
+  assert_diagnostics_consistent(rt)
+
+  a.set(12)
+  assert_eq(hits1.val, 2)
+  assert_eq(hits2.val, 1)
+  assert_eq(hits3.val, 1)
+
+  // Remove e1 (sub_pos 0): swaps e3 into pos 0, updates e3.dep0_sub_pos = 0
+  rt.dispose_effect(e1)
+  assert_eq(a_slot.sub_len, 2)
+  assert_diagnostics_consistent(rt)
+
+  // Remove e3 (now sub_pos 0): collapses remaining e2 (keep_idx=1) into sub0 and updates e2.dep0_sub_pos = 0
+  rt.dispose_effect(e3)
+  assert_eq(a_slot.sub_len, 1)
+  assert_eq(a_slot.subscribers.unwrap().length(), 0)
+  assert_eq(rt.effects[e2.index].dep0_sub_pos, 0)
+  assert_diagnostics_consistent(rt)
+
+  a.set(13)
+  assert_eq(hits2.val, 2)
+
+  // Re-add e4 -> 2 subs, then remove e4 (sub_pos 1, keep_idx=0) -> collapses back to sub0
+  let hits4 = Ref(0)
+  let e4 = rt.create_manual_effect_for_signal(a_id, fn() { hits4.val += 1 })
+  assert_eq(a_slot.sub_len, 2)
+  assert_diagnostics_consistent(rt)
+  rt.dispose_effect(e4)
+  assert_eq(a_slot.sub_len, 1)
+  assert_diagnostics_consistent(rt)
+
+  // Dispose last subscriber -> sub_len == 0
+  rt.dispose_effect(e2)
+  assert_eq(a_slot.sub_len, 0)
+  assert_eq(rt.diagnostics().active_edges, 0)
+  assert_diagnostics_consistent(rt)
+
+  // 3. Effect multi-dep spill 0 -> 1 -> 2 -> 3 -> 2 -> 1 -> 0 via manual_track & wb_remove_edge
+  let b = Atom::new(rt, 20)
+  let c = Atom::new(rt, 30)
+  let b_id = b.id().unwrap()
+  let c_id = c.id().unwrap()
+  let multi_hits = Ref(0)
+  let em = rt.create_manual_effect_for_signal(a_id, fn() { multi_hits.val += 1 })
+  rt.manual_track(em, b_id)
+  rt.manual_track(em, c_id)
+  assert_eq(rt.effects[em.index].dep_len, 3)
+  assert_diagnostics_consistent(rt)
+
+  // Remove dep 0 (`a`), then remove dep 0 (`c`, collapsing `b` into dep0)
+  assert_true(wb_remove_edge(rt, a_id, SubscriberId::from_effect(em)))
+  assert_eq(rt.effects[em.index].dep_len, 2)
+  assert_diagnostics_consistent(rt)
+  assert_true(wb_remove_edge(rt, c_id, SubscriberId::from_effect(em)))
+  assert_eq(rt.effects[em.index].dep_len, 1)
+  assert_eq(rt.effects[em.index].deps.unwrap().length(), 0)
+  assert_diagnostics_consistent(rt)
+
+  // Remaining dep `b` still fires; clear_effect_deps unlinks inline dep0 cleanly
+  b.set(21)
+  assert_eq(multi_hits.val, 1)
+  rt.clear_effect_deps(em)
+  assert_eq(rt.effects[em.index].dep_len, 0)
+  assert_eq(rt.signals[b_id.index].sub_len, 0)
+  assert_diagnostics_consistent(rt)
+  rt.dispose_effect(em)
+
+  // 4. 1-dep Computed allocates ZERO adjacency arrays (deps, subscribers, wave_children all None)
+  let comp1 = Computed::new(rt, fn() { b.get() * 2 })
+  let c1_slot = rt.signals[comp1.id().index]
+  assert_eq(c1_slot.dep_len, 1)
+  assert_eq(c1_slot.sub_len, 0)
+  assert_true(c1_slot.deps is None)
+  assert_true(c1_slot.dep_sub_pos is None)
+  assert_true(c1_slot.subscribers is None)
+  assert_true(c1_slot.sub_dep_pos is None)
+  assert_true(c1_slot.wave_children is None)
+  assert_diagnostics_consistent(rt)
+
+  // Dynamic branch transitions on Computed: 1 -> 3 -> 1 -> 0 -> 1 deps
+  let mode = Atom::new(rt, 0)
+  let dyn_c = Computed::new(rt, fn() {
+    let m = mode.get()
+    if m == 0 {
+      0
+    } else if m == 1 {
+      a.get() + b.get()
+    } else {
+      a.get()
+    }
+  })
+  assert_eq(rt.signals[dyn_c.id().index].dep_len, 1)
+  assert_true(rt.signals[dyn_c.id().index].deps is None)
+  assert_diagnostics_consistent(rt)
+
+  mode.set(1)
+  assert_eq(dyn_c.get(), 34)
+  assert_eq(rt.signals[dyn_c.id().index].dep_len, 3)
+  assert_diagnostics_consistent(rt)
+
+  mode.set(2)
+  assert_eq(dyn_c.get(), 13)
+  assert_eq(rt.signals[dyn_c.id().index].dep_len, 2)
+  assert_diagnostics_consistent(rt)
+
+  mode.set(0)
+  assert_eq(dyn_c.get(), 0)
+  assert_eq(rt.signals[dyn_c.id().index].dep_len, 1)
+  assert_eq(rt.signals[dyn_c.id().index].deps.unwrap().length(), 0)
+  assert_diagnostics_consistent(rt)
+
+  dyn_c.dispose()
+  comp1.dispose()
+  mode.dispose()
+  a.dispose()
+  b.dispose()
+  c.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
 test "wb: mid-phase-3 scheduler flush and disposal preserve in_wave reset for subsequent waves" {
   let rt = Runtime::new()
   let root = rt.create_scope()
@@ -4447,6 +4829,154 @@ test "wb: run_effect_guarded self-dispose and slot-recycle safety + Atom slot re
   })
 
   root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materialization, and empty scope recycle" {
+  let rt = Runtime::new()
+  let a = Atom::new(rt, 1)
+  let b = Atom::new(rt, 10)
+  let mode = Atom::new(rt, 0)
+  let log : Array[String] = []
+
+  // 1. enter_lazy_scope + exit_lazy_scope with plain read -> zero ScopeSlot allocated
+  let deps : Array[SignalId] = []
+  rt.enter_lazy_scope()
+  rt.enter_dep_probe(deps)
+  let init_v = a.get() + mode.get()
+  rt.exit_dep_probe()
+  let lazy_sc = rt.exit_lazy_scope()
+  assert_eq(init_v, 1)
+  assert_true(lazy_sc is None)
+  assert_eq(rt.diagnostics().created_scopes, 0)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+
+  // 2. enter_lazy_scope + pause_collect_child creating detached atom -> STILL None (no materialization)
+  let detached_ref : Ref[Atom[Int32]?] = Ref(None)
+  rt.enter_lazy_scope()
+  rt.pause_collect_child()
+  detached_ref.val = Some(Atom::new(rt, 99))
+  rt.resume_collect_child()
+  let paused_sc = rt.exit_lazy_scope()
+  assert_true(paused_sc is None)
+  assert_eq(rt.diagnostics().created_scopes, 0)
+  detached_ref.val.unwrap().dispose()
+
+  // 3. attach_probed_autorun_plain with None initial_eval_scope stays zero-scope across plain reruns,
+  //    lazily materializes on cleanup/child creation, and returns to None when back to plain!
+  let child_atom_ref : Ref[Atom[Int32]?] = Ref(None)
+  let queried_scope_some = Ref(false)
+  let h = rt.attach_probed_autorun_plain(initial_eval_scope?=lazy_sc, deps, fn() {
+    let m = mode.get()
+    let v = a.get()
+    if m == 0 {
+      log.push("plain:" + v.to_string())
+    } else if m == 1 {
+      log.push("scoped:" + v.to_string() + ":" + b.get().to_string())
+      rt.on_cleanup(fn() { log.push("clean1:" + v.to_string()) })
+      rt.on_cleanup(fn() { log.push("clean2:" + v.to_string()) })
+      child_atom_ref.val = Some(Atom::new(rt, v * 10))
+    } else {
+      // Explicitly query current_scope() without registering resources -> empty scope reused
+      queried_scope_some.val = rt.current_scope() is Some(_)
+      log.push("queried:" + v.to_string())
+    }
+  })
+  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.diagnostics().created_scopes, 0)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_diagnostics_consistent(rt)
+
+  // Plain rerun -> STILL zero scopes ever created!
+  a.set(2)
+  assert_eq(log, ["plain:2"])
+  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.diagnostics().created_scopes, 0)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_diagnostics_consistent(rt)
+
+  // Switch to m == 1 -> materializes eval_scope lazily, registers LIFO cleanups & owned child atom
+  mode.set(1)
+  assert_eq(log, ["plain:2", "scoped:2:10"])
+  assert_true(rt.effects[h.id().index].eval_scope is Some(_))
+  assert_eq(rt.diagnostics().created_scopes, 1)
+  assert_eq(rt.diagnostics().active_scopes, 1)
+  let child1 = child_atom_ref.val.unwrap()
+  assert_true(child1.is_alive())
+  assert_diagnostics_consistent(rt)
+
+  // Switch back to m == 0 -> disposes previous eval_scope (LIFO cleanups + child1 disposed),
+  // prunes `b` dep, and does NOT allocate a replacement eval_scope!
+  mode.set(0)
+  assert_eq(log, ["plain:2", "scoped:2:10", "clean2:2", "clean1:2", "plain:2"])
+  assert_false(child1.is_alive())
+  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_eq(rt.diagnostics().created_scopes, 1)
+  assert_diagnostics_consistent(rt)
+
+  // `b` was pruned -> changing `b` triggers 0 reruns
+  b.set(20)
+  assert_eq(log.length(), 5)
+
+  // Switch to m == 2 -> queries current_scope (materializes empty scope), then second run reuses it
+  mode.set(2)
+  assert_true(queried_scope_some.val)
+  let created_after_q1 = rt.diagnostics().created_scopes
+  let q_scope1 = rt.effects[h.id().index].eval_scope
+  assert_true(q_scope1 is Some(_))
+  a.set(3)
+  assert_eq(rt.diagnostics().created_scopes, created_after_q1)
+  assert_eq(rt.effects[h.id().index].eval_scope, q_scope1)
+  assert_diagnostics_consistent(rt)
+
+  h.dispose()
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_diagnostics_consistent(rt)
+
+  // 4. Passing an EMPTY initial_eval_scope to attach_probed_autorun_plain recycles it immediately
+  let empty_sc = rt.create_detached_scope()
+  let empty_sc_idx = empty_sc.id().index
+  let h_empty = rt.attach_probed_autorun_plain(
+    initial_eval_scope=empty_sc,
+    [a.id().unwrap()],
+    fn() { ignore(a.get()) },
+  )
+  assert_false(empty_sc.is_alive())
+  assert_eq(rt.effects[h_empty.id().index].eval_scope, None)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  assert_true(array_contains(rt.free_scopes, empty_sc_idx))
+  assert_diagnostics_consistent(rt)
+  h_empty.dispose()
+
+  // 5. Self-disposing inside run_tracked_autorun_lazy before calling on_cleanup/Atom::new never leaks a scope
+  let leaked_cleanup = Ref(false)
+  let post_dispose_atom : Ref[Atom[Int32]?] = Ref(None)
+  let h_self_ref : Ref[EffectHandle?] = Ref(None)
+  let h_self = rt.attach_probed_autorun_plain([a.id().unwrap()], fn() {
+    ignore(a.get())
+    match h_self_ref.val {
+      Some(handle) => handle.dispose()
+      None => ()
+    }
+    rt.on_cleanup(fn() { leaked_cleanup.val = true })
+    post_dispose_atom.val = Some(Atom::new(rt, 7))
+  })
+  h_self_ref.val = Some(h_self)
+  a.set(4)
+  assert_false(h_self.is_alive())
+  assert_false(leaked_cleanup.val)
+  assert_eq(rt.diagnostics().active_scopes, 0)
+  let pa = post_dispose_atom.val.unwrap()
+  assert_true(pa.is_alive())
+  pa.dispose()
+  assert_diagnostics_consistent(rt)
+
+  a.dispose()
+  b.dispose()
+  mode.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }
