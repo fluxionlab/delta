@@ -941,32 +941,64 @@ fn[T, U] map_impl(
             writer.set(index, new_val)
           }
           @patch.ListPatch::Reorder(info) => {
-            let moves = info.moves
-            let moved_slots : Array[MapSlot[T, U]] = Array(
-              capacity=moves.length(),
-            )
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, _) = moves[i]
-              moved_slots.push(slots[old_idx])
-            }
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let slot = moved_slots[i]
-              slots[new_idx] = slot
-              if old_idx != new_idx {
-                slot.idx = new_idx
+            info.apply_to_array(slots)
+            if info.is_canonical_swap() {
+              match (info.start, info.new_start, info.limit) {
+                (Some(s0), Some(s1), Some(lim)) => {
+                  for i = 0; i < lim; i = i + 1 {
+                    let a = s0 + i
+                    let b = s1 + i
+                    slots[a].idx = a
+                    slots[b].idx = b
+                  }
+                  writer.reorder_with_info(info)
+                  if with_index {
+                    for i = 0; i < lim; i = i + 1 {
+                      let a = s0 + i
+                      let b = s1 + i
+                      match slots[a].index_atom {
+                        Some(ia) => ia.set(a)
+                        None => ()
+                      }
+                      match slots[b].index_atom {
+                        Some(ia) => ia.set(b)
+                        None => ()
+                      }
+                    }
+                  }
+                }
+                _ => ()
               }
-            }
-            writer.reorder_with_info(info)
-            if with_index {
-              for i = 0; i < moves.length(); i = i + 1 {
-                let (old_idx, new_idx) = moves[i]
-                if old_idx != new_idx {
+            } else if info.is_canonical_reposition() {
+              match info.affected_range {
+                Some((lo, hi)) => {
+                  for i = lo; i <= hi; i = i + 1 {
+                    slots[i].idx = i
+                  }
+                  writer.reorder_with_info(info)
+                  if with_index {
+                    for i = lo; i <= hi; i = i + 1 {
+                      match slots[i].index_atom {
+                        Some(ia) => ia.set(i)
+                        None => ()
+                      }
+                    }
+                  }
+                }
+                None => ()
+              }
+            } else {
+              info.for_each_moved_dest(fn(new_idx) {
+                slots[new_idx].idx = new_idx
+              })
+              writer.reorder_with_info(info)
+              if with_index {
+                info.for_each_moved_dest(fn(new_idx) {
                   match slots[new_idx].index_atom {
                     Some(ia) => ia.set(new_idx)
                     None => ()
                   }
-                }
+                })
               }
             }
           }

@@ -787,3 +787,159 @@ test "facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selecti
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "issue4: end-to-end reorder pipeline across map_with_index, filter, slice, concat, to_sorted, find_index, group_by, index_by, to_map, selection" {
+  let rt = @delta.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    let init : Array[Int32] = Array(capacity=40)
+    for i = 0; i < 40; i = i + 1 {
+      init.push(i)
+    }
+    let src = @delta.rx_list(rt, init)
+    let prefix = @delta.rx_list(rt, [-2, -1])
+    let mapped = @delta.map_with_index(src, fn(x, idx, _ctx) {
+      x * 100 + idx.get()
+    })
+    let filtered = @delta.filter(src, fn(x) { x % 2 == 0 })
+    let sliced = @delta.slice(src, start=5, end=25)
+    let concated = @delta.concat(prefix, [src])
+    let sorted_view = @delta.to_sorted(src, fn(a, b) { a - b })
+    let found_idx = @delta.find_index(src, fn(x) { x == 17 })
+    let grouped = @delta.group_by(src, fn(x) { x % 4 })
+    let indexed = @delta.index_by(src, fn(x) { x })
+    let kv_src = @delta.map(src, skip_item_effect=true, fn(x) { (x, x * 2) })
+    let mapped_kv = @delta.to_map(kv_src)
+    let sel_val : @delta.Atom[Int32?] = @delta.atom(rt, Some(17))
+    let sel_view = @delta.create_single_selection(src, sel_val, auto_reset=true)
+    let sel_idx : @delta.Atom[Int32?] = @delta.atom(rt, Some(3))
+    let idx_sel_view = @delta.create_single_index_key_selection(
+      src,
+      sel_idx,
+      auto_reset=true,
+    )
+
+    let verify_all = () => {
+      let arr = src.peek_array()
+      assert_eq(arr.length(), 40)
+      // mapped_with_index
+      let m_arr = mapped.peek_array()
+      for i = 0; i < 40; i = i + 1 {
+        assert_eq(m_arr[i], arr[i] * 100 + i)
+      }
+      // filter
+      let exp_f : Array[Int32] = []
+      for i = 0; i < 40; i = i + 1 {
+        if arr[i] % 2 == 0 {
+          exp_f.push(arr[i])
+        }
+      }
+      assert_eq(filtered.peek_array(), exp_f)
+      // slice [5, 25)
+      let exp_sl : Array[Int32] = []
+      for i = 5; i < 25; i = i + 1 {
+        exp_sl.push(arr[i])
+      }
+      assert_eq(sliced.peek_array(), exp_sl)
+      // concat
+      let c_arr = concated.peek_array()
+      assert_eq(c_arr.length(), 42)
+      assert_eq(c_arr[0], -2)
+      assert_eq(c_arr[1], -1)
+      for i = 0; i < 40; i = i + 1 {
+        assert_eq(c_arr[i + 2], arr[i])
+      }
+      // to_sorted
+      let s_arr = sorted_view.peek_array()
+      for i = 0; i < 40; i = i + 1 {
+        assert_eq(s_arr[i], i)
+      }
+      // find_index(17)
+      let mut exp_17 : Int32 = -1
+      for i = 0; i < 40; i = i + 1 {
+        if arr[i] == 17 {
+          exp_17 = i
+          break
+        }
+      }
+      assert_eq(found_idx.peek(), exp_17)
+      // group_by bucket ordering matches source order
+      for r = 0; r < 4; r = r + 1 {
+        let exp_b : Array[Int32] = []
+        for i = 0; i < 40; i = i + 1 {
+          if arr[i] % 4 == r {
+            exp_b.push(arr[i])
+          }
+        }
+        assert_eq(grouped.peek_get(r).unwrap().peek_array(), exp_b)
+      }
+      // index_by & to_map
+      assert_eq(indexed.peek_size(), 40)
+      assert_eq(mapped_kv.peek_size(), 40)
+      assert_eq(indexed.peek_get(17), Some(17))
+      assert_eq(mapped_kv.peek_get(17), Some(34))
+      // value selection & index-key selection
+      for i = 0; i < 40; i = i + 1 {
+        let (v, f) = sel_view.peek_at(i).unwrap()
+        assert_eq(v, arr[i])
+        assert_eq(f.peek(), v == 17)
+        let (iv, iflag) = idx_sel_view.peek_at(i).unwrap()
+        assert_eq(iv, arr[i])
+        assert_eq(iflag.peek(), i == 3)
+      }
+    }
+
+    verify_all()
+    // 1. Reposition single: head->tail, tail->head, in-window, crossing window
+    src.reposition(0, 39)
+    verify_all()
+    src.reposition(39, 0)
+    verify_all()
+    src.reposition(8, 18)
+    verify_all()
+    src.reposition(18, 8)
+    verify_all()
+    // 2. Reposition block: limit < dist, limit > dist, dist == 1
+    src.reposition(2, 20, limit=5)
+    verify_all()
+    src.reposition(20, 2, limit=5)
+    verify_all()
+    src.reposition(10, 13, limit=7)
+    verify_all()
+    src.reposition(13, 10, limit=7)
+    verify_all()
+    src.reposition(6, 7, limit=6)
+    verify_all()
+    src.reposition(7, 6, limit=6)
+    verify_all()
+    // 3. Swap single & block (in-window & crossing window)
+    src.swap(1, 38)
+    verify_all()
+    src.swap(38, 1)
+    verify_all()
+    src.swap(6, 15, limit=4)
+    verify_all()
+    src.swap(15, 6, limit=4)
+    verify_all()
+    // 4. sort_self: descending (strict), ascending (strict), pseudo-random
+    src.sort_self(fn(a, b) { b - a })
+    verify_all()
+    src.sort_self(fn(a, b) { a - b })
+    verify_all()
+    src.sort_self(fn(a, b) { (a ^ 21) - (b ^ 21) })
+    verify_all()
+    // 5. Explicit reorder (4-cycle)
+    src.reorder([(0, 10), (10, 20), (20, 30), (30, 0)])
+    verify_all()
+    // 6. Prefix reorder (offset == 0 in concat!)
+    prefix.swap(0, 1)
+    assert_eq(concated.peek_at(0), Some(-1))
+    assert_eq(concated.peek_at(1), Some(-2))
+    prefix.sort_self(fn(a, b) { a - b })
+    assert_eq(concated.peek_at(0), Some(-2))
+    assert_eq(concated.peek_at(1), Some(-1))
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

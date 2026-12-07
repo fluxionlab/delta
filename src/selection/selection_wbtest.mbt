@@ -9,9 +9,11 @@ test "wb: splice_array and apply_reorder helpers" {
   assert_eq(arr, [1, 20, 40, 41, 42, 5, 6])
   splice_array(arr, 0, 0, [])
   assert_eq(arr, [1, 20, 40, 41, 42, 5, 6])
-  apply_reorder(arr, [(0, 6), (6, 0), (1, 2), (2, 1)])
+  @patch.ReorderInfo::from_moves(Reorder, [(0, 6), (6, 0), (1, 2), (2, 1)]).apply_to_array(
+    arr,
+  )
   assert_eq(arr, [6, 40, 20, 41, 42, 5, 1])
-  apply_reorder(arr, [])
+  @patch.ReorderInfo::from_moves(Reorder, []).apply_to_array(arr)
   assert_eq(arr, [6, 40, 20, 41, 42, 5, 1])
 }
 

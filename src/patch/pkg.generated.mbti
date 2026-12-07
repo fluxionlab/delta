@@ -97,19 +97,32 @@ pub fn[T, P] PatchableComputed::runtime(Self[T, P]) -> @core.Runtime
 pub fn[T, P] PatchableComputed::scope(Self[T, P]) -> @core.OwnerScope
 pub fn[T, P] PatchableComputed::signal_id(Self[T, P]) -> @core.SignalId
 
-#derive(Eq, @debug.Debug)
 pub struct ReorderInfo {
   kind : ReorderKind
-  moves : Array[(Int32, Int32)]
   affected_range : (Int32, Int32)?
   moved_count : Int32
-  old_to_new : Map[Int32, Int32]
   start : Int32?
   new_start : Int32?
   limit : Int32?
+  // private fields
 }
+pub fn[T] ReorderInfo::apply_to_array(Self, Array[T]) -> Unit
+pub fn ReorderInfo::for_each_move(Self, (Int32, Int32) -> Unit) -> Unit
+pub fn ReorderInfo::for_each_moved_dest(Self, (Int32) -> Unit) -> Unit
 pub fn ReorderInfo::from_moves(ReorderKind, Array[(Int32, Int32)], start? : Int32, new_start? : Int32, limit? : Int32) -> Self
+pub fn ReorderInfo::from_moves_owned(ReorderKind, Array[(Int32, Int32)], start? : Int32, new_start? : Int32, limit? : Int32) -> Self
+pub fn ReorderInfo::from_permutation(ReorderKind, FixedArray[Int32]) -> Self
+pub fn ReorderInfo::from_permutation_owned(ReorderKind, FixedArray[Int32]) -> Self
+pub fn ReorderInfo::from_reposition(Int32, Int32, Int32) -> Self
+pub fn ReorderInfo::from_swap(Int32, Int32, Int32) -> Self
+pub fn ReorderInfo::is_canonical_reposition(Self) -> Bool
+pub fn ReorderInfo::is_canonical_swap(Self) -> Bool
+pub fn ReorderInfo::is_permutation(Self) -> Bool
+pub fn ReorderInfo::moves(Self) -> Array[(Int32, Int32)]
 pub fn ReorderInfo::new_index_of(Self, Int32) -> Int32?
+pub fn ReorderInfo::permutation_length(Self) -> Int32
+pub impl Eq for ReorderInfo
+pub impl @debug.Debug for ReorderInfo
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ReorderKind {

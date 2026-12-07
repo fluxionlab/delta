@@ -312,16 +312,7 @@ pub fn[T] slice(
             }
           }
           @patch.ListPatch::Reorder(info) => {
-            let moves = info.moves
-            let moved_vals : Array[T] = Array(capacity=moves.length())
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, _) = moves[i]
-              moved_vals.push(mirror[old_idx])
-            }
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (_, new_idx) = moves[i]
-              mirror[new_idx] = moved_vals[i]
-            }
+            info.apply_to_array(mirror)
             let s = win_start.val
             let e = win_end.val
             if s >= e {
@@ -333,35 +324,35 @@ pub fn[T] slice(
                 if max_idx < s || min_idx >= e {
                   continue
                 }
-                let mut touches_win = false
-                let mut crosses_boundary = false
-                for i = 0; i < moves.length(); i = i + 1 {
-                  let (old_idx, new_idx) = moves[i]
-                  if old_idx != new_idx {
-                    let old_in = old_idx >= s && old_idx < e
-                    let new_in = new_idx >= s && new_idx < e
-                    if old_in || new_in {
-                      touches_win = true
-                      if old_in != new_in {
-                        crosses_boundary = true
-                        break
+                if min_idx >= s && max_idx < e {
+                  if info.is_canonical_reposition() {
+                    match (info.start, info.new_start, info.limit) {
+                      (Some(st), Some(nst), Some(lim)) =>
+                        writer.reorder_with_info(
+                          @patch.ReorderInfo::from_reposition(
+                            st - s,
+                            nst - s,
+                            lim,
+                          ),
+                        )
+                      _ => ()
+                    }
+                  } else if info.is_canonical_swap() {
+                    match (info.start, info.new_start, info.limit) {
+                      (Some(st), Some(nst), Some(lim)) =>
+                        writer.reorder_with_info(
+                          @patch.ReorderInfo::from_swap(st - s, nst - s, lim),
+                        )
+                      _ => ()
+                    }
+                  } else {
+                    let shifted_moves : Array[(Int32, Int32)] = []
+                    info.for_each_move(fn(old_idx, new_idx) {
+                      if old_idx != new_idx && old_idx >= s && old_idx < e {
+                        shifted_moves.push((old_idx - s, new_idx - s))
                       }
-                    }
-                  }
-                }
-                if !touches_win {
-                  continue
-                }
-                if !crosses_boundary {
-                  let shifted_moves : Array[(Int32, Int32)] = []
-                  for i = 0; i < moves.length(); i = i + 1 {
-                    let (old_idx, new_idx) = moves[i]
-                    if old_idx != new_idx && old_idx >= s && old_idx < e {
-                      shifted_moves.push((old_idx - s, new_idx - s))
-                    }
-                  }
-                  if !shifted_moves.is_empty() {
-                    if min_idx >= s && max_idx < e {
+                    })
+                    if !shifted_moves.is_empty() {
                       let shifted_start = match info.start {
                         Some(v) => Some(v - s)
                         None => None
@@ -370,7 +361,7 @@ pub fn[T] slice(
                         Some(v) => Some(v - s)
                         None => None
                       }
-                      let shifted_info = @patch.ReorderInfo::from_moves(
+                      let shifted_info = @patch.ReorderInfo::from_moves_owned(
                         info.kind,
                         shifted_moves,
                         start?=shifted_start,
@@ -378,18 +369,47 @@ pub fn[T] slice(
                         limit?=info.limit,
                       )
                       writer.reorder_with_info(shifted_info)
-                    } else {
-                      writer.reorder(shifted_moves)
                     }
                   }
                 } else {
-                  for i = 0; i < moves.length(); i = i + 1 {
-                    let (old_idx, new_idx) = moves[i]
-                    if old_idx != new_idx && new_idx >= s && new_idx < e {
-                      if !writer.is_alive() {
-                        return @patch.PatchApplyResult::Applied
+                  let mut touches_win = false
+                  let mut crosses_boundary = false
+                  info.for_each_move(fn(old_idx, new_idx) {
+                    if old_idx != new_idx {
+                      let old_in = old_idx >= s && old_idx < e
+                      let new_in = new_idx >= s && new_idx < e
+                      if old_in || new_in {
+                        touches_win = true
+                        if old_in != new_in {
+                          crosses_boundary = true
+                        }
                       }
-                      writer.set(new_idx - s, mirror[new_idx])
+                    }
+                  })
+                  if !touches_win {
+                    continue
+                  }
+                  if !crosses_boundary {
+                    let shifted_moves : Array[(Int32, Int32)] = []
+                    info.for_each_move(fn(old_idx, new_idx) {
+                      if old_idx != new_idx && old_idx >= s && old_idx < e {
+                        shifted_moves.push((old_idx - s, new_idx - s))
+                      }
+                    })
+                    if !shifted_moves.is_empty() {
+                      writer.reorder(shifted_moves)
+                    }
+                  } else {
+                    info.for_each_move(fn(old_idx, new_idx) {
+                      if old_idx != new_idx &&
+                        new_idx >= s &&
+                        new_idx < e &&
+                        writer.is_alive() {
+                        writer.set(new_idx - s, mirror[new_idx])
+                      }
+                    })
+                    if !writer.is_alive() {
+                      return @patch.PatchApplyResult::Applied
                     }
                   }
                 }

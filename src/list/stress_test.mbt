@@ -390,16 +390,7 @@ fn build_per_item_derived(
             writer.clear()
           }
           Reorder(info) => {
-            let moves = info.moves
-            let snap : Array[@core.OwnerScope] = Array(capacity=moves.length())
-            for k = 0; k < moves.length(); k = k + 1 {
-              let (old_i, _) = moves[k]
-              snap.push(item_scopes[old_i])
-            }
-            for k = 0; k < moves.length(); k = k + 1 {
-              let (_, new_i) = moves[k]
-              item_scopes[new_i] = snap[k]
-            }
+            info.apply_to_array(item_scopes)
             writer.reorder_with_info(info)
           }
           ReplaceAll(old_items=_, new_items=_) =>

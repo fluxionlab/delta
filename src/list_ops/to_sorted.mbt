@@ -474,27 +474,18 @@ pub fn[T] to_sorted(
             }
           }
           @patch.ListPatch::Reorder(info) => {
-            let moves = info.moves
-            let moved_entries : Array[SortEntry[T]] = Array(
-              capacity=moves.length(),
-            )
             let moved_sorted_pos : Array[Int32] = []
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let entry = by_source[old_idx]
-              moved_entries.push(entry)
+            info.for_each_move(fn(old_idx, new_idx) {
               if old_idx != new_idx {
-                moved_sorted_pos.push(sorted_blocks.locate_entry(entry))
+                moved_sorted_pos.push(
+                  sorted_blocks.locate_entry(by_source[old_idx]),
+                )
               }
-            }
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let entry = moved_entries[i]
-              by_source[new_idx] = entry
-              if old_idx != new_idx {
-                entry.src_idx = new_idx
-              }
-            }
+            })
+            info.apply_to_array(by_source)
+            info.for_each_moved_dest(fn(new_idx) {
+              by_source[new_idx].src_idx = new_idx
+            })
             if !moved_sorted_pos.is_empty() {
               let flat = sorted_blocks.to_flat()
               let len = flat.length()

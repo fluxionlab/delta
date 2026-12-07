@@ -18,13 +18,17 @@ test "wb: splice_array covers empty, append, grow, shrink, replace, and clear" {
 ///|
 test "wb: apply_reorder handles empty, swap, rotation, and full reversal" {
   let arr : Array[String] = ["a", "b", "c", "d"]
-  apply_reorder(arr, [])
+  @patch.ReorderInfo::from_moves(Reorder, []).apply_to_array(arr)
   assert_eq(arr, ["a", "b", "c", "d"])
-  apply_reorder(arr, [(0, 3), (3, 0)])
+  @patch.ReorderInfo::from_swap(0, 3, 1).apply_to_array(arr)
   assert_eq(arr, ["d", "b", "c", "a"])
-  apply_reorder(arr, [(0, 1), (1, 2), (2, 3), (3, 0)])
+  @patch.ReorderInfo::from_moves(Reorder, [(0, 1), (1, 2), (2, 3), (3, 0)]).apply_to_array(
+    arr,
+  )
   assert_eq(arr, ["a", "d", "b", "c"])
-  apply_reorder(arr, [(0, 3), (1, 2), (2, 1), (3, 0)])
+  @patch.ReorderInfo::from_moves(Reorder, [(0, 3), (1, 2), (2, 1), (3, 0)]).apply_to_array(
+    arr,
+  )
   assert_eq(arr, ["c", "b", "d", "a"])
 }
 

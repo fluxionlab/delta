@@ -96,8 +96,7 @@ pub fn[T, K : Hash + Eq] index_by_with_eq(
               writer.set(new_key, new_value)
             }
           }
-          @patch.ListPatch::Reorder(info) =>
-            apply_reorder(slot_keys, info.moves)
+          @patch.ListPatch::Reorder(info) => info.apply_to_array(slot_keys)
           @patch.ListPatch::Clear(deleted=_) => {
             slot_keys.clear()
             writer.clear()

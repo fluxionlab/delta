@@ -15,7 +15,7 @@ test "ADT: ReorderKind and ReorderInfo boundaries and defensive copy" {
   // Empty moves
   let empty = @patch.ReorderInfo::from_moves(Reorder, [])
   assert_eq(empty.kind, @patch.ReorderKind::Reorder)
-  assert_eq(empty.moves, [])
+  assert_eq(empty.moves(), [])
   assert_eq(empty.affected_range, None)
   assert_eq(empty.moved_count, 0)
   assert_eq(empty.new_index_of(0), None)
@@ -42,7 +42,7 @@ test "ADT: ReorderKind and ReorderInfo boundaries and defensive copy" {
     limit=2,
   )
   input_moves.push((9, 9))
-  assert_eq(swap_info.moves.length(), 4)
+  assert_eq(swap_info.moves().length(), 4)
   assert_eq(swap_info.kind, @patch.ReorderKind::Swap)
   assert_eq(swap_info.affected_range, Some((1, 4)))
   assert_eq(swap_info.moved_count, 4)
@@ -1767,4 +1767,246 @@ test "panic track_channel across different runtimes aborts" {
       apply_patch=fn(_ctx, cur, _patches) { Applied(cur) },
     ),
   )
+}
+
+///|
+test "ReorderInfo: canonical reposition/swap/permutation parity, Eq, Debug, lazy new_index_of, and apply_to_array" {
+  // 1. Reposition forward (limit == 1, limit < dist, limit > dist, dist == 1)
+  let repo_cases : Array[(Int32, Int32, Int32)] = [
+    (0, 9, 1),
+    (9, 0, 1),
+    (1, 5, 2),
+    (5, 1, 2),
+    (1, 3, 5),
+    (3, 1, 5),
+    (0, 1, 4),
+    (1, 0, 4),
+  ]
+  for c = 0; c < repo_cases.length(); c = c + 1 {
+    let (start, new_start, limit) = repo_cases[c]
+    let fast = @patch.ReorderInfo::from_reposition(start, new_start, limit)
+    assert_true(fast.is_canonical_reposition())
+    assert_false(fast.is_canonical_swap())
+    assert_false(fast.is_permutation())
+    // Build oracle moves explicitly
+    let oracle_moves : Array[(Int32, Int32)] = []
+    for i = 0; i < limit; i = i + 1 {
+      oracle_moves.push((start + i, new_start + i))
+    }
+    if new_start < start {
+      for i = new_start; i < start; i = i + 1 {
+        oracle_moves.push((i, i + limit))
+      }
+    } else {
+      for i = start + limit; i < new_start + limit; i = i + 1 {
+        oracle_moves.push((i, i - limit))
+      }
+    }
+    let explicit = @patch.ReorderInfo::from_moves(
+      Reposition,
+      oracle_moves,
+      start~,
+      new_start~,
+      limit~,
+    )
+    // Eq and Debug before materializing fast.moves()
+    assert_eq(fast, explicit)
+    assert_eq(explicit, fast)
+    assert_eq(fast.affected_range, explicit.affected_range)
+    assert_eq(fast.moved_count, explicit.moved_count)
+    // new_index_of parity for every index in [-1, 11]
+    for idx = -1; idx <= 11; idx = idx + 1 {
+      assert_eq(fast.new_index_of(idx), explicit.new_index_of(idx))
+    }
+    // for_each_move and for_each_moved_dest parity
+    let iterated : Array[(Int32, Int32)] = []
+    fast.for_each_move(fn(o, n) { iterated.push((o, n)) })
+    assert_eq(iterated, oracle_moves)
+    let dests : Array[Int32] = []
+    fast.for_each_moved_dest(fn(d) { dests.push(d) })
+    assert_eq(dests.length(), fast.moved_count)
+    // apply_to_array parity against explicit moves
+    let a1 : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let a2 : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    fast.apply_to_array(a1)
+    explicit.apply_to_array(a2)
+    assert_eq(a1, a2)
+    // Debug and Eq remain consistent after materializing moves()
+    assert_eq(fast.moves(), oracle_moves)
+    assert_eq(
+      Debug::to_repr(fast).to_string(),
+      Debug::to_repr(explicit).to_string(),
+    )
+    assert_eq(fast, explicit)
+  }
+
+  // No-op reposition (start == new_start, limit == 0)
+  let noop_r1 = @patch.ReorderInfo::from_reposition(2, 2, 1)
+  assert_eq(noop_r1.moved_count, 0)
+  assert_eq(noop_r1.affected_range, None)
+  assert_eq(noop_r1.moves(), [])
+  assert_eq(noop_r1.new_index_of(2), None)
+  let noop_r2 = @patch.ReorderInfo::from_reposition(0, 3, 0)
+  assert_eq(noop_r2.moved_count, 0)
+  assert_eq(noop_r2.affected_range, None)
+  assert_eq(noop_r2.moves(), [])
+
+  // 2. Swap forward, backward, adjacent, and multi-item block
+  let swap_cases : Array[(Int32, Int32, Int32)] = [
+    (0, 9, 1),
+    (9, 0, 1),
+    (1, 3, 2),
+    (3, 1, 2),
+    (2, 6, 3),
+    (6, 2, 3),
+  ]
+  for c = 0; c < swap_cases.length(); c = c + 1 {
+    let (start, new_start, limit) = swap_cases[c]
+    let fast = @patch.ReorderInfo::from_swap(start, new_start, limit)
+    assert_true(fast.is_canonical_swap())
+    assert_false(fast.is_canonical_reposition())
+    let oracle_moves : Array[(Int32, Int32)] = []
+    for i = 0; i < limit; i = i + 1 {
+      oracle_moves.push((start + i, new_start + i))
+      oracle_moves.push((new_start + i, start + i))
+    }
+    let explicit = @patch.ReorderInfo::from_moves(
+      Swap,
+      oracle_moves,
+      start~,
+      new_start~,
+      limit~,
+    )
+    assert_eq(fast, explicit)
+    assert_eq(fast.affected_range, explicit.affected_range)
+    assert_eq(fast.moved_count, explicit.moved_count)
+    for idx = -1; idx <= 11; idx = idx + 1 {
+      assert_eq(fast.new_index_of(idx), explicit.new_index_of(idx))
+    }
+    let a1 : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let a2 : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    fast.apply_to_array(a1)
+    explicit.apply_to_array(a2)
+    assert_eq(a1, a2)
+    assert_eq(fast.moves(), oracle_moves)
+    assert_eq(
+      Debug::to_repr(fast).to_string(),
+      Debug::to_repr(explicit).to_string(),
+    )
+  }
+
+  // 3. Permutation: empty, identity, 2-cycle, multi-cycle + defensive copy + perm preservation after apply_to_array
+  let empty_p = @patch.ReorderInfo::from_permutation(Sort, [])
+  assert_true(empty_p.is_permutation())
+  assert_eq(empty_p.permutation_length(), 0)
+  assert_eq(empty_p.moved_count, 0)
+  assert_eq(empty_p.affected_range, None)
+  assert_eq(empty_p.new_index_of(0), None)
+  assert_eq(empty_p.moves(), [])
+
+  let ident_p = @patch.ReorderInfo::from_permutation(Sort, [0, 1, 2])
+  let ident_m = @patch.ReorderInfo::from_moves(Sort, [(0, 0), (1, 1), (2, 2)])
+  assert_eq(ident_p, ident_m)
+  assert_eq(ident_p.moved_count, 0)
+  assert_eq(ident_p.affected_range, None)
+  assert_eq(ident_p.new_index_of(1), Some(1))
+  assert_eq(ident_p.new_index_of(3), None)
+
+  let raw_perm : FixedArray[Int32] = [0, 4, 2, 5, 1, 3, 6]
+  let p_info = @patch.ReorderInfo::from_permutation(Sort, raw_perm)
+  raw_perm[0] = 99 // defensive copy check
+  assert_eq(p_info.affected_range, Some((1, 5)))
+  assert_eq(p_info.moved_count, 4)
+  // Apply to two independent arrays to verify sign-bit restore leaves perm intact
+  let b1 : Array[Int32] = [10, 20, 30, 40, 50, 60, 70]
+  let b2 : Array[Int32] = [10, 20, 30, 40, 50, 60, 70]
+  p_info.apply_to_array(b1)
+  p_info.apply_to_array(b2)
+  assert_eq(b1, [10, 50, 30, 60, 20, 40, 70])
+  assert_eq(b2, b1)
+  assert_eq(p_info.new_index_of(0), Some(0))
+  assert_eq(p_info.new_index_of(4), Some(1))
+  assert_eq(p_info.new_index_of(1), Some(4))
+  assert_eq(p_info.new_index_of(5), Some(3))
+  assert_eq(p_info.new_index_of(3), Some(5))
+  assert_eq(p_info.new_index_of(7), None)
+  let p_explicit = @patch.ReorderInfo::from_moves(Sort, [
+    (0, 0),
+    (4, 1),
+    (2, 2),
+    (5, 3),
+    (1, 4),
+    (3, 5),
+    (6, 6),
+  ])
+  assert_eq(p_info, p_explicit)
+  assert_eq(
+    Debug::to_repr(p_info).to_string(),
+    Debug::to_repr(p_explicit).to_string(),
+  )
+
+  // 4. Explicit moves lazy lookup: dense (>8 compact), sparse (>8 large gap -> Map fallback),
+  //    duplicate old_index (last-write-wins), and negative index fallback.
+  let dense_moves : Array[(Int32, Int32)] = []
+  for i = 0; i < 20; i = i + 1 {
+    dense_moves.push((i + 5, (i + 1) % 20 + 5))
+  }
+  let dense_info = @patch.ReorderInfo::from_moves_owned(Reorder, dense_moves)
+  assert_eq(dense_info.new_index_of(4), None)
+  assert_eq(dense_info.new_index_of(5), Some(6))
+  assert_eq(dense_info.new_index_of(24), Some(5))
+  assert_eq(dense_info.new_index_of(25), None)
+  // Second query hits cached dense table
+  assert_eq(dense_info.new_index_of(-2147483648), None)
+  assert_eq(dense_info.new_index_of(10), Some(11))
+
+  let sparse_moves : Array[(Int32, Int32)] = [
+    (0, 100000),
+    (100000, 0),
+    (1, 2),
+    (2, 3),
+    (3, 4),
+    (4, 5),
+    (5, 6),
+    (6, 7),
+    (7, 1),
+  ]
+  let sparse_info = @patch.ReorderInfo::from_moves_owned(Reorder, sparse_moves)
+  assert_eq(sparse_info.new_index_of(0), Some(100000))
+  assert_eq(sparse_info.new_index_of(100000), Some(0))
+  assert_eq(sparse_info.new_index_of(500), None)
+
+  // Duplicate old_idx in explicit moves obeys last-write-wins (small & large)
+  let dup_small = @patch.ReorderInfo::from_moves(Reorder, [(0, 1), (0, 2)])
+  assert_eq(dup_small.new_index_of(0), Some(2))
+}
+
+///|
+test "panic ReorderInfo::from_reposition negative start aborts" {
+  ignore(@patch.ReorderInfo::from_reposition(-1, 2, 1))
+}
+
+///|
+test "panic ReorderInfo::from_reposition overflow aborts" {
+  ignore(@patch.ReorderInfo::from_reposition(0, 2147483647, 1))
+}
+
+///|
+test "panic ReorderInfo::from_swap overlap aborts" {
+  ignore(@patch.ReorderInfo::from_swap(1, 2, 2))
+}
+
+///|
+test "panic ReorderInfo::from_permutation negative index aborts" {
+  ignore(@patch.ReorderInfo::from_permutation(Sort, [-1, 0, 1]))
+}
+
+///|
+test "panic ReorderInfo::from_permutation duplicate index aborts" {
+  ignore(@patch.ReorderInfo::from_permutation(Sort, [1, 1, 0]))
+}
+
+///|
+test "panic ReorderInfo::from_permutation out of range index aborts" {
+  ignore(@patch.ReorderInfo::from_permutation(Sort, [0, 3, 1]))
 }

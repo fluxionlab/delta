@@ -44,22 +44,3 @@ fn[T] splice_array(
     }
   }
 }
-
-///|
-/// Applies a permutation described by `(old_index, new_index)` move pairs to
-/// `arr` in place.
-fn[T] apply_reorder(arr : Array[T], moves : Array[(Int32, Int32)]) -> Unit {
-  let mlen = moves.length()
-  if mlen == 0 {
-    return
-  }
-  let snapshot : Array[T] = Array(capacity=mlen)
-  for i = 0; i < mlen; i = i + 1 {
-    let (old_idx, _) = moves[i]
-    snapshot.push(arr[old_idx])
-  }
-  for i = 0; i < mlen; i = i + 1 {
-    let (_, new_idx) = moves[i]
-    arr[new_idx] = snapshot[i]
-  }
-}

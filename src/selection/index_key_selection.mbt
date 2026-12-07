@@ -217,12 +217,11 @@ pub fn[T] create_index_key_selection(
                 writer.set(index, (new_value, ind))
               }
               @patch.ListPatch::Reorder(info) => {
-                apply_reorder(indicators, info.moves)
+                info.apply_to_array(indicators)
                 writer.reorder_with_info(info)
-                for i = 0; i < info.moves.length(); i = i + 1 {
-                  let (_, new_idx) = info.moves[i]
+                info.for_each_moved_dest(fn(new_idx) {
                   indicators[new_idx].set(is_applied_selected(new_idx))
-                }
+                })
               }
               @patch.ListPatch::Clear(deleted=_) => {
                 for i = 0; i < indicators.length(); i = i + 1 {

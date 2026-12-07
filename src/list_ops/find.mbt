@@ -246,16 +246,7 @@ fn[T, R] find_engine(
                     if info.moved_count == 0 {
                       continue
                     }
-                    let moves = info.moves
-                    let moved_items : Array[T] = Array(capacity=moves.length())
-                    for i = 0; i < moves.length(); i = i + 1 {
-                      let (old_idx, _) = moves[i]
-                      moved_items.push(mirror[old_idx])
-                    }
-                    for i = 0; i < moves.length(); i = i + 1 {
-                      let (_, new_idx) = moves[i]
-                      mirror[new_idx] = moved_items[i]
-                    }
+                    info.apply_to_array(mirror)
                     let affects_slots = match info.affected_range {
                       Some((min_idx, _)) => min_idx < slots.length()
                       None => false
@@ -263,12 +254,9 @@ fn[T, R] find_engine(
                     if affects_slots {
                       prefix_touched = true
                       let old_slots_len = slots.length()
-                      let moved_slots : Array[CandSlot[T]?] = Array(
-                        capacity=moves.length(),
-                      )
+                      let moved_slots : Array[CandSlot[T]?] = []
                       let mut max_dest_with_some : Int32 = -1
-                      for i = 0; i < moves.length(); i = i + 1 {
-                        let (old_idx, new_idx) = moves[i]
+                      info.for_each_move(fn(old_idx, new_idx) {
                         if old_idx < old_slots_len {
                           let s = slots[old_idx]
                           moved_slots.push(s)
@@ -278,16 +266,17 @@ fn[T, R] find_engine(
                         } else {
                           moved_slots.push(None)
                         }
-                      }
+                      })
                       while slots.length() <= max_dest_with_some {
                         slots.push(None)
                       }
-                      for i = 0; i < moves.length(); i = i + 1 {
-                        let (_, new_idx) = moves[i]
+                      let mut k = 0
+                      info.for_each_move(fn(_old_idx, new_idx) {
                         if new_idx < slots.length() {
-                          slots[new_idx] = moved_slots[i]
+                          slots[new_idx] = moved_slots[k]
                         }
-                      }
+                        k += 1
+                      })
                     }
                   }
                   @patch.ListPatch::Clear(deleted=_) => {

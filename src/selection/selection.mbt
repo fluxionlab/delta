@@ -74,25 +74,6 @@ fn[T] splice_array(
 }
 
 ///|
-/// Package-private permutation helper applying `(old_index, new_index)` move
-/// pairs to `arr` in place.
-fn[T] apply_reorder(arr : Array[T], moves : Array[(Int32, Int32)]) -> Unit {
-  let mlen = moves.length()
-  if mlen == 0 {
-    return
-  }
-  let snapshot : Array[T] = Array(capacity=mlen)
-  for i = 0; i < mlen; i = i + 1 {
-    let (old_idx, _) = moves[i]
-    snapshot.push(arr[old_idx])
-  }
-  for i = 0; i < mlen; i = i + 1 {
-    let (_, new_idx) = moves[i]
-    arr[new_idx] = snapshot[i]
-  }
-}
-
-///|
 fn[T] validate_selection_source(
   rt : @core.Runtime,
   selected : SelectionSource[T],
@@ -559,7 +540,7 @@ pub fn[T : Hash + Eq] create_selection(
                 spec.auto_reset_deleted_item(old_value)
               }
               @patch.ListPatch::Reorder(info) => {
-                apply_reorder(spec.slot_indicators, info.moves)
+                info.apply_to_array(spec.slot_indicators)
                 writer.reorder_with_info(info)
               }
               @patch.ListPatch::Clear(deleted~) => {
@@ -748,7 +729,7 @@ pub fn[T : Hash + Eq] create_selections(
               }
               @patch.ListPatch::Reorder(info) => {
                 for k = 0; k < spec_count; k = k + 1 {
-                  apply_reorder(states[k].slot_indicators, info.moves)
+                  info.apply_to_array(states[k].slot_indicators)
                 }
                 writer.reorder_with_info(info)
               }

@@ -69,30 +69,54 @@ pub fn[T] concat_all(
             if info.moved_count == 0 {
               continue
             }
-            let moves = info.moves
-            let shifted_moves : Array[(Int32, Int32)] = Array(
-              capacity=moves.length(),
-            )
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              shifted_moves.push((offset + old_idx, offset + new_idx))
+            if offset == 0 {
+              writer.reorder_with_info(info)
+            } else if info.is_canonical_reposition() {
+              match (info.start, info.new_start, info.limit) {
+                (Some(st), Some(nst), Some(lim)) =>
+                  writer.reorder_with_info(
+                    @patch.ReorderInfo::from_reposition(
+                      offset + st,
+                      offset + nst,
+                      lim,
+                    ),
+                  )
+                _ => ()
+              }
+            } else if info.is_canonical_swap() {
+              match (info.start, info.new_start, info.limit) {
+                (Some(st), Some(nst), Some(lim)) =>
+                  writer.reorder_with_info(
+                    @patch.ReorderInfo::from_swap(
+                      offset + st,
+                      offset + nst,
+                      lim,
+                    ),
+                  )
+                _ => ()
+              }
+            } else {
+              let shifted_moves : Array[(Int32, Int32)] = []
+              info.for_each_move(fn(old_idx, new_idx) {
+                shifted_moves.push((offset + old_idx, offset + new_idx))
+              })
+              let shifted_start = match info.start {
+                Some(v) => Some(offset + v)
+                None => None
+              }
+              let shifted_new_start = match info.new_start {
+                Some(v) => Some(offset + v)
+                None => None
+              }
+              let shifted_info = @patch.ReorderInfo::from_moves_owned(
+                info.kind,
+                shifted_moves,
+                start?=shifted_start,
+                new_start?=shifted_new_start,
+                limit?=info.limit,
+              )
+              writer.reorder_with_info(shifted_info)
             }
-            let shifted_start = match info.start {
-              Some(v) => Some(offset + v)
-              None => None
-            }
-            let shifted_new_start = match info.new_start {
-              Some(v) => Some(offset + v)
-              None => None
-            }
-            let shifted_info = @patch.ReorderInfo::from_moves(
-              info.kind,
-              shifted_moves,
-              start?=shifted_start,
-              new_start?=shifted_new_start,
-              limit?=info.limit,
-            )
-            writer.reorder_with_info(shifted_info)
           }
           @patch.ListPatch::Clear(deleted=_) => {
             if src_len == 0 {
