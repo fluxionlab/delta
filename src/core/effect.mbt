@@ -84,8 +84,9 @@ pub fn once_with_options(
   f : (TrackContext) -> Bool,
 ) -> EffectHandle {
   let id = rt.alloc_effect(scheduler, None)
-  rt.effects[id.index].on_notify = Some(fn() { rt.run_tracked_effect(id, f) })
-  rt.run_effect_guarded(id, fn() { rt.run_tracked_effect(id, f) })
+  let run_cb = fn() { rt.run_tracked_effect(id, f) }
+  rt.effects[id.index].on_notify = Some(run_cb)
+  rt.run_effect_guarded(id, run_cb)
   { rt, id, }
 }
 
@@ -104,7 +105,7 @@ pub fn[T] on_change(
   handler : (T, T) -> Unit,
 ) -> EffectHandle {
   match atom.repr {
-    Mutable(atom_rt, sig_idx, sig_gen, cell) => {
+    Mutable(rt=atom_rt, idx=sig_idx, gen=sig_gen, val=initial, eq~) as m => {
       if !physical_equal(rt, atom_rt) {
         abort("Atom belongs to a different Runtime")
       }
@@ -112,16 +113,16 @@ pub fn[T] on_change(
       if !rt.is_signal_alive(sig_id) {
         return { rt, id: { index: -1, gen: 0, }, }
       }
-      let prev = Ref(cell.val)
+      let prev = Ref(initial)
       let id = rt.alloc_effect(
         None,
         Some(fn() {
           if !rt.is_signal_alive(sig_id) {
             return
           }
-          let next = cell.val
+          let next = m.val
           let old = prev.val
-          if (cell.eq)(old, next) {
+          if eq(old, next) {
             return
           }
           prev.val = next

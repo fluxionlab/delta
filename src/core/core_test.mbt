@@ -279,6 +279,60 @@ test "custom signal hooks lifecycle and diagnostics accounting" {
 }
 
 ///|
+test "atom update mid-callback mutation/disposal and large reverse-order batch ordering" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // 1. Atom::update where callback mutates the same atom -> final eq compares against updated value
+    let a = @core.Atom::new(rt, 1)
+    let seen : Array[(Int32, Int32)] = []
+    ignore(@core.on_change(rt, a, fn(old, next) { seen.push((old, next)) }))
+    a.update(fn(v) {
+      a.set(v + 5) // sets to 6 and notifies (1 -> 6)
+      6 // equal to current value 6 -> must short-circuit second notification!
+    })
+    assert_eq(a.peek(), 6)
+    assert_eq(seen, [(1, 6)])
+
+    // 2. Atom::update where callback disposes the atom -> must not write or notify
+    let b = @core.Atom::new(rt, 10)
+    let b_seen = Ref(0)
+    ignore(@core.on_change(rt, b, fn(_, _) { b_seen.val += 1 }))
+    b.update(fn(v) {
+      b.dispose()
+      v + 1
+    })
+    assert_eq(b.peek(), 10)
+    assert_eq(b_seen.val, 0)
+
+    // 3. Large reverse-order batch with 64 autorun effects preserves creation order
+    let atoms : Array[@core.Atom[Int32]] = []
+    let order : Array[Int32] = []
+    for k = 0; k < 64; k = k + 1 {
+      let atom = @core.Atom::new(rt, 0)
+      atoms.push(atom)
+      let idx = k
+      ignore(@core.autorun(rt, fn() { if atom.get() > 0 { order.push(idx) } }))
+    }
+    @core.batch(rt, fn() {
+      let mut k = 63
+      while k >= 0 {
+        atoms[k].set(1)
+        k -= 1
+      }
+    })
+    assert_eq(order.length(), 64)
+    for k = 0; k < 64; k = k + 1 {
+      assert_eq(order[k], k)
+    }
+  })
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
 test "panic with_scope rejects scope from another runtime" {
   let rt1 = @core.Runtime::new()
   let rt2 = @core.Runtime::new()

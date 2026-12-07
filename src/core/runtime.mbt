@@ -248,14 +248,16 @@ pub struct Runtime {
   priv scope_stack : Array[ScopeFrame]
   priv tracking_stack : Array[TrackingEntry]
   priv eval_stack : Array[SignalId]
-  priv pending_dirty_roots : Array[SignalId]
+  priv mut pending_dirty_roots : Array[Int32]
   priv active_ready_queue : Array[SignalId]
   priv active_scheduled_queue : Array[SignalId]
-  priv active_wave_effects : Array[EffectId]
-  priv wave_roots : Array[SignalId]
+  priv mut active_wave_effects : Array[Int32]
+  priv mut active_wave_effect_gens : Array[Int32]
+  priv mut wave_roots : Array[Int32]
   priv wave_computeds : Array[SignalId]
   priv mark_queue : Array[SignalId]
-  priv dirty_effects_buf : Array[EffectId]
+  priv mut dirty_effects_buf : Array[Int32]
+  priv mut dirty_effect_gens_buf : Array[Int32]
   priv fast_entry_pool : Array[TrackingEntry]
   priv scope_frame_pool : Array[ScopeFrame]
   priv chain_idx_buf : Array[Int32]
@@ -297,10 +299,12 @@ pub fn Runtime::new() -> Runtime {
     active_ready_queue: [],
     active_scheduled_queue: [],
     active_wave_effects: [],
+    active_wave_effect_gens: [],
     wave_roots: [],
     wave_computeds: [],
     mark_queue: [],
     dirty_effects_buf: [],
+    dirty_effect_gens_buf: [],
     fast_entry_pool: [],
     scope_frame_pool: [],
     chain_idx_buf: [],
@@ -731,13 +735,24 @@ fn[T] Runtime::with_isolated_context(
   self : Runtime,
   f : () -> T raise?,
 ) -> T raise? {
-  if self.tracking_stack.is_empty() && self.scope_stack.is_empty() {
-    return f()
+  let tlen = self.tracking_stack.length()
+  let need_track_iso = tlen > 0 && !(self.tracking_stack[tlen - 1] is Untracked)
+  let slen = self.scope_stack.length()
+  let need_scope_iso = slen > 0 && self.scope_stack[slen - 1].scope is Some(_)
+  if need_track_iso {
+    self.tracking_stack.push(Untracked)
   }
-  self.tracking_stack.push(Untracked)
-  defer ignore(self.tracking_stack.pop())
-  self.push_scope_frame(None)
-  defer self.pop_scope_frame()
+  if need_scope_iso {
+    self.push_scope_frame(None)
+  }
+  defer {
+    if need_scope_iso {
+      self.pop_scope_frame()
+    }
+    if need_track_iso {
+      ignore(self.tracking_stack.pop())
+    }
+  }
   f()
 }
 
@@ -945,27 +960,38 @@ fn Runtime::mark_subtree_disposing(self : Runtime, id : ScopeId) -> Unit {
     None => ()
   }
   match slot.owned_effects {
-    Some(oeffs) =>
+    Some(oeffs) => {
+      let effects = self.effects
+      let eff_len = effects.length()
       for i = 0; i < oeffs.length(); i = i + 1 {
         let eff_id = oeffs[i]
-        if self.is_effect_alive(eff_id) {
-          let eff_slot = self.effects[eff_id.index]
-          eff_slot.disposing = true
-          match eff_slot.eval_scope {
-            Some(esid) => self.mark_subtree_disposing(esid)
-            None => ()
+        let eidx = eff_id.index
+        if eidx >= 0 && eidx < eff_len {
+          let eff_slot = effects[eidx]
+          if eff_slot.alive && eff_slot.gen == eff_id.gen {
+            eff_slot.disposing = true
+            match eff_slot.eval_scope {
+              Some(esid) => self.mark_subtree_disposing(esid)
+              None => ()
+            }
           }
         }
       }
+    }
     None => ()
   }
   match slot.owned_signals {
-    Some(osigs) =>
+    Some(osigs) => {
+      let signals = self.signals
+      let sig_len = signals.length()
       for i = 0; i < osigs.length(); i = i + 1 {
         let sig_id = osigs[i]
-        if self.is_signal_alive(sig_id) {
-          let sig_slot = self.signals[sig_id.index]
-          if sig_slot.kind == KIND_COMPUTED {
+        let sidx = sig_id.index
+        if sidx >= 0 && sidx < sig_len {
+          let sig_slot = signals[sidx]
+          if sig_slot.alive &&
+            sig_slot.gen == sig_id.gen &&
+            sig_slot.kind == KIND_COMPUTED {
             sig_slot.disposing = true
             match sig_slot.eval_scope {
               Some(esid) => self.mark_subtree_disposing(esid)
@@ -974,6 +1000,7 @@ fn Runtime::mark_subtree_disposing(self : Runtime, id : ScopeId) -> Unit {
           }
         }
       }
+    }
     None => ()
   }
 }
@@ -1079,13 +1106,21 @@ pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
     self.dispose_empty_scope_slot(id, slot)
     return
   }
-  if self.tracking_stack.is_empty() && self.scope_stack.is_empty() {
-    self.dispose_scope_isolated(id)
-  } else {
+  let tlen = self.tracking_stack.length()
+  let need_track_iso = tlen > 0 && !(self.tracking_stack[tlen - 1] is Untracked)
+  let slen = self.scope_stack.length()
+  let need_scope_iso = slen > 0 && self.scope_stack[slen - 1].scope is Some(_)
+  if need_track_iso {
     self.tracking_stack.push(Untracked)
+  }
+  if need_scope_iso {
     self.push_scope_frame(None)
-    self.dispose_scope_isolated(id)
+  }
+  self.dispose_scope_isolated(id)
+  if need_scope_iso {
     self.pop_scope_frame()
+  }
+  if need_track_iso {
     ignore(self.tracking_stack.pop())
   }
 }
@@ -1185,13 +1220,18 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
   match slot.owned_signals {
     Some(osigs) =>
       if osigs.length() > 0 {
+        let signals = self.signals
+        let sig_len = signals.length()
         let mut has_computed = false
         for i = 0; i < osigs.length(); i = i + 1 {
           let sig_id = osigs[i]
-          if self.is_signal_alive(sig_id) &&
-            self.signals[sig_id.index].kind == KIND_COMPUTED {
-            has_computed = true
-            break
+          let sidx = sig_id.index
+          if sidx >= 0 && sidx < sig_len {
+            let s = signals[sidx]
+            if s.alive && s.gen == sig_id.gen && s.kind == KIND_COMPUTED {
+              has_computed = true
+              break
+            }
           }
         }
         if has_computed {
@@ -1199,9 +1239,12 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
           let mut sig_idx = osigs.length() - 1
           while sig_idx >= 0 {
             let sig_id = osigs[sig_idx]
-            if self.is_signal_alive(sig_id) &&
-              self.signals[sig_id.index].kind == KIND_COMPUTED {
-              owned_computeds.push(sig_id)
+            let sidx = sig_id.index
+            if sidx >= 0 && sidx < sig_len {
+              let s = signals[sidx]
+              if s.alive && s.gen == sig_id.gen && s.kind == KIND_COMPUTED {
+                owned_computeds.push(sig_id)
+              }
             }
             sig_idx -= 1
           }
@@ -1229,18 +1272,24 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
 
   // 5. Dispose remaining owned signals (Atom / Custom) in reverse order.
   match slot.owned_signals {
-    Some(osigs) =>
+    Some(osigs) => {
+      let signals = self.signals
       while osigs.length() > 0 {
         match osigs.pop() {
           Some(sig_id) => {
-            if self.is_signal_alive(sig_id) {
-              self.signals[sig_id.index].owner_pos = -1
+            let sidx = sig_id.index
+            if sidx >= 0 && sidx < signals.length() {
+              let s = signals[sidx]
+              if s.alive && s.gen == sig_id.gen {
+                s.owner_pos = -1
+                self.dispose_signal(sig_id)
+              }
             }
-            self.dispose_signal(sig_id)
           }
           None => break
         }
       }
+    }
     None => ()
   }
 
@@ -1252,45 +1301,26 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
 ///|
 fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
   let owner = self.active_owner_scope()
-  let id : SignalId = match self.free_signals.pop() {
-    Some(idx) => {
-      let slot = self.signals[idx]
-      slot.alive = true
-      slot.kind = kind
-      slot.owner = owner
-      slot.owner_pos = -1
-      slot.disposing = false
-      slot.subscribers.clear()
-      slot.sub_dep_pos.clear()
-      slot.comp_sub_count = 0
-      slot.deps.clear()
-      slot.dep_sub_pos.clear()
-      slot.eval_scope = None
-      slot.eval_fn = None
-      slot.scheduler = None
-      slot.state = STATE_CLEAN
-      slot.in_wave = false
-      slot.wave_done = false
-      slot.dirty_in_degree = 0
-      slot.wave_children.clear()
-      slot.wave_child_mark = 0
-      slot.dirty_queued = false
-      slot.dep_mark = 0
-      slot.in_eval_stack = 0
-      slot.scheduled = false
-      slot.scheduled_epoch = 0
-      slot.last_notify_seq = 0
-      slot.last_eval_seq = 0
-      slot.evaluating = false
-      slot.pending_rerun = false
-      { index: idx, gen: slot.gen, }
+  let mut idx : Int32 = 0
+  let slot = match self.free_signals.pop() {
+    Some(free_idx) => {
+      idx = free_idx
+      let s = self.signals[free_idx]
+      s.alive = true
+      s.kind = kind
+      s.owner = owner
+      s.owner_pos = -1
+      s.disposing = false
+      s.wave_child_mark = 0
+      s.dep_mark = 0
+      s.in_eval_stack = 0
+      s
     }
     None => {
-      let idx = self.signals.length()
-      let gen = 1
-      self.signals.push({
+      idx = self.signals.length()
+      let s : SignalSlot = {
         alive: true,
-        gen,
+        gen: 1,
         kind,
         owner,
         owner_pos: -1,
@@ -1318,10 +1348,12 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
         last_eval_seq: 0,
         evaluating: false,
         pending_rerun: false,
-      })
-      { index: idx, gen, }
+      }
+      self.signals.push(s)
+      s
     }
   }
+  let id : SignalId = { index: idx, gen: slot.gen, }
   if kind == KIND_ATOM {
     self.active_atoms += 1
     self.created_atoms += 1
@@ -1334,9 +1366,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
   }
   match owner {
     Some(scope_id) =>
-      self.signals[id.index].owner_pos = self.scopes[scope_id.index].push_owned_signal(
-        id,
-      )
+      slot.owner_pos = self.scopes[scope_id.index].push_owned_signal(id)
     None => ()
   }
   id
@@ -1459,20 +1489,26 @@ fn Runtime::unlink_eff_dep_at(
 /// computed evaluation scope, and updating `RetainedDiagnostics`. Safe no-op
 /// on stale or already-disposed handles.
 pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
-  if !self.is_signal_alive(id) {
+  let idx = id.index
+  if idx < 0 || idx >= self.signals.length() {
     return
   }
-  let slot = self.signals[id.index]
+  let slot = self.signals[idx]
+  if !slot.alive || slot.gen != id.gen {
+    return
+  }
   let old_kind = slot.kind
   let old_eval_scope = slot.eval_scope
-  let pending_wave_children : Array[SignalId]? = if slot.in_wave &&
-    !slot.wave_done &&
-    slot.wave_children.length() > 0 {
-    let c = slot.wave_children.copy()
+  let pending_wave_children : Array[SignalId]? = if slot.wave_children.length() >
+    0 {
+    let res = if slot.in_wave && !slot.wave_done {
+      Some(slot.wave_children.copy())
+    } else {
+      None
+    }
     slot.wave_children.clear()
-    Some(c)
+    res
   } else {
-    slot.wave_children.clear()
     None
   }
   slot.alive = false
@@ -1505,11 +1541,11 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   match slot.owner {
     Some(scope_id) => {
       slot.owner = None
-      if self.is_scope_alive(scope_id) {
+      if pos >= 0 && self.is_scope_alive(scope_id) {
         let oslot = self.scopes[scope_id.index]
         match oslot.owned_signals {
           Some(osigs) =>
-            if pos >= 0 && pos < osigs.length() {
+            if pos < osigs.length() {
               let last_idx = osigs.length() - 1
               if pos != last_idx {
                 let moved = osigs[last_idx]
@@ -1818,17 +1854,21 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
 }
 
 ///|
-fn Runtime::has_active_subscriber_idx(self : Runtime, idx : Int32) -> Bool {
-  let subs = self.signals[idx].subscribers
+fn Runtime::has_active_subscriber_subs(
+  self : Runtime,
+  subs : Array[SubscriberId],
+) -> Bool {
+  let signals = self.signals
+  let effects = self.effects
   for i = 0; i < subs.length(); i = i + 1 {
     let sub = subs[i]
     if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-      let cslot = self.signals[sub.index]
+      let cslot = signals[sub.index]
       if cslot.alive && !cslot.disposing && cslot.gen == sub.gen {
         return true
       }
     } else {
-      let eslot = self.effects[sub.index]
+      let eslot = effects[sub.index]
       if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
         return true
       }
@@ -1838,14 +1878,11 @@ fn Runtime::has_active_subscriber_idx(self : Runtime, idx : Int32) -> Bool {
 }
 
 ///|
-fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit {
-  if idx < 0 || idx >= self.signals.length() {
-    return
-  }
-  let slot = self.signals[idx]
-  if !slot.alive || slot.gen != gen {
-    return
-  }
+fn Runtime::notify_signal_slot(
+  self : Runtime,
+  idx : Int32,
+  slot : SignalSlot,
+) -> Unit {
   let subs = slot.subscribers
   let slen = subs.length()
   if slen == 0 {
@@ -1854,20 +1891,224 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
   // Fast path outside batch & flush: direct dispatch for sync effects only or
   // linear sync computed chain with zero wave/BFS/copy overhead.
   if self.batch_depth == 0 && !self.flushing {
-    if slot.comp_sub_count == 0 && slen > 1 {
-      // Multi-effect fast path: check if all active subscribers are sync effects
-      // already in ascending `(owner_depth, creation_seq)` order, copying raw
-      // indices into reusable `chain_idx_buf`/`chain_gen_buf` (zero EffectId alloc).
+    if slen == 1 {
+      let sub = subs[0]
+      if sub.kind == SUBSCRIBER_KIND_EFFECT {
+        let eslot = self.effects[sub.index]
+        if !eslot.alive || eslot.disposing || eslot.gen != sub.gen {
+          return
+        }
+        if eslot.scheduler is None && !eslot.running {
+          self.tx_seq += 1
+          slot.last_notify_seq = self.tx_seq
+          let tlen = self.tracking_stack.length()
+          let need_track_iso = tlen > 0 &&
+            !(self.tracking_stack[tlen - 1] is Untracked)
+          let slen_s = self.scope_stack.length()
+          let need_scope_iso = slen_s > 0 &&
+            self.scope_stack[slen_s - 1].scope is Some(_)
+          if need_track_iso {
+            self.tracking_stack.push(Untracked)
+          }
+          if need_scope_iso {
+            self.push_scope_frame(None)
+          }
+          self.flushing = true
+          match eslot.on_notify {
+            Some(cb) => run_effect_guarded_active(sub.gen, eslot, cb)
+            None => eslot.dirty = false
+          }
+          if self.pending_dirty_roots.length() > 0 {
+            self.flush_isolated_loop()
+          }
+          self.flushing = false
+          if need_scope_iso {
+            self.pop_scope_frame()
+          }
+          if need_track_iso {
+            ignore(self.tracking_stack.pop())
+          }
+          return
+        }
+      } else {
+        let cslot = self.signals[sub.index]
+        if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
+          return
+        }
+        if cslot.scheduler is None && !cslot.evaluating {
+          // Pre-scan to verify a pure acyclic linear sync computed chain
+          // (optionally terminating in a single sync effect) and mark
+          // downstream nodes `Check` so mid-eval `try_get()` sees exact
+          // Kahn wave semantics (including indirect cycle detection).
+          let chain_idx = self.chain_idx_buf
+          let chain_gen = self.chain_gen_buf
+          chain_idx.clear()
+          chain_gen.clear()
+          let cmark = self.next_wave_mark_epoch()
+          let mut scan_idx = sub.index
+          let mut scan_gen = sub.gen
+          let mut tail_eff_idx : Int32 = -1
+          let mut tail_eff_gen : Int32 = 0
+          let mut pure_chain = true
+          let signals = self.signals
+          let effects = self.effects
+          while true {
+            let cs = signals[scan_idx]
+            if !cs.alive ||
+              cs.disposing ||
+              cs.gen != scan_gen ||
+              cs.evaluating ||
+              cs.scheduler is Some(_) ||
+              cs.wave_child_mark == cmark {
+              pure_chain = false
+              break
+            }
+            cs.wave_child_mark = cmark
+            chain_idx.push(scan_idx)
+            chain_gen.push(scan_gen)
+            let nsubs = cs.subscribers
+            let nlen = nsubs.length()
+            if nlen == 0 {
+              break
+            }
+            if nlen == 1 {
+              let nsub = nsubs[0]
+              if nsub.kind == SUBSCRIBER_KIND_COMPUTED {
+                scan_idx = nsub.index
+                scan_gen = nsub.gen
+                continue
+              } else {
+                let es = effects[nsub.index]
+                if es.alive &&
+                  !es.disposing &&
+                  es.gen == nsub.gen &&
+                  es.scheduler is None &&
+                  !es.running {
+                  tail_eff_idx = nsub.index
+                  tail_eff_gen = nsub.gen
+                  break
+                } else {
+                  pure_chain = false
+                  break
+                }
+              }
+            }
+            pure_chain = false
+            break
+          }
+          if pure_chain {
+            self.tx_seq += 1
+            slot.last_notify_seq = self.tx_seq
+            let clen = chain_idx.length()
+            signals[chain_idx[0]].state = STATE_DIRTY
+            for k = 1; k < clen; k = k + 1 {
+              let s = signals[chain_idx[k]]
+              if s.state == STATE_CLEAN {
+                s.state = STATE_CHECK
+              }
+            }
+            let tlen = self.tracking_stack.length()
+            let need_track_iso = tlen > 0 &&
+              !(self.tracking_stack[tlen - 1] is Untracked)
+            let slen_s = self.scope_stack.length()
+            let need_scope_iso = slen_s > 0 &&
+              self.scope_stack[slen_s - 1].scope is Some(_)
+            if need_track_iso {
+              self.tracking_stack.push(Untracked)
+            }
+            if need_scope_iso {
+              self.push_scope_frame(None)
+            }
+            self.flushing = true
+            let mut propagated = true
+            let mut k = 0
+            while k < clen {
+              let cidx = chain_idx[k]
+              let cgen = chain_gen[k]
+              let cs = signals[cidx]
+              if !cs.alive || cs.disposing || cs.gen != cgen {
+                propagated = false
+                break
+              }
+              if cs.state == STATE_CLEAN {
+                k += 1
+                continue
+              }
+              let changed = if cs.state == STATE_DIRTY {
+                self.eval_computed_raw(cidx, cgen)
+              } else {
+                false
+              }
+              if cs.alive && cs.gen == cgen {
+                cs.state = STATE_CLEAN
+              }
+              if !changed || !cs.alive || cs.disposing || cs.gen != cgen {
+                propagated = false
+                break
+              }
+              if k + 1 < clen {
+                let nidx = chain_idx[k + 1]
+                let ns = signals[nidx]
+                if ns.alive && ns.gen == chain_gen[k + 1] {
+                  ns.state = STATE_DIRTY
+                }
+              }
+              k += 1
+            }
+            for r = k; r < clen; r = r + 1 {
+              let cidx = chain_idx[r]
+              let cs = signals[cidx]
+              if cs.alive && cs.gen == chain_gen[r] {
+                cs.state = STATE_CLEAN
+              }
+            }
+            chain_idx.clear()
+            chain_gen.clear()
+            if propagated && tail_eff_idx >= 0 {
+              let es = effects[tail_eff_idx]
+              if es.alive &&
+                !es.disposing &&
+                es.gen == tail_eff_gen &&
+                !es.running {
+                match es.on_notify {
+                  Some(cb) => run_effect_guarded_active(tail_eff_gen, es, cb)
+                  None => es.dirty = false
+                }
+              }
+            }
+            if self.pending_dirty_roots.length() > 0 {
+              self.flush_isolated_loop()
+            }
+            self.flushing = false
+            if need_scope_iso {
+              self.pop_scope_frame()
+            }
+            if need_track_iso {
+              ignore(self.tracking_stack.pop())
+            }
+            return
+          } else {
+            chain_idx.clear()
+            chain_gen.clear()
+          }
+        }
+      }
+    } else if slot.comp_sub_count == 0 {
+      // Multi-effect fast path (slen > 1): check if all active subscribers are
+      // sync effects already in ascending `(owner_depth, creation_seq)` order,
+      // copying raw indices into reusable `chain_idx_buf`/`chain_gen_buf`
+      // (zero EffectId alloc).
       let eidxs = self.chain_idx_buf
       let egens = self.chain_gen_buf
       eidxs.clear()
       egens.clear()
+      let effects = self.effects
       let mut all_ordered_sync = true
       let mut prev_depth : Int32 = -2147483648
       let mut prev_seq : Int32 = -2147483648
       for j = 0; j < slen; j = j + 1 {
         let sub = subs[j]
-        let es = self.effects[sub.index]
+        let es = effects[sub.index]
         if !es.alive || es.disposing || es.gen != sub.gen {
           continue
         }
@@ -1893,23 +2134,27 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
         }
         self.tx_seq += 1
         slot.last_notify_seq = self.tx_seq
-        let need_iso = !self.tracking_stack.is_empty() ||
-          !self.scope_stack.is_empty()
-        if need_iso {
+        let tlen = self.tracking_stack.length()
+        let need_track_iso = tlen > 0 &&
+          !(self.tracking_stack[tlen - 1] is Untracked)
+        let slen_s = self.scope_stack.length()
+        let need_scope_iso = slen_s > 0 &&
+          self.scope_stack[slen_s - 1].scope is Some(_)
+        if need_track_iso {
           self.tracking_stack.push(Untracked)
+        }
+        if need_scope_iso {
           self.push_scope_frame(None)
         }
         self.flushing = true
         for k = 0; k < elen; k = k + 1 {
           let eidx = eidxs[k]
           let egen = egens[k]
-          let es = self.effects[eidx]
+          let es = effects[eidx]
           if es.alive && !es.disposing && es.gen == egen && !es.running {
-            es.dirty = false
             match es.on_notify {
-              Some(cb) =>
-                self.run_effect_guarded({ index: eidx, gen: egen, }, cb)
-              None => ()
+              Some(cb) => run_effect_guarded_active(egen, es, cb)
+              None => es.dirty = false
             }
           }
         }
@@ -1919,8 +2164,10 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
           self.flush_isolated_loop()
         }
         self.flushing = false
-        if need_iso {
+        if need_scope_iso {
           self.pop_scope_frame()
+        }
+        if need_track_iso {
           ignore(self.tracking_stack.pop())
         }
         return
@@ -1928,212 +2175,47 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
       eidxs.clear()
       egens.clear()
     }
-    if slen == 1 {
-      let sub = subs[0]
-      if sub.kind == SUBSCRIBER_KIND_EFFECT {
-        let eslot = self.effects[sub.index]
-        if !eslot.alive || eslot.disposing || eslot.gen != sub.gen {
-          return
-        }
-        self.tx_seq += 1
-        slot.last_notify_seq = self.tx_seq
-        if eslot.scheduler is None && !eslot.running {
-          let need_iso = !self.tracking_stack.is_empty() ||
-            !self.scope_stack.is_empty()
-          if need_iso {
-            self.tracking_stack.push(Untracked)
-            self.push_scope_frame(None)
-          }
-          self.flushing = true
-          eslot.dirty = false
-          match eslot.on_notify {
-            Some(cb) =>
-              self.run_effect_guarded({ index: sub.index, gen: sub.gen, }, cb)
-            None => ()
-          }
-          if self.pending_dirty_roots.length() > 0 {
-            self.flush_isolated_loop()
-          }
-          self.flushing = false
-          if need_iso {
-            self.pop_scope_frame()
-            ignore(self.tracking_stack.pop())
-          }
-          return
-        }
-      } else {
-        let cslot = self.signals[sub.index]
-        if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
-          return
-        }
-        self.tx_seq += 1
-        slot.last_notify_seq = self.tx_seq
-        if cslot.scheduler is None && !cslot.evaluating {
-          // Pre-scan to verify a pure acyclic linear sync computed chain
-          // (optionally terminating in a single sync effect) and mark
-          // downstream nodes `Check` so mid-eval `try_get()` sees exact
-          // Kahn wave semantics (including indirect cycle detection).
-          let chain_idx = self.chain_idx_buf
-          let chain_gen = self.chain_gen_buf
-          chain_idx.clear()
-          chain_gen.clear()
-          let cmark = self.next_wave_mark_epoch()
-          let mut scan_idx = sub.index
-          let mut scan_gen = sub.gen
-          let mut tail_eff_idx : Int32 = -1
-          let mut tail_eff_gen : Int32 = 0
-          let mut pure_chain = true
-          while true {
-            let cs = self.signals[scan_idx]
-            if !cs.alive ||
-              cs.disposing ||
-              cs.gen != scan_gen ||
-              cs.evaluating ||
-              cs.scheduler is Some(_) ||
-              cs.wave_child_mark == cmark {
-              pure_chain = false
-              break
-            }
-            cs.wave_child_mark = cmark
-            chain_idx.push(scan_idx)
-            chain_gen.push(scan_gen)
-            let nsubs = cs.subscribers
-            let nlen = nsubs.length()
-            if nlen == 0 {
-              break
-            }
-            if nlen == 1 {
-              let nsub = nsubs[0]
-              if nsub.kind == SUBSCRIBER_KIND_COMPUTED {
-                scan_idx = nsub.index
-                scan_gen = nsub.gen
-                continue
-              } else {
-                let es = self.effects[nsub.index]
-                if es.alive &&
-                  !es.disposing &&
-                  es.gen == nsub.gen &&
-                  es.scheduler is None &&
-                  !es.running {
-                  tail_eff_idx = nsub.index
-                  tail_eff_gen = nsub.gen
-                  break
-                } else {
-                  pure_chain = false
-                  break
-                }
-              }
-            }
-            pure_chain = false
-            break
-          }
-          if pure_chain {
-            let clen = chain_idx.length()
-            self.signals[chain_idx[0]].state = STATE_DIRTY
-            for k = 1; k < clen; k = k + 1 {
-              let s = self.signals[chain_idx[k]]
-              if s.state == STATE_CLEAN {
-                s.state = STATE_CHECK
-              }
-            }
-            let need_iso = !self.tracking_stack.is_empty() ||
-              !self.scope_stack.is_empty()
-            if need_iso {
-              self.tracking_stack.push(Untracked)
-              self.push_scope_frame(None)
-            }
-            self.flushing = true
-            let mut propagated = true
-            let mut k = 0
-            while k < clen {
-              let cidx = chain_idx[k]
-              let cgen = chain_gen[k]
-              let cs = self.signals[cidx]
-              if !cs.alive || cs.disposing || cs.gen != cgen {
-                propagated = false
-                break
-              }
-              if cs.state == STATE_CLEAN {
-                k += 1
-                continue
-              }
-              let changed = if cs.state == STATE_DIRTY {
-                self.eval_computed_raw(cidx, cgen)
-              } else {
-                false
-              }
-              if cs.alive && cs.gen == cgen {
-                cs.state = STATE_CLEAN
-              }
-              if !changed || !cs.alive || cs.disposing || cs.gen != cgen {
-                propagated = false
-                break
-              }
-              if k + 1 < clen {
-                let nidx = chain_idx[k + 1]
-                let ns = self.signals[nidx]
-                if ns.alive && ns.gen == chain_gen[k + 1] {
-                  ns.state = STATE_DIRTY
-                }
-              }
-              k += 1
-            }
-            for r = k; r < clen; r = r + 1 {
-              let cidx = chain_idx[r]
-              let cs = self.signals[cidx]
-              if cs.alive && cs.gen == chain_gen[r] {
-                cs.state = STATE_CLEAN
-              }
-            }
-            chain_idx.clear()
-            chain_gen.clear()
-            if propagated && tail_eff_idx >= 0 {
-              let es = self.effects[tail_eff_idx]
-              if es.alive &&
-                !es.disposing &&
-                es.gen == tail_eff_gen &&
-                !es.running {
-                es.dirty = false
-                match es.on_notify {
-                  Some(cb) =>
-                    self.run_effect_guarded(
-                      { index: tail_eff_idx, gen: tail_eff_gen, },
-                      cb,
-                    )
-                  None => ()
-                }
-              }
-            }
-            if self.pending_dirty_roots.length() > 0 {
-              self.flush_isolated_loop()
-            }
-            self.flushing = false
-            if need_iso {
-              self.pop_scope_frame()
-              ignore(self.tracking_stack.pop())
-            }
-            return
-          } else {
-            chain_idx.clear()
-            chain_gen.clear()
-          }
-        }
-      }
-    }
   }
-  if !self.has_active_subscriber_idx(idx) {
+  let has_active = if slen == 1 {
+    let sub = subs[0]
+    if sub.kind == SUBSCRIBER_KIND_EFFECT {
+      let es = self.effects[sub.index]
+      es.alive && !es.disposing && es.gen == sub.gen
+    } else {
+      let cs = self.signals[sub.index]
+      cs.alive && !cs.disposing && cs.gen == sub.gen
+    }
+  } else {
+    self.has_active_subscriber_subs(subs)
+  }
+  if !has_active {
     return
   }
   self.tx_seq += 1
   slot.last_notify_seq = self.tx_seq
   if !slot.dirty_queued {
     slot.dirty_queued = true
-    self.pending_dirty_roots.push({ index: idx, gen, })
+    self.pending_dirty_roots.push(idx)
   }
   if self.batch_depth > 0 || self.flushing {
     return
   }
   self.flush()
+}
+
+///|
+fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit {
+  if idx < 0 || idx >= self.signals.length() {
+    return
+  }
+  let slot = self.signals[idx]
+  if !slot.alive || slot.gen != gen {
+    return
+  }
+  if slot.subscribers.length() == 0 {
+    return
+  }
+  self.notify_signal_slot(idx, slot)
 }
 
 ///|
@@ -2552,7 +2634,8 @@ fn Runtime::process_wave_computed(self : Runtime, id : SignalId) -> Unit {
             eslot.dirty = true
             if !eslot.in_wave {
               eslot.in_wave = true
-              self.active_wave_effects.push({ index: sub.index, gen: sub.gen, })
+              self.active_wave_effects.push(sub.index)
+              self.active_wave_effect_gens.push(sub.gen)
             }
           }
         }
@@ -2615,6 +2698,62 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
 }
 
 ///|
+/// Executes an effect callback under single-frame re-entry protection on an
+/// already-resolved `EffectSlot`, hoisting slot lookup and eliminating
+/// redundant liveness checks and `EffectId` allocations on the non-reentrant
+/// common path.
+fn run_effect_guarded_active(
+  gen : Int32,
+  slot : EffectSlot,
+  cb : () -> Unit,
+) -> Unit {
+  if slot.running {
+    slot.dirty = false
+    slot.pending_rerun = true
+    return
+  }
+  slot.running = true
+  slot.dirty = false
+  slot.pending_rerun = false
+  cb()
+  if !slot.alive || slot.gen != gen {
+    return
+  }
+  if slot.pending_rerun && !slot.disposing {
+    let mut iters : Int32 = 1
+    while slot.alive && !slot.disposing && slot.gen == gen && slot.pending_rerun {
+      iters += 1
+      if iters > MAX_FLUSH_WAVES {
+        slot.dirty = false
+        slot.pending_rerun = false
+        slot.running = false
+        abort("Effect exceeded maximum re-entrant execution limit")
+      }
+      slot.dirty = false
+      slot.pending_rerun = false
+      cb()
+    }
+    if !slot.alive || slot.gen != gen {
+      return
+    }
+  }
+  slot.running = false
+  slot.pending_rerun = false
+}
+
+///|
+fn run_effect_guarded_slot(
+  gen : Int32,
+  slot : EffectSlot,
+  cb : () -> Unit,
+) -> Unit {
+  if !slot.alive || slot.disposing || slot.gen != gen {
+    return
+  }
+  run_effect_guarded_active(gen, slot, cb)
+}
+
+///|
 /// Executes an effect callback under single-frame re-entry protection so no
 /// `Effect` can concurrently/nestedly enter two active execution frames or
 /// overwrite its single-owner `eval_scope`.
@@ -2623,36 +2762,11 @@ fn Runtime::run_effect_guarded(
   id : EffectId,
   cb : () -> Unit,
 ) -> Unit {
-  if !self.is_effect_active(id) {
+  let idx = id.index
+  if idx < 0 || idx >= self.effects.length() {
     return
   }
-  let slot = self.effects[id.index]
-  if slot.running {
-    slot.pending_rerun = true
-    return
-  }
-  slot.running = true
-  let mut iters : Int32 = 0
-  while self.is_effect_active(id) {
-    let cur = self.effects[id.index]
-    if iters > 0 && !cur.pending_rerun {
-      break
-    }
-    iters += 1
-    if iters > MAX_FLUSH_WAVES {
-      cur.dirty = false
-      cur.pending_rerun = false
-      cur.running = false
-      abort("Effect exceeded maximum re-entrant execution limit")
-    }
-    cur.dirty = false
-    cur.pending_rerun = false
-    cb()
-  }
-  if self.is_effect_alive(id) {
-    self.effects[id.index].running = false
-    self.effects[id.index].pending_rerun = false
-  }
+  run_effect_guarded_slot(id.gen, self.effects[idx], cb)
 }
 
 ///|
@@ -2662,10 +2776,15 @@ fn Runtime::run_effect_guarded(
 /// `pending_rerun` and converging sequentially once the outer frame exits.
 fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
   self.with_isolated_context(fn() {
-    if !self.is_effect_active(id) {
+    let idx = id.index
+    if idx < 0 || idx >= self.effects.length() {
       return
     }
-    let slot = self.effects[id.index]
+    let slot = self.effects[idx]
+    let gen = id.gen
+    if !slot.alive || slot.disposing || slot.gen != gen {
+      return
+    }
     slot.scheduled = false
     if slot.running {
       if slot.dirty {
@@ -2677,25 +2796,24 @@ fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
       return
     }
     let mut iters : Int32 = 0
-    while self.is_effect_active(id) {
-      let cur = self.effects[id.index]
+    while slot.alive && !slot.disposing && slot.gen == gen {
       if iters == 0 {
-        if !cur.dirty {
+        if !slot.dirty {
           break
         }
-      } else if !cur.pending_rerun {
+      } else if !slot.pending_rerun {
         break
       }
       iters += 1
       if iters > MAX_FLUSH_WAVES {
-        cur.dirty = false
-        cur.pending_rerun = false
+        slot.dirty = false
+        slot.pending_rerun = false
         abort("Effect exceeded maximum re-entrant execution limit")
       }
-      cur.dirty = false
-      cur.pending_rerun = false
-      match cur.on_notify {
-        Some(cb) => self.run_effect_guarded(id, cb)
+      slot.dirty = false
+      slot.pending_rerun = false
+      match slot.on_notify {
+        Some(cb) => run_effect_guarded_slot(gen, slot, cb)
         None => break
       }
     }
@@ -2703,13 +2821,130 @@ fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
 }
 
 ///|
-fn Runtime::effect_order_gt(self : Runtime, a : EffectId, b : EffectId) -> Bool {
-  let ea = self.effects[a.index]
-  let eb = self.effects[b.index]
-  if ea.owner_depth != eb.owner_depth {
-    ea.owner_depth > eb.owner_depth
-  } else {
-    ea.creation_seq > eb.creation_seq
+fn Runtime::sort_wave_effects(
+  self : Runtime,
+  idxs : Array[Int32],
+  gens : Array[Int32],
+  len : Int32,
+) -> Unit {
+  let effects = self.effects
+  if len <= 32 {
+    for i = 1; i < len; i = i + 1 {
+      let key_idx = idxs[i]
+      let key_gen = gens[i]
+      let key_slot = effects[key_idx]
+      let key_depth = key_slot.owner_depth
+      let key_seq = key_slot.creation_seq
+      let mut j = i - 1
+      while j >= 0 {
+        let j_idx = idxs[j]
+        let j_slot = effects[j_idx]
+        let jd = j_slot.owner_depth
+        if jd > key_depth || (jd == key_depth && j_slot.creation_seq > key_seq) {
+          idxs[j + 1] = j_idx
+          gens[j + 1] = gens[j]
+          j -= 1
+        } else {
+          break
+        }
+      }
+      idxs[j + 1] = key_idx
+      gens[j + 1] = key_gen
+    }
+    return
+  }
+  // Zero-alloc iterative heapsort for large out-of-order waves (O(N log N) worst case).
+  let mut start = (len - 2) / 2
+  while start >= 0 {
+    let mut root = start
+    while true {
+      let left = root * 2 + 1
+      if left >= len {
+        break
+      }
+      let mut swap_pos = root
+      let mut swap_slot = effects[idxs[swap_pos]]
+      let left_slot = effects[idxs[left]]
+      if left_slot.owner_depth > swap_slot.owner_depth ||
+        (
+          left_slot.owner_depth == swap_slot.owner_depth &&
+          left_slot.creation_seq > swap_slot.creation_seq
+        ) {
+        swap_pos = left
+        swap_slot = left_slot
+      }
+      let right = left + 1
+      if right < len {
+        let right_slot = effects[idxs[right]]
+        if right_slot.owner_depth > swap_slot.owner_depth ||
+          (
+            right_slot.owner_depth == swap_slot.owner_depth &&
+            right_slot.creation_seq > swap_slot.creation_seq
+          ) {
+          swap_pos = right
+        }
+      }
+      if swap_pos == root {
+        break
+      }
+      let tmp_i = idxs[root]
+      let tmp_g = gens[root]
+      idxs[root] = idxs[swap_pos]
+      gens[root] = gens[swap_pos]
+      idxs[swap_pos] = tmp_i
+      gens[swap_pos] = tmp_g
+      root = swap_pos
+    }
+    start -= 1
+  }
+  let mut end = len - 1
+  while end > 0 {
+    let tmp_i = idxs[end]
+    let tmp_g = gens[end]
+    idxs[end] = idxs[0]
+    gens[end] = gens[0]
+    idxs[0] = tmp_i
+    gens[0] = tmp_g
+    let mut root = 0
+    while true {
+      let left = root * 2 + 1
+      if left >= end {
+        break
+      }
+      let mut swap_pos = root
+      let mut swap_slot = effects[idxs[swap_pos]]
+      let left_slot = effects[idxs[left]]
+      if left_slot.owner_depth > swap_slot.owner_depth ||
+        (
+          left_slot.owner_depth == swap_slot.owner_depth &&
+          left_slot.creation_seq > swap_slot.creation_seq
+        ) {
+        swap_pos = left
+        swap_slot = left_slot
+      }
+      let right = left + 1
+      if right < end {
+        let right_slot = effects[idxs[right]]
+        if right_slot.owner_depth > swap_slot.owner_depth ||
+          (
+            right_slot.owner_depth == swap_slot.owner_depth &&
+            right_slot.creation_seq > swap_slot.creation_seq
+          ) {
+          swap_pos = right
+        }
+      }
+      if swap_pos == root {
+        break
+      }
+      let ti = idxs[root]
+      let tg = gens[root]
+      idxs[root] = idxs[swap_pos]
+      gens[root] = gens[swap_pos]
+      idxs[swap_pos] = ti
+      gens[swap_pos] = tg
+      root = swap_pos
+    }
+    end -= 1
   }
 }
 
@@ -2724,16 +2959,23 @@ fn Runtime::flush(self : Runtime) -> Unit {
   if self.flushing {
     return
   }
-  let need_iso = !self.tracking_stack.is_empty() || !self.scope_stack.is_empty()
-  if need_iso {
+  let tlen = self.tracking_stack.length()
+  let need_track_iso = tlen > 0 && !(self.tracking_stack[tlen - 1] is Untracked)
+  let slen = self.scope_stack.length()
+  let need_scope_iso = slen > 0 && self.scope_stack[slen - 1].scope is Some(_)
+  if need_track_iso {
     self.tracking_stack.push(Untracked)
+  }
+  if need_scope_iso {
     self.push_scope_frame(None)
   }
   self.flushing = true
   self.flush_isolated_loop()
   self.flushing = false
-  if need_iso {
+  if need_scope_iso {
     self.pop_scope_frame()
+  }
+  if need_track_iso {
     ignore(self.tracking_stack.pop())
   }
 }
@@ -2741,94 +2983,139 @@ fn Runtime::flush(self : Runtime) -> Unit {
 ///|
 fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
   let mut waves : Int32 = 0
+  let signals = self.signals
+  let effects = self.effects
+  let wave_computeds = self.wave_computeds
+  let mark_queue = self.mark_queue
   while self.pending_dirty_roots.length() > 0 {
     waves += 1
     if waves > MAX_FLUSH_WAVES {
-      for k = 0; k < self.pending_dirty_roots.length(); k = k + 1 {
-        let rid = self.pending_dirty_roots[k]
-        if rid.index >= 0 && rid.index < self.signals.length() {
-          self.signals[rid.index].dirty_queued = false
+      let pending = self.pending_dirty_roots
+      for k = 0; k < pending.length(); k = k + 1 {
+        let ridx = pending[k]
+        if ridx >= 0 && ridx < signals.length() {
+          signals[ridx].dirty_queued = false
         }
       }
-      self.pending_dirty_roots.clear()
+      pending.clear()
       self.flushing = false
       abort("Runtime::flush exceeded maximum propagation wave limit")
     }
-    let roots = self.wave_roots
-    roots.clear()
-    for k = 0; k < self.pending_dirty_roots.length(); k = k + 1 {
-      let rid = self.pending_dirty_roots[k]
-      if rid.index >= 0 && rid.index < self.signals.length() {
-        self.signals[rid.index].dirty_queued = false
-      }
-      roots.push(rid)
-    }
-    self.pending_dirty_roots.clear()
 
-    let wave_computeds = self.wave_computeds
-    let mark_queue = self.mark_queue
-    wave_computeds.clear()
-    mark_queue.clear()
-    self.active_ready_queue.clear()
-    self.active_scheduled_queue.clear()
-    self.active_wave_effects.clear()
+    // O(1) ping-pong swap between pending_dirty_roots and wave_roots.
+    let roots = self.pending_dirty_roots
+    self.pending_dirty_roots = self.wave_roots
+    self.wave_roots = roots
+    if self.pending_dirty_roots.length() > 0 {
+      self.pending_dirty_roots.clear()
+    }
+
+    let wave_eff_idxs = self.active_wave_effects
+    let wave_eff_gens = self.active_wave_effect_gens
+    if wave_eff_idxs.length() > 0 {
+      wave_eff_idxs.clear()
+      wave_eff_gens.clear()
+    }
+    let mut eff_need_sort = false
+    let mut prev_depth : Int32 = -2147483648
+    let mut prev_seq : Int32 = -2147483648
 
     // Phase 1: Mark direct subscribers of dirty roots.
-    for i = 0; i < roots.length(); i = i + 1 {
-      let root_id = roots[i]
-      if !self.is_signal_alive(root_id) {
+    let rlen = roots.length()
+    for i = 0; i < rlen; i = i + 1 {
+      let ridx = roots[i]
+      let root_slot = signals[ridx]
+      if !root_slot.dirty_queued {
         continue
       }
-      let root_slot = self.signals[root_id.index]
+      root_slot.dirty_queued = false
+      if !root_slot.alive {
+        continue
+      }
       let root_seq = root_slot.last_notify_seq
       let subs = root_slot.subscribers
-      for j = 0; j < subs.length(); j = j + 1 {
-        let sub = subs[j]
-        if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-          let cslot = self.signals[sub.index]
-          if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
-            continue
-          }
-          if root_seq <= cslot.last_eval_seq {
-            continue
-          }
-          let cid : SignalId = { index: sub.index, gen: sub.gen, }
-          cslot.state = STATE_DIRTY
-          match cslot.scheduler {
-            Some(_) => self.enqueue_scheduled(cid)
-            None =>
-              if !cslot.in_wave {
-                cslot.in_wave = true
-                cslot.wave_done = false
-                cslot.dirty_in_degree = 0
-                cslot.wave_children.clear()
-                wave_computeds.push(cid)
-                mark_queue.push(cid)
-              }
-          }
-        } else {
-          let eslot = self.effects[sub.index]
-          if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
-            if root_seq <= eslot.last_eval_seq {
-              continue
-            }
+      let slen = subs.length()
+      if root_slot.comp_sub_count == 0 && slen == 1 {
+        let sub = subs[0]
+        let eidx = sub.index
+        let eslot = effects[eidx]
+        if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
+          if root_seq > eslot.last_eval_seq {
             eslot.dirty = true
             if !eslot.in_wave {
               eslot.in_wave = true
-              self.active_wave_effects.push({ index: sub.index, gen: sub.gen, })
+              let d = eslot.owner_depth
+              let sq = eslot.creation_seq
+              if d < prev_depth || (d == prev_depth && sq < prev_seq) {
+                eff_need_sort = true
+              }
+              prev_depth = d
+              prev_seq = sq
+              wave_eff_idxs.push(eidx)
+              wave_eff_gens.push(sub.gen)
+            }
+          }
+        }
+      } else {
+        for j = 0; j < slen; j = j + 1 {
+          let sub = subs[j]
+          if sub.kind == SUBSCRIBER_KIND_COMPUTED {
+            let cslot = signals[sub.index]
+            if !cslot.alive || cslot.disposing || cslot.gen != sub.gen {
+              continue
+            }
+            if root_seq <= cslot.last_eval_seq {
+              continue
+            }
+            let cid : SignalId = { index: sub.index, gen: sub.gen, }
+            cslot.state = STATE_DIRTY
+            match cslot.scheduler {
+              Some(_) => self.enqueue_scheduled(cid)
+              None =>
+                if !cslot.in_wave {
+                  cslot.in_wave = true
+                  cslot.wave_done = false
+                  cslot.dirty_in_degree = 0
+                  cslot.wave_children.clear()
+                  wave_computeds.push(cid)
+                  mark_queue.push(cid)
+                }
+            }
+          } else {
+            let eidx = sub.index
+            let eslot = effects[eidx]
+            if eslot.alive && !eslot.disposing && eslot.gen == sub.gen {
+              if root_seq <= eslot.last_eval_seq {
+                continue
+              }
+              eslot.dirty = true
+              if !eslot.in_wave {
+                eslot.in_wave = true
+                let d = eslot.owner_depth
+                let sq = eslot.creation_seq
+                if d < prev_depth || (d == prev_depth && sq < prev_seq) {
+                  eff_need_sort = true
+                }
+                prev_depth = d
+                prev_seq = sq
+                wave_eff_idxs.push(eidx)
+                wave_eff_gens.push(sub.gen)
+              }
             }
           }
         }
       }
     }
+    roots.clear()
 
     // Phase 1b & Phase 2: only needed if any synchronous computeds are in wave.
     if mark_queue.length() > 0 {
+      let pre_phase2_eff_len = wave_eff_idxs.length()
       let mut mark_head = 0
       while mark_head < mark_queue.length() {
         let uid = mark_queue[mark_head]
         mark_head += 1
-        let uslot = self.signals[uid.index]
+        let uslot = signals[uid.index]
         if uslot.comp_sub_count == 0 {
           continue
         }
@@ -2837,7 +3124,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
         for j = 0; j < subs.length(); j = j + 1 {
           let sub = subs[j]
           if sub.kind == SUBSCRIBER_KIND_COMPUTED {
-            let vslot = self.signals[sub.index]
+            let vslot = signals[sub.index]
             if !vslot.alive || vslot.disposing || vslot.gen != sub.gen {
               continue
             }
@@ -2870,7 +3157,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
       // Phase 2: Kahn topological evaluation wave.
       for i = 0; i < wave_computeds.length(); i = i + 1 {
         let cid = wave_computeds[i]
-        let cslot = self.signals[cid.index]
+        let cslot = signals[cid.index]
         if cslot.alive &&
           !cslot.disposing &&
           cslot.gen == cid.gen &&
@@ -2888,7 +3175,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
       // Reset all transient wave flags before invoking custom schedulers or effects.
       for i = 0; i < wave_computeds.length(); i = i + 1 {
         let cid = wave_computeds[i]
-        let s = self.signals[cid.index]
+        let s = signals[cid.index]
         if s.alive && s.gen == cid.gen {
           s.in_wave = false
           s.wave_done = false
@@ -2897,7 +3184,32 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
           s.state = STATE_CLEAN
         }
       }
+      wave_computeds.clear()
+      mark_queue.clear()
       self.active_ready_queue.clear()
+
+      let post_phase2_eff_len = self.active_wave_effects.length()
+      if post_phase2_eff_len > pre_phase2_eff_len && !eff_need_sort {
+        let cur_idxs = self.active_wave_effects
+        let cur_gens = self.active_wave_effect_gens
+        for i = pre_phase2_eff_len; i < post_phase2_eff_len; i = i + 1 {
+          let eidx = cur_idxs[i]
+          let eslot = effects[eidx]
+          if eslot.alive &&
+            !eslot.disposing &&
+            eslot.gen == cur_gens[i] &&
+            eslot.dirty {
+            let d = eslot.owner_depth
+            let sq = eslot.creation_seq
+            if d < prev_depth || (d == prev_depth && sq < prev_seq) {
+              eff_need_sort = true
+              break
+            }
+            prev_depth = d
+            prev_seq = sq
+          }
+        }
+      }
     }
 
     // Phase 2b: Dispatch custom-scheduled computeds.
@@ -2909,7 +3221,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
         if !self.is_signal_active(cid) {
           continue
         }
-        match self.signals[cid.index].scheduler {
+        match signals[cid.index].scheduler {
           Some(sched) =>
             sched.schedule(fn() { self.run_scheduled_computed(cid) })
           None => ()
@@ -2918,69 +3230,59 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
     }
 
     // Phase 3: Flush dirty effects ordered by `(scope_depth ASC, creation_seq ASC)`.
-    let wave_eff_len = self.active_wave_effects.length()
+    let cur_eff_idxs = self.active_wave_effects
+    let cur_eff_gens = self.active_wave_effect_gens
+    let wave_eff_len = cur_eff_idxs.length()
     if wave_eff_len == 1 {
-      let eid = self.active_wave_effects[0]
-      self.active_wave_effects.clear()
-      let slot = self.effects[eid.index]
-      slot.in_wave = false
-      if slot.alive && !slot.disposing && slot.gen == eid.gen && slot.dirty {
-        match slot.scheduler {
-          Some(sched) =>
-            if !slot.is_currently_scheduled() {
-              slot.scheduled = true
-              slot.scheduled_epoch = sched.epoch()
-              sched.schedule(fn() { self.run_scheduled_effect(eid) })
-            }
-          None => {
-            slot.dirty = false
-            match slot.on_notify {
-              Some(cb) => self.run_effect_guarded(eid, cb)
-              None => ()
-            }
+      let eidx = cur_eff_idxs[0]
+      let egen = cur_eff_gens[0]
+      cur_eff_idxs.clear()
+      cur_eff_gens.clear()
+      let slot = effects[eidx]
+      if slot.gen == egen {
+        slot.in_wave = false
+        if slot.alive && !slot.disposing && slot.dirty {
+          match slot.scheduler {
+            Some(sched) =>
+              if !slot.is_currently_scheduled() {
+                slot.scheduled = true
+                slot.scheduled_epoch = sched.epoch()
+                let eid : EffectId = { index: eidx, gen: egen, }
+                sched.schedule(fn() { self.run_scheduled_effect(eid) })
+              }
+            None =>
+              match slot.on_notify {
+                Some(cb) => run_effect_guarded_active(egen, slot, cb)
+                None => slot.dirty = false
+              }
           }
         }
       }
     } else if wave_eff_len > 1 {
-      let dirty_effects = self.dirty_effects_buf
-      dirty_effects.clear()
-      let mut need_sort = false
-      let mut prev_depth : Int32 = -2147483648
-      let mut prev_seq : Int32 = -2147483648
+      // O(1) swap active_wave_effects <-> dirty_effects_buf so no copy is
+      // needed and self.active_wave_effects is clean before callbacks run.
+      let run_idxs = cur_eff_idxs
+      let run_gens = cur_eff_gens
+      self.active_wave_effects = self.dirty_effects_buf
+      self.active_wave_effect_gens = self.dirty_effect_gens_buf
+      self.dirty_effects_buf = run_idxs
+      self.dirty_effect_gens_buf = run_gens
+      if self.active_wave_effects.length() > 0 {
+        self.active_wave_effects.clear()
+        self.active_wave_effect_gens.clear()
+      }
+      if eff_need_sort {
+        self.sort_wave_effects(run_idxs, run_gens, wave_eff_len)
+      }
       for i = 0; i < wave_eff_len; i = i + 1 {
-        let eid = self.active_wave_effects[i]
-        let eslot = self.effects[eid.index]
-        eslot.in_wave = false
-        if eslot.alive &&
-          !eslot.disposing &&
-          eslot.gen == eid.gen &&
-          eslot.dirty {
-          let d = eslot.owner_depth
-          let sq = eslot.creation_seq
-          if d < prev_depth || (d == prev_depth && sq < prev_seq) {
-            need_sort = true
-          }
-          prev_depth = d
-          prev_seq = sq
-          dirty_effects.push(eid)
+        let eidx = run_idxs[i]
+        let egen = run_gens[i]
+        let slot = effects[eidx]
+        if slot.gen != egen {
+          continue
         }
-      }
-      self.active_wave_effects.clear()
-      if need_sort {
-        for i = 1; i < dirty_effects.length(); i = i + 1 {
-          let key = dirty_effects[i]
-          let mut j = i - 1
-          while j >= 0 && self.effect_order_gt(dirty_effects[j], key) {
-            dirty_effects[j + 1] = dirty_effects[j]
-            j -= 1
-          }
-          dirty_effects[j + 1] = key
-        }
-      }
-      for i = 0; i < dirty_effects.length(); i = i + 1 {
-        let eid = dirty_effects[i]
-        let slot = self.effects[eid.index]
-        if !slot.alive || slot.disposing || slot.gen != eid.gen || !slot.dirty {
+        slot.in_wave = false
+        if !slot.alive || slot.disposing || !slot.dirty {
           continue
         }
         match slot.scheduler {
@@ -2988,18 +3290,18 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
             if !slot.is_currently_scheduled() {
               slot.scheduled = true
               slot.scheduled_epoch = sched.epoch()
+              let eid : EffectId = { index: eidx, gen: egen, }
               sched.schedule(fn() { self.run_scheduled_effect(eid) })
             }
-          None => {
-            slot.dirty = false
+          None =>
             match slot.on_notify {
-              Some(cb) => self.run_effect_guarded(eid, cb)
-              None => ()
+              Some(cb) => run_effect_guarded_active(egen, slot, cb)
+              None => slot.dirty = false
             }
-          }
         }
       }
-      dirty_effects.clear()
+      run_idxs.clear()
+      run_gens.clear()
     }
   }
 }
