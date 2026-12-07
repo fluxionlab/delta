@@ -8,4 +8,5 @@ import {
 import {
   "fluxionlab/delta/list_ops",
   "fluxionlab/delta/relational",
+  "moonbitlang/core/bench",
 } for "test"

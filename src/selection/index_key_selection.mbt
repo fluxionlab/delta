@@ -81,15 +81,16 @@ pub fn[T] create_index_key_selection(
             }
           None => ()
         }
-      Multi(set) => {
-        let cur = set.peek_array()
-        for i = 0; i < cur.length(); i = i + 1 {
-          let idx = cur[i]
-          if idx >= new_len {
-            set.delete(idx)
+      Multi(set) =>
+        if set.peek_size() > 0 {
+          let cur = set.peek_array()
+          for i = 0; i < cur.length(); i = i + 1 {
+            let idx = cur[i]
+            if idx >= new_len {
+              set.delete(idx)
+            }
           }
         }
-      }
     }
   }
   let clear_state = fn() -> Unit {
@@ -123,9 +124,10 @@ pub fn[T] create_index_key_selection(
       ctx.on_cleanup(fn() { clear_state() })
       let items = source.peek_array()
       let len = items.length()
+      indicators.reserve_capacity(len)
       let entries : Array[(T, @core.Atom[Bool])] = Array(capacity=len)
       for i = 0; i < len; i = i + 1 {
-        let ind = @core.Atom::new(rt, is_applied_selected(i))
+        let ind = @core.Atom::new_with_eq(rt, is_applied_selected(i), bool_eq)
         indicators.push(ind)
         entries.push((items[i], ind))
       }
@@ -157,7 +159,11 @@ pub fn[T] create_index_key_selection(
                   capacity=ins_len,
                 )
                 for i = 0; i < ins_len; i = i + 1 {
-                  let ind = @core.Atom::new(rt, is_applied_selected(start + i))
+                  let ind = @core.Atom::new_with_eq(
+                    rt,
+                    is_applied_selected(start + i),
+                    bool_eq,
+                  )
                   new_inds.push(ind)
                   entries.push((inserted[i], ind))
                 }
@@ -217,11 +223,59 @@ pub fn[T] create_index_key_selection(
                 writer.set(index, (new_value, ind))
               }
               @patch.ListPatch::Reorder(info) => {
-                apply_reorder(indicators, info.moves)
+                apply_reorder_info(indicators, info)
                 writer.reorder_with_info(info)
-                for i = 0; i < info.moves.length(); i = i + 1 {
-                  let (_, new_idx) = info.moves[i]
-                  indicators[new_idx].set(is_applied_selected(new_idx))
+                let len = indicators.length()
+                match (info.kind, info.start, info.new_start, info.limit) {
+                  (@patch.ReorderKind::Swap, Some(s), Some(ns), Some(lim)) => {
+                    let dist = if s > ns { s - ns } else { ns - s }
+                    if s >= 0 &&
+                      s < len &&
+                      ns >= 0 &&
+                      ns < len &&
+                      lim > 0 &&
+                      lim <= len - s &&
+                      lim <= len - ns &&
+                      (s == ns || dist >= lim) {
+                      if s != ns {
+                        for i = 0; i < lim; i = i + 1 {
+                          indicators[s + i].set(is_applied_selected(s + i))
+                          indicators[ns + i].set(is_applied_selected(ns + i))
+                        }
+                      }
+                    } else {
+                      for i = 0; i < info.moves.length(); i = i + 1 {
+                        let (_, new_idx) = info.moves[i]
+                        indicators[new_idx].set(is_applied_selected(new_idx))
+                      }
+                    }
+                  }
+                  (@patch.ReorderKind::Reposition, Some(s), Some(ns), Some(lim)) =>
+                    if s >= 0 &&
+                      s < len &&
+                      ns >= 0 &&
+                      ns < len &&
+                      lim > 0 &&
+                      lim <= len - s &&
+                      lim <= len - ns {
+                      if s != ns {
+                        let lo = if s < ns { s } else { ns }
+                        let hi = (if s > ns { s } else { ns }) + lim
+                        for idx = lo; idx < hi; idx = idx + 1 {
+                          indicators[idx].set(is_applied_selected(idx))
+                        }
+                      }
+                    } else {
+                      for i = 0; i < info.moves.length(); i = i + 1 {
+                        let (_, new_idx) = info.moves[i]
+                        indicators[new_idx].set(is_applied_selected(new_idx))
+                      }
+                    }
+                  _ =>
+                    for i = 0; i < info.moves.length(); i = i + 1 {
+                      let (_, new_idx) = info.moves[i]
+                      indicators[new_idx].set(is_applied_selected(new_idx))
+                    }
                 }
               }
               @patch.ListPatch::Clear(deleted=_) => {
@@ -238,11 +292,16 @@ pub fn[T] create_index_key_selection(
                 }
                 indicators.clear()
                 let new_len = new_items.length()
+                indicators.reserve_capacity(new_len)
                 let entries : Array[(T, @core.Atom[Bool])] = Array(
                   capacity=new_len,
                 )
                 for i = 0; i < new_len; i = i + 1 {
-                  let ind = @core.Atom::new(rt, is_applied_selected(i))
+                  let ind = @core.Atom::new_with_eq(
+                    rt,
+                    is_applied_selected(i),
+                    bool_eq,
+                  )
                   indicators.push(ind)
                   entries.push((new_items[i], ind))
                 }
