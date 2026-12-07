@@ -471,6 +471,10 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     assert_eq(rt.active_ready_queue.length(), 0)
     assert_eq(rt.active_scheduled_queue.length(), 0)
     assert_eq(rt.active_wave_effects.length(), 0)
+    assert_eq(rt.active_wave_effect_gens.length(), 0)
+    assert_eq(rt.wave_roots.length(), 0)
+    assert_eq(rt.dirty_effects_buf.length(), 0)
+    assert_eq(rt.dirty_effect_gens_buf.length(), 0)
     if rt.batch_depth == 0 {
       assert_eq(rt.pending_dirty_roots.length(), 0)
     }
@@ -3651,4 +3655,482 @@ test "wb: high-intensity Arena SlotMap 25-round recycling and stale-handle guard
   assert_true(rt.signals[0].gen > 10)
   assert_true(rt.effects[0].gen > 10)
   assert_diagnostics_consistent(rt)
+}
+
+///|
+test "wb: ping-pong wave_roots multi-wave cascade and mid-batch stale/recycled root safety" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  rt.with_scope(root, () => {
+    // 1. Multi-wave reentrant cascade bouncing between wave_roots & pending_dirty_roots
+    let w1 : Array[Atom[Int32]] = []
+    let w2 : Array[Atom[Int32]] = []
+    let log : Array[Int32] = []
+    for k = 0; k < 20; k = k + 1 {
+      let a = Atom::new(rt, 0)
+      let b = Atom::new(rt, 0)
+      w1.push(a)
+      w2.push(b)
+      let idx = k
+      let e1 = rt.create_manual_effect(fn() {
+        let v = a.peek()
+        log.push(idx * 10 + v)
+        if v == 1 {
+          b.set(1)
+        }
+      })
+      rt.manual_track(e1, a.id().unwrap())
+      let e2 = rt.create_manual_effect(fn() {
+        let v = b.peek()
+        if v == 1 {
+          a.set(2)
+        }
+      })
+      rt.manual_track(e2, b.id().unwrap())
+    }
+    rt.batch(fn() {
+      for k = 0; k < 20; k = k + 1 {
+        w1[k].set(1)
+      }
+    })
+    // Wave 1 runs all 20 e1 (v=1), Wave 2 runs all 20 e2 (sets w1=2), Wave 3 runs all 20 e1 (v=2)
+    assert_eq(log.length(), 40)
+    for k = 0; k < 20; k = k + 1 {
+      assert_eq(log[k], k * 10 + 1)
+      assert_eq(log[20 + k], k * 10 + 2)
+    }
+    assert_diagnostics_consistent(rt)
+
+    // 2. Stale & recycled dirty root inside a single batch:
+    //    Case A: dirty root disposed before flush -> ignored cleanly
+    let a_hits = Ref(0)
+    let a = Atom::new(rt, 0)
+    let a_idx = a.id().unwrap().index()
+    let ea = rt.create_manual_effect(fn() { a_hits.val += 1 })
+    rt.manual_track(ea, a.id().unwrap())
+    rt.batch(fn() {
+      a.set(1)
+      a.dispose()
+    })
+    assert_eq(a_hits.val, 0)
+    assert_diagnostics_consistent(rt)
+
+    //    Case B: dirty root disposed & slot recycled by untouched Atom B -> B must NOT fire
+    let b_hits = Ref(0)
+    let a2 = Atom::new(rt, 0)
+    assert_eq(a2.id().unwrap().index(), a_idx)
+    let ea2 = rt.create_manual_effect(fn() { b_hits.val += 10 })
+    rt.manual_track(ea2, a2.id().unwrap())
+    rt.batch(() => {
+      a2.set(1)
+      a2.dispose()
+      let b = Atom::new(rt, 100)
+      assert_eq(b.id().unwrap().index(), a_idx)
+      let eb = rt.create_manual_effect(fn() { b_hits.val += 1 })
+      rt.manual_track(eb, b.id().unwrap())
+    })
+    assert_eq(b_hits.val, 0)
+    assert_diagnostics_consistent(rt)
+
+    //    Case C: dirty root disposed, recycled into Atom C, AND Atom C also dirtied
+    //    in the same batch (duplicate index in pending_dirty_roots) -> C fires ONCE
+    let c_hits = Ref(0)
+    let a3 = Atom::new(rt, 0)
+    let a3_idx = a3.id().unwrap().index()
+    let ea3 = rt.create_manual_effect(fn() { c_hits.val += 100 })
+    rt.manual_track(ea3, a3.id().unwrap())
+    rt.batch(() => {
+      a3.set(1)
+      a3.dispose()
+      let c = Atom::new(rt, 0)
+      assert_eq(c.id().unwrap().index(), a3_idx)
+      let ec = rt.create_manual_effect(fn() { c_hits.val += 1 })
+      rt.manual_track(ec, c.id().unwrap())
+      c.set(2)
+    })
+    assert_eq(c_hits.val, 1)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: large out-of-order wave effect heapsort and post-phase-2 suffix sort order" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  // Build 4 depth tiers (-1 detached, 0 root, 1 child, 2 grandchild) with 96 total effects (> 32 heapsort threshold)
+  let child = root.with_scope(fn() { rt.create_scope() })
+  let grandchild = child.with_scope(fn() { rt.create_scope() })
+  let detached = rt.create_detached_scope()
+  let atoms : Array[Atom[Int32]] = []
+  let expected_order : Array[Int32] = []
+  let actual_order : Array[Int32] = []
+
+  // Create effects interleaved across depths so creation_seq and owner_depth both matter
+  let d_neg1 : Array[Int32] = []
+  let d_0 : Array[Int32] = []
+  let d_1 : Array[Int32] = []
+  let d_2 : Array[Int32] = []
+  for k = 0; k < 96; k = k + 1 {
+    let tier = k % 4
+    let tag = k
+    if tier == 0 {
+      // depth -1 (unowned)
+      let a = Atom::new(rt, 0)
+      let e = rt.create_manual_effect(fn() { actual_order.push(tag) })
+      rt.manual_track(e, a.id().unwrap())
+      atoms.push(a)
+      d_neg1.push(tag)
+      detached.on_cleanup(fn() {
+        rt.dispose_effect(e)
+        a.dispose()
+      })
+    } else if tier == 1 {
+      root.with_scope(fn() {
+        let a = Atom::new(rt, 0)
+        let e = rt.create_manual_effect(fn() { actual_order.push(tag) })
+        rt.manual_track(e, a.id().unwrap())
+        atoms.push(a)
+        d_0.push(tag)
+      })
+    } else if tier == 2 {
+      child.with_scope(fn() {
+        let a = Atom::new(rt, 0)
+        let e = rt.create_manual_effect(fn() { actual_order.push(tag) })
+        rt.manual_track(e, a.id().unwrap())
+        atoms.push(a)
+        d_1.push(tag)
+      })
+    } else {
+      grandchild.with_scope(fn() {
+        let a = Atom::new(rt, 0)
+        let e = rt.create_manual_effect(fn() { actual_order.push(tag) })
+        rt.manual_track(e, a.id().unwrap())
+        atoms.push(a)
+        d_2.push(tag)
+      })
+    }
+  }
+  for x in d_neg1 {
+    expected_order.push(x)
+  }
+  for x in d_0 {
+    expected_order.push(x)
+  }
+  for x in d_1 {
+    expected_order.push(x)
+  }
+  for x in d_2 {
+    expected_order.push(x)
+  }
+
+  // Trigger in reverse order inside a batch -> exercises heapsort (len=96 > 32)
+  rt.batch(fn() {
+    let mut k = 95
+    while k >= 0 {
+      atoms[k].set(1)
+      k -= 1
+    }
+  })
+  assert_eq(actual_order, expected_order)
+  assert_diagnostics_consistent(rt)
+
+  // Trigger in pseudo-shuffled order
+  actual_order.clear()
+  rt.batch(fn() {
+    for k = 0; k < 96; k = k + 1 {
+      atoms[k * 37 % 96].set(2)
+    }
+  })
+  assert_eq(actual_order, expected_order)
+  assert_diagnostics_consistent(rt)
+
+  // Also test Phase 1 in-order + Phase 2 appends earlier-seq effect + mid-Phase-2 slot recycle!
+  let p2_log : Array[String] = []
+  root.with_scope(() => {
+    let a_comp = Atom::new(rt, 0)
+    let a_direct1 = Atom::new(rt, 0)
+    let a_direct2 = Atom::new(rt, 0)
+    // Earlier effect attached to Computed (queued in Phase 2, smaller creation_seq!)
+    let early_eff = rt.create_manual_effect(fn() { p2_log.push("early") })
+    // E0 will be queued in Phase 1, then disposed & recycled during Phase 2
+    let e0_ref : Ref[EffectId?] = Ref(None)
+    let recycled_eff_ref : Ref[EffectId?] = Ref(None)
+    let c_ref : Ref[Computed[Int32]?] = Ref(None)
+    let c = Computed::new(rt, fn() {
+      let v = a_comp.get()
+      if v == 1 {
+        match e0_ref.val {
+          Some(eid) => {
+            rt.dispose_effect(eid)
+            let fresh = rt.create_manual_effect(fn() { p2_log.push("recycled") })
+            match c_ref.val {
+              Some(comp) => rt.manual_track(fresh, comp.id())
+              None => ()
+            }
+            recycled_eff_ref.val = Some(fresh)
+          }
+          None => ()
+        }
+      }
+      v * 2
+    })
+    c_ref.val = Some(c)
+    rt.manual_track(early_eff, c.id())
+
+    let e0 = rt.create_manual_effect(fn() { p2_log.push("e0_dead") })
+    e0_ref.val = Some(e0)
+    rt.manual_track(e0, a_direct1.id().unwrap())
+    let e1 = rt.create_manual_effect(fn() { p2_log.push("e1") })
+    rt.manual_track(e1, a_direct2.id().unwrap())
+
+    rt.batch(fn() {
+      a_direct1.set(1)
+      a_direct2.set(1)
+      a_comp.set(1)
+    })
+    assert_eq(recycled_eff_ref.val.unwrap().index(), e0.index())
+    // Expected: "early" (smallest seq, added in Phase 2), "e1", "recycled" (largest seq, added in Phase 2)
+    // "e0_dead" must NOT run despite slot reuse!
+    assert_eq(p2_log, ["early", "e1", "recycled"])
+  })
+
+  root.dispose()
+  detached.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: mid-phase-3 scheduler flush and disposal preserve in_wave reset for subsequent waves" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let q = QueueScheduler::new()
+  let log : Array[String] = []
+
+  root.with_scope(() => {
+    let a1 = Atom::new(rt, 0)
+    let a2 = Atom::new(rt, 0)
+    let a3 = Atom::new(rt, 0)
+    let e3_ref : Ref[EffectId?] = Ref(None)
+    let e1 = rt.create_manual_effect(fn() {
+      log.push("e1:" + a1.peek().to_string())
+      if a1.peek() == 1 {
+        // Flush e2's queue scheduler while e2 is still later in Phase 3,
+        // and dispose e3 before Phase 3 reaches it!
+        q.flush()
+        match e3_ref.val {
+          Some(eid) => rt.dispose_effect(eid)
+          None => ()
+        }
+      }
+    })
+    let e2 = rt.create_manual_effect(scheduler=q, fn() {
+      log.push("e2:" + a2.peek().to_string())
+    })
+    let e3 = rt.create_manual_effect(fn() {
+      log.push("e3:" + a3.peek().to_string())
+    })
+    e3_ref.val = Some(e3)
+    rt.manual_track(e1, a1.id().unwrap())
+    rt.manual_track(e2, a2.id().unwrap())
+    rt.manual_track(e3, a3.id().unwrap())
+
+    // Prime e2 in q first so q.flush() inside e1 actually executes e2 and clears e2.dirty
+    a2.set(1)
+    assert_eq(q.pending_count(), 1)
+
+    rt.batch(fn() {
+      a1.set(1)
+      a2.set(2)
+      a3.set(1)
+    })
+    // e1 flushed q -> ran e2:2 (clearing e2.dirty), disposed e3 -> e3 must not run,
+    // and e2 must NOT be re-scheduled when Phase 3 reaches it, while its in_wave IS cleared!
+    assert_eq(log, ["e1:1", "e2:2"])
+    assert_eq(q.pending_count(), 0)
+    assert_false(rt.effects[e2.index()].in_wave)
+    assert_diagnostics_consistent(rt)
+
+    // Subsequent update to a2 MUST still queue & schedule e2 (proves in_wave was reset!)
+    a2.set(3)
+    assert_eq(q.pending_count(), 1)
+    q.flush()
+    assert_eq(log, ["e1:1", "e2:2", "e2:3"])
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: decoupled isolation, scope_frame_pool reuse, and paused-scope isolation" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let observed_scopes : Array[ScopeId?] = []
+  let observed_track_lens : Array[Int32] = []
+  let leaked_cleanup = Ref(false)
+
+  root.with_scope(() => {
+    let a = Atom::new(rt, 0)
+    let e = rt.create_manual_effect(fn() {
+      observed_scopes.push(rt.current_scope())
+      observed_track_lens.push(rt.tracking_stack.length())
+      rt.on_cleanup(fn() { leaked_cleanup.val = true })
+    })
+    rt.manual_track(e, a.id().unwrap())
+
+    // 1. Inside active scope with empty tracking_stack:
+    //    scope must be isolated (None), tracking_stack must stay len 0 (no needless Untracked),
+    //    and scope_frame_pool size stays tiny (reused across 50 notifications).
+    for k = 1; k <= 50; k = k + 1 {
+      a.set(k)
+    }
+    assert_eq(rt.current_scope(), Some(root.id()))
+    assert_eq(observed_scopes.length(), 50)
+    assert_eq(observed_scopes[0], None)
+    assert_eq(observed_scopes[49], None)
+    assert_eq(observed_track_lens[0], 0)
+    assert_eq(observed_track_lens[49], 0)
+    assert_true(rt.scope_frame_pool.length() <= 2)
+    assert_false(leaked_cleanup.val)
+
+    // 2. Inside paused scope (scope: Some(root), paused: 1):
+    //    current_scope() inside effect must STILL be isolated (None),
+    //    and rt.on_cleanup inside effect must NOT attach to root!
+    observed_scopes.clear()
+    rt.pause_collect_child()
+    a.set(51)
+    rt.resume_collect_child()
+    assert_eq(observed_scopes, [None])
+    assert_false(leaked_cleanup.val)
+
+    // 3. Inside without_owner (scope: None):
+    observed_scopes.clear()
+    rt.without_owner(() => {
+      assert_eq(rt.current_scope(), None)
+      a.set(52)
+      assert_eq(rt.current_scope(), None)
+    })
+    assert_eq(observed_scopes, [None])
+    assert_eq(rt.current_scope(), Some(root.id()))
+  })
+
+  // 4. Outside any scope (scope_stack empty) while inside tracking:
+  //    tracking IS isolated (outer autorun does not track reads in triggered effect),
+  //    and scope_stack stays empty!
+  let s_outer = rt.create_scope()
+  let inner_read = s_outer.with_scope(fn() { Atom::new(rt, 10) })
+  let trigger = s_outer.with_scope(fn() { Atom::new(rt, 0) })
+  let outer_runs = Ref(0)
+  let inner_scope_lens : Array[Int32] = []
+  let trig_eff = s_outer.with_scope(fn() {
+    let e = rt.create_manual_effect(fn() {
+      inner_scope_lens.push(rt.scope_stack.length())
+      ignore(inner_read.get())
+    })
+    rt.manual_track(e, trigger.id().unwrap())
+    e
+  })
+  ignore(trig_eff)
+  let ar = autorun(rt, fn() {
+    outer_runs.val += 1
+    if outer_runs.val == 1 {
+      trigger.set(1)
+    }
+  })
+  assert_eq(outer_runs.val, 1)
+  // outer autorun must NOT have tracked `inner_read`!
+  inner_read.set(20)
+  assert_eq(outer_runs.val, 1)
+  ar.dispose()
+  s_outer.dispose()
+  root.dispose()
+  assert_false(leaked_cleanup.val)
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: run_effect_guarded self-dispose and slot-recycle safety + Atom slot recycling into Computed" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+
+  root.with_scope(() => {
+    // 1. Effect self-disposes and immediately recycles its own slot during cb()
+    let trig = Atom::new(rt, 0)
+    let self_id_ref : Ref[EffectId?] = Ref(None)
+    let replacement_ref : Ref[EffectId?] = Ref(None)
+    let e = rt.create_manual_effect(fn() {
+      let old_id = self_id_ref.val.unwrap()
+      rt.dispose_effect(old_id)
+      let repl = rt.create_manual_effect(fn() { () })
+      // Mark replacement as pending_rerun artificially to verify outer
+      // run_effect_guarded_active does NOT clobber the new generation's flags!
+      rt.effects[repl.index()].pending_rerun = true
+      replacement_ref.val = Some(repl)
+    })
+    self_id_ref.val = Some(e)
+    rt.manual_track(e, trig.id().unwrap())
+    trig.set(1)
+    let repl = replacement_ref.val.unwrap()
+    assert_eq(repl.index(), e.index())
+    assert_true(repl.gen() != e.gen())
+    assert_true(rt.is_effect_alive(repl))
+    assert_true(rt.effects[repl.index()].pending_rerun)
+    rt.effects[repl.index()].pending_rerun = false
+    rt.dispose_effect(repl)
+    assert_diagnostics_consistent(rt)
+
+    // 2. Atom::new (flattened Mutable + hoisted default_atom_eq), Option[Int32],
+    //    custom eq, on_change batch coalescing, and recycling Atom slots into Computed slots
+    let opt_atom : Atom[Int32?] = Atom::new(rt, Some(1))
+    let opt_changes : Array[(Int32?, Int32?)] = []
+    let oc = on_change(rt, opt_atom, fn(old, next) {
+      opt_changes.push((old, next))
+    })
+    opt_atom.set(Some(1)) // equal -> short-circuit
+    opt_atom.set(None)
+    rt.batch(fn() {
+      opt_atom.set(Some(5))
+      opt_atom.set(None) // back to pre-batch value -> 0 notifications
+    })
+    opt_atom.update(fn(_) { Some(42) })
+    assert_eq(opt_changes, [(Some(1), None), (None, Some(42))])
+    oc.dispose()
+
+    // Recycle 64 Atom slots and reallocate them as Computeds to verify alloc_signal clean state
+    let tmp_scope = rt.create_scope()
+    let tmp_atoms : Array[Atom[Int32]] = []
+    tmp_scope.with_scope(fn() {
+      for k = 0; k < 64; k = k + 1 {
+        let a = Atom::new(rt, k)
+        a.set(k + 1)
+        tmp_atoms.push(a)
+      }
+    })
+    tmp_scope.dispose()
+    assert_diagnostics_consistent(rt)
+
+    let src = Atom::new(rt, 10)
+    let comps : Array[Computed[Int32]] = []
+    for k = 0; k < 64; k = k + 1 {
+      let off = k
+      comps.push(Computed::new(rt, fn() { src.get() + off }))
+    }
+    src.set(20)
+    assert_eq(comps[0].get(), 20)
+    assert_eq(comps[63].get(), 83)
+    assert_diagnostics_consistent(rt)
+  })
+
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
 }
