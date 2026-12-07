@@ -38,8 +38,8 @@ pub fn[T] Runtime::with_scope(
   if !physical_equal(self, scope.rt) {
     abort("OwnerScope belongs to a different Runtime")
   }
-  self.scope_stack.push({ scope: Some(scope.id), paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(Some(scope.id))
+  defer self.pop_scope_frame()
   f()
 }
 
@@ -50,8 +50,8 @@ pub fn[T] Runtime::without_owner(
   self : Runtime,
   f : () -> T raise?,
 ) -> T raise? {
-  self.scope_stack.push({ scope: None, paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(None)
+  defer self.pop_scope_frame()
   f()
 }
 
@@ -82,7 +82,7 @@ pub fn Runtime::resume_collect_child(self : Runtime) -> Unit {
 /// Safe no-op if there is no active live scope.
 pub fn Runtime::on_cleanup(self : Runtime, cb : () -> Unit) -> Unit {
   match self.current_scope() {
-    Some(scope_id) => self.scopes[scope_id.index].cleanups.push(cb)
+    Some(scope_id) => self.scopes[scope_id.index].push_cleanup(cb)
     None => ()
   }
 }
@@ -105,7 +105,7 @@ pub fn OwnerScope::is_alive(self : OwnerScope) -> Bool {
 /// currently disposing.
 pub fn OwnerScope::on_cleanup(self : OwnerScope, cb : () -> Unit) -> Unit {
   if self.rt.is_scope_active(self.id) {
-    self.rt.scopes[self.id.index].cleanups.push(cb)
+    self.rt.scopes[self.id.index].push_cleanup(cb)
   }
 }
 

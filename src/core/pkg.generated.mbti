@@ -129,10 +129,12 @@ pub fn Runtime::enter_batch(Self) -> Unit
 pub fn Runtime::enter_dep_probe(Self, Array[SignalId]) -> Unit
 pub fn Runtime::enter_scope(Self, OwnerScope) -> Unit
 pub fn Runtime::enter_untrack(Self) -> Unit
+pub fn Runtime::enter_without_owner(Self) -> Unit
 pub fn Runtime::exit_batch(Self) -> Unit
 pub fn Runtime::exit_dep_probe(Self) -> Unit
 pub fn Runtime::exit_scope(Self) -> Unit
 pub fn Runtime::exit_untrack(Self) -> Unit
+pub fn Runtime::exit_without_owner(Self) -> Unit
 pub fn Runtime::has_subscribers(Self, SignalId) -> Bool
 pub fn Runtime::in_batch(Self) -> Bool
 pub fn Runtime::is_effect_alive(Self, EffectId) -> Bool

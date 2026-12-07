@@ -285,3 +285,167 @@ test "panic with_scope rejects scope from another runtime" {
   let scope2 = rt2.create_scope()
   rt1.with_scope(scope2, fn() { () })
 }
+
+///|
+test "enter_without_owner and exit_without_owner detach ownership and nest cleanly" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let inner = rt.create_detached_scope()
+  let events : Array[String] = []
+
+  // Extra exit_without_owner on empty stack is a safe no-op
+  rt.exit_without_owner()
+  assert_eq(rt.current_scope(), None)
+
+  let mut detached_scope : @core.OwnerScope? = None
+  let mut detached_atom : @core.Atom[Int32]? = None
+  let mut detached_comp : @core.Computed[Int32]? = None
+  let mut detached_eff : @core.EffectHandle? = None
+  let mut detached_custom : @core.SignalId? = None
+  let mut inner_atom : @core.Atom[Int32]? = None
+  let mut root_atom : @core.Atom[Int32]? = None
+
+  root.with_scope(() => {
+    assert_eq(rt.current_scope(), Some(root.id()))
+
+    rt.enter_without_owner()
+    assert_eq(rt.current_scope(), None)
+
+    // on_cleanup inside detached frame is a safe no-op (never leaks to root)
+    rt.on_cleanup(fn() { events.push("detached-noop") })
+
+    // Pause on detached frame must not affect outer root frame after exit
+    rt.pause_collect_child()
+    detached_scope = Some(rt.create_scope())
+    let da = @core.Atom::new(rt, 10)
+    detached_atom = Some(da)
+    detached_comp = Some(@core.Computed::new(rt, fn() { da.get() * 2 }))
+    detached_eff = Some(@core.autorun(rt, fn() { ignore(da.get()) }))
+    detached_custom = Some(rt.create_custom_signal())
+
+    // Nested enter_scope inside enter_without_owner collects into inner
+    rt.enter_scope(inner)
+    assert_eq(rt.current_scope(), Some(inner.id()))
+    inner_atom = Some(@core.Atom::new(rt, 99))
+    rt.exit_scope()
+    assert_eq(rt.current_scope(), None)
+
+    // Nested enter_without_owner restores one level at a time
+    rt.enter_without_owner()
+    assert_eq(rt.current_scope(), None)
+    rt.exit_without_owner()
+    assert_eq(rt.current_scope(), None)
+
+    rt.exit_without_owner()
+
+    // Back under root (unpaused!)
+    assert_eq(rt.current_scope(), Some(root.id()))
+    root_atom = Some(@core.Atom::new(rt, 1))
+    rt.on_cleanup(fn() { events.push("root-cleanup") })
+  })
+
+  // Disposing root disposes only root and root_atom
+  root.dispose()
+  assert_eq(events, ["root-cleanup"])
+  assert_false(root.is_alive())
+  assert_false(root_atom.unwrap().is_alive())
+
+  // Detached and inner-owned resources all survive root disposal
+  assert_true(detached_scope.unwrap().is_alive())
+  assert_true(detached_atom.unwrap().is_alive())
+  assert_true(detached_comp.unwrap().is_alive())
+  assert_true(detached_eff.unwrap().is_alive())
+  assert_true(rt.is_signal_alive(detached_custom.unwrap()))
+  assert_true(inner.is_alive())
+  assert_true(inner_atom.unwrap().is_alive())
+
+  // Clean up remaining resources
+  inner.dispose()
+  assert_false(inner_atom.unwrap().is_alive())
+  detached_eff.unwrap().dispose()
+  detached_comp.unwrap().dispose()
+  detached_atom.unwrap().dispose()
+  rt.dispose_signal(detached_custom.unwrap())
+  detached_scope.unwrap().dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "is_scope_empty and empty-scope disposal preserve sibling order and LIFO cleanups" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  assert_true(rt.is_scope_empty(root.id()))
+
+  let src = @core.Atom::new(rt, 0)
+  let events : Array[String] = []
+
+  // Child attachment toggles is_scope_empty, detaching restores true
+  let c_temp = root.with_scope(fn() { rt.create_scope() })
+  assert_false(rt.is_scope_empty(root.id()))
+  assert_true(rt.is_scope_empty(c_temp.id()))
+  c_temp.dispose()
+  assert_true(rt.is_scope_empty(c_temp.id()))
+  assert_true(rt.is_scope_empty(root.id()))
+
+  // Signal attachment toggles is_scope_empty, manual dispose restores true
+  let a_temp = root.with_scope(fn() { @core.Atom::new(rt, 1) })
+  assert_false(rt.is_scope_empty(root.id()))
+  a_temp.dispose()
+  assert_true(rt.is_scope_empty(root.id()))
+
+  // Effect attachment toggles is_scope_empty, manual dispose restores true
+  let e_temp = root.with_scope(fn() {
+    @core.autorun(rt, fn() { ignore(src.get()) })
+  })
+  assert_false(rt.is_scope_empty(root.id()))
+  e_temp.dispose()
+  assert_true(rt.is_scope_empty(root.id()))
+
+  // Dispose empty siblings (first, middle, last) inside active scope & tracking
+  let children : Array[@core.OwnerScope] = []
+  root.with_scope(() => {
+    rt.on_cleanup(fn() { events.push("root-1") })
+    rt.on_cleanup(fn() { events.push("root-2") })
+    for i = 0; i < 5; i = i + 1 {
+      let ch = rt.create_scope()
+      if i == 1 || i == 3 {
+        let label = "c-\{i}"
+        ch.on_cleanup(fn() { events.push(label) })
+      }
+      children.push(ch)
+    }
+  })
+
+  // Dispose empty children [0], [2], [4] while inside active autorun & with_scope
+  let watcher = @core.autorun(rt, fn() {
+    ignore(src.get())
+    root.with_scope(fn() {
+      if children[0].is_alive() {
+        children[0].dispose()
+        children[2].dispose()
+        children[4].dispose()
+      }
+    })
+  })
+  assert_false(children[0].is_alive())
+  assert_true(children[1].is_alive())
+  assert_false(children[2].is_alive())
+  assert_true(children[3].is_alive())
+  assert_false(children[4].is_alive())
+  assert_eq(events, [])
+
+  // Remaining children [1], [3] still dispose before root's LIFO cleanups
+  root.dispose()
+  assert_eq(events.length(), 4)
+  assert_eq(events[2], "root-2")
+  assert_eq(events[3], "root-1")
+  assert_true(
+    (events[0] == "c-3" && events[1] == "c-1") ||
+    (events[0] == "c-1" && events[1] == "c-3"),
+  )
+
+  watcher.dispose()
+  src.dispose()
+  assert_true(rt.is_scope_empty(root.id()))
+  assert_true(rt.diagnostics().is_clean())
+}
