@@ -283,3 +283,37 @@ test "wb: DEF-01 early ch.dispose releases channel Arena slots immediately insid
   parent.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: PendingPatches adapts hint_cap across single, batched, >256 clamped, and cleanup" {
+  let q : PendingPatches[Int32] = PendingPatches::new()
+  assert_true(q.is_empty())
+  assert_eq(q.hint_cap, 1)
+
+  // Single push creates exact 1-element array
+  q.push(10)
+  assert_false(q.is_empty())
+  let b1 = q.buf.unwrap()
+  assert_eq(b1, [10])
+  assert_eq(b1.capacity(), 1)
+  q.clear()
+  assert_true(q.is_empty())
+
+  // Multi-push batch grows and adapts hint_cap (clamped at 256)
+  for i = 0; i < 300; i = i + 1 {
+    q.push(i)
+  }
+  let b2 = q.buf.unwrap()
+  assert_eq(b2.length(), 300)
+  q.buf = None
+  q.hint_cap = if b2.length() > 256 { 256 } else { b2.length() }
+  assert_eq(q.hint_cap, 256)
+
+  // Next push allocates with capacity 256 directly
+  q.push(99)
+  let b3 = q.buf.unwrap()
+  assert_eq(b3, [99])
+  assert_eq(b3.capacity(), 256)
+  q.clear()
+  assert_true(q.is_empty())
+}

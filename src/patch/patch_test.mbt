@@ -2010,3 +2010,102 @@ test "panic ReorderInfo::from_permutation duplicate index aborts" {
 test "panic ReorderInfo::from_permutation out of range index aborts" {
   ignore(@patch.ReorderInfo::from_permutation(Sort, [0, 3, 1]))
 }
+
+///|
+test "PatchChannel::on_patch ownership transfer: retained arrays, handler mutation, adaptive batch sizing, and reentrancy" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let retained : Array[Array[Int32]] = []
+  let mutated_seen : Array[Array[Int32]] = []
+  let ch = root.with_scope(fn() {
+    let ch : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ignore(ch.on_patch(fn(ps) { retained.push(ps) }))
+    ignore(
+      ch.on_patch(fn(ps) {
+        let snap = ps.copy()
+        mutated_seen.push(snap)
+        // Mutating received array must not affect sibling subscribers or future emissions
+        ps.push(-999)
+        ps.clear()
+      }),
+    )
+    ch
+  })
+
+  // Consecutive single-patch emissions
+  ch.emit(1)
+  ch.emit(2)
+  ch.emit(3)
+  assert_eq(retained, [[1], [2], [3]])
+  assert_eq(mutated_seen, [[1], [2], [3]])
+
+  // Multi-patch batch (10 patches)
+  rt.batch(fn() {
+    for i = 0; i < 10; i = i + 1 {
+      ch.emit(100 + i)
+    }
+  })
+  assert_eq(retained[3], [100, 101, 102, 103, 104, 105, 106, 107, 108, 109])
+
+  // Large batch (> 256 patches) exercising hint_cap clamp at 256
+  let expected_large : Array[Int32] = []
+  rt.batch(fn() {
+    for i = 0; i < 300; i = i + 1 {
+      ch.emit(1000 + i)
+      expected_large.push(1000 + i)
+    }
+  })
+  assert_eq(retained[4], expected_large)
+
+  // Shrink back to single-patch and then emit_batch
+  ch.emit(42)
+  ch.emit_batch([7])
+  ch.emit_batch([8, 9, 10])
+  assert_eq(retained[5], [42])
+  assert_eq(retained[6], [7])
+  assert_eq(retained[7], [8, 9, 10])
+
+  // Earlier retained arrays are completely uncorrupted
+  assert_eq(retained[0], [1])
+  assert_eq(retained[1], [2])
+  assert_eq(retained[2], [3])
+  assert_eq(retained[3].length(), 10)
+  assert_eq(retained[4].length(), 300)
+  assert_eq(mutated_seen, retained)
+
+  // Re-entrant emit inside on_patch must not mutate the in-flight batch
+  let reent_batches : Array[Array[Int32]] = []
+  let inflight_after_reent : Ref[Array[Int32]] = Ref([])
+  let ch2 = root.with_scope(fn() {
+    let c : @patch.PatchChannel[Int32] = @patch.PatchChannel::new(rt)
+    ignore(
+      c.on_patch(fn(ps) {
+        reent_batches.push(ps)
+        if ps == [1] {
+          c.emit(2)
+          // Snapshot in-flight ps after re-entrant emit to verify no aliasing mutation
+          inflight_after_reent.val = ps.copy()
+        }
+      }),
+    )
+    c
+  })
+  ch2.emit(1)
+  assert_eq(inflight_after_reent.val, [1])
+  assert_eq(reent_batches, [[1], [2]])
+
+  // Early disposal with pending patches inside batch leaks zero Arena slots
+  let dropped_hits = Ref(0)
+  let q = @core.QueueScheduler::new()
+  let ch3 = root.with_scope(fn() { @patch.PatchChannel::new(rt) })
+  let sub3 = root.with_scope(fn() {
+    ch3.on_patch(scheduler=q, fn(_ps) { dropped_hits.val += 1 })
+  })
+  ch3.emit_batch([1, 2, 3])
+  sub3.dispose()
+  q.flush()
+  assert_eq(dropped_hits.val, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

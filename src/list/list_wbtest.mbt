@@ -428,3 +428,52 @@ test "wb: stress >=100 dynamic RxList nodes keep fast paths clean and clear all 
   }
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: peek_for_each and peek_for_eachi never allocate index_sigs or length_atom and tolerate swap mid-iteration" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let list = root.with_scope(fn() { RxList::new(rt, [10, 20, 30]) })
+  let seen : Array[(Int32, Int32)] = []
+  root.with_scope(fn() {
+    ignore(
+      @core.autorun(rt, fn() {
+        list.peek_for_each(fn(_v) { () })
+        list.peek_for_eachi(fn(i, v) { seen.push((i, v)) })
+      }),
+    )
+  })
+  assert_eq(seen, [(0, 10), (1, 20), (2, 30)])
+  assert_eq(list.index_sigs.length(), 0)
+  assert_true(list.length_atom.val is None)
+
+  // With patch observer, clear() and replace_data() swap self.data ownership cleanly
+  let cleared_ref : Ref[Array[Int32]?] = Ref(None)
+  ignore(
+    root.with_scope(fn() {
+      list.on_change(fn(ps) {
+        for i = 0; i < ps.length(); i = i + 1 {
+          match ps[i] {
+            Clear(deleted~) => cleared_ref.val = Some(deleted)
+            _ => ()
+          }
+        }
+      })
+    }),
+  )
+  let old_backing = list.data
+  let mid_seen : Array[Int32] = []
+  list.peek_for_each(fn(v) {
+    mid_seen.push(v)
+    if v == 10 {
+      list.clear()
+    }
+  })
+  assert_eq(mid_seen, [10, 20, 30])
+  assert_eq(list.peek_array(), [])
+  assert_true(physical_equal(cleared_ref.val.unwrap(), old_backing))
+  assert_false(physical_equal(list.data, old_backing))
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
