@@ -81,15 +81,16 @@ pub fn[T] create_index_key_selection(
             }
           None => ()
         }
-      Multi(set) => {
-        let cur = set.peek_array()
-        for i = 0; i < cur.length(); i = i + 1 {
-          let idx = cur[i]
-          if idx >= new_len {
-            set.delete(idx)
+      Multi(set) =>
+        if set.peek_size() > 0 {
+          let cur = set.peek_array()
+          for i = 0; i < cur.length(); i = i + 1 {
+            let idx = cur[i]
+            if idx >= new_len {
+              set.delete(idx)
+            }
           }
         }
-      }
     }
   }
   let clear_state = fn() -> Unit {
@@ -123,9 +124,10 @@ pub fn[T] create_index_key_selection(
       ctx.on_cleanup(fn() { clear_state() })
       let items = source.peek_array()
       let len = items.length()
+      indicators.reserve_capacity(len)
       let entries : Array[(T, @core.Atom[Bool])] = Array(capacity=len)
       for i = 0; i < len; i = i + 1 {
-        let ind = @core.Atom::new(rt, is_applied_selected(i))
+        let ind = @core.Atom::new_with_eq(rt, is_applied_selected(i), bool_eq)
         indicators.push(ind)
         entries.push((items[i], ind))
       }
@@ -157,7 +159,11 @@ pub fn[T] create_index_key_selection(
                   capacity=ins_len,
                 )
                 for i = 0; i < ins_len; i = i + 1 {
-                  let ind = @core.Atom::new(rt, is_applied_selected(start + i))
+                  let ind = @core.Atom::new_with_eq(
+                    rt,
+                    is_applied_selected(start + i),
+                    bool_eq,
+                  )
                   new_inds.push(ind)
                   entries.push((inserted[i], ind))
                 }
@@ -237,11 +243,16 @@ pub fn[T] create_index_key_selection(
                 }
                 indicators.clear()
                 let new_len = new_items.length()
+                indicators.reserve_capacity(new_len)
                 let entries : Array[(T, @core.Atom[Bool])] = Array(
                   capacity=new_len,
                 )
                 for i = 0; i < new_len; i = i + 1 {
-                  let ind = @core.Atom::new(rt, is_applied_selected(i))
+                  let ind = @core.Atom::new_with_eq(
+                    rt,
+                    is_applied_selected(i),
+                    bool_eq,
+                  )
                   indicators.push(ind)
                   entries.push((new_items[i], ind))
                 }

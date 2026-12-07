@@ -1253,3 +1253,288 @@ test "panic mutating read-only create_selection output aborts" {
   let view = @selection.create_single_selection(source, selected)
   view.clear()
 }
+
+///|
+test "issue-8: auto_reset preserves absent selected values across Splice/SetAt/ReplaceAll/Clear" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    // 1. Single selection with absent value
+    let src = @list.RxList::new(rt, ["a", "b", "c"])
+    let sel : @core.Atom[String?] = @core.Atom::new(rt, Some("external"))
+    let view = @selection.create_single_selection(src, sel, auto_reset=true)
+    assert_eq(read_selection_flags(view), [false, false, false])
+
+    ignore(src.splice(0, 1))
+    assert_eq(sel.peek(), Some("external"))
+    src.set(0, "x")
+    assert_eq(sel.peek(), Some("external"))
+    src.replace_data(["p", "q"])
+    assert_eq(sel.peek(), Some("external"))
+    src.clear()
+    assert_eq(sel.peek(), Some("external"))
+
+    // Once "external" enters the list, it lights up; subsequent clear resets it.
+    src.push("external")
+    assert_eq(read_selection_flags(view), [true])
+    src.clear()
+    assert_eq(sel.peek(), None)
+
+    // 2. Multi selection preserving absent values while resetting removed source values
+    let msrc = @list.RxList::new(rt, ["a", "b", "c"])
+    let msel = @set.RxSet::new(rt, ["a", "b", "external"])
+    let mview = @selection.create_multi_selection(msrc, msel, auto_reset=true)
+    assert_eq(read_selection_flags(mview), [true, true, false])
+
+    // ReplaceAll retains "a", removes "b", leaves "external" untouched
+    msrc.replace_data(["a", "d"])
+    assert_true(msel.peek_has("a"))
+    assert_false(msel.peek_has("b"))
+    assert_true(msel.peek_has("external"))
+    assert_eq(read_selection_flags(mview), [true, false])
+
+    // Clear removes "a", keeps "external"
+    msrc.clear()
+    assert_false(msel.peek_has("a"))
+    assert_true(msel.peek_has("external"))
+    assert_eq(msel.peek_size(), 1)
+
+    // 3. create_selections mixed Single + Multi with absent values
+    let ssrc = @list.RxList::new(rt, ["k1", "k2"])
+    let ss1 : @core.Atom[String?] = @core.Atom::new(rt, Some("ghost"))
+    let ss2 = @set.RxSet::new(rt, ["k1", "ghost"])
+    let sview = @selection.create_selections(ssrc, [
+      (@selection.SelectionSource::Single(ss1), true),
+      (@selection.SelectionSource::Multi(ss2), true),
+    ])
+    ssrc.clear()
+    assert_eq(ss1.peek(), Some("ghost"))
+    assert_false(ss2.peek_has("k1"))
+    assert_true(ss2.peek_has("ghost"))
+    assert_eq(sview.peek_length(), 0)
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "issue-8: bulk empty-to-200 push_all, full splice clear/replace, Multi small-vs-large auto_reset" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    let batch1 : Array[Int32] = Array(capacity=200)
+    let batch2 : Array[Int32] = Array(capacity=200)
+    for i = 0; i < 200; i = i + 1 {
+      batch1.push(i)
+      batch2.push(i + 100)
+    }
+
+    // Single selection starting from empty source
+    let src = @list.RxList::empty(rt)
+    let sel : @core.Atom[Int32?] = @core.Atom::new(rt, Some(150))
+    let view = @selection.create_single_selection(src, sel, auto_reset=true)
+    src.push_all(batch1)
+    assert_eq(view.peek_length(), 200)
+    assert_true(view.peek_at(150).unwrap().1.peek())
+    assert_false(view.peek_at(50).unwrap().1.peek())
+
+    // ReplaceAll retaining 150 -> does NOT reset, indicator stays synced
+    src.replace_data(batch2)
+    assert_eq(sel.peek(), Some(150))
+    assert_true(view.peek_at(50).unwrap().1.peek())
+
+    // Full-range splice replacing entire list without 150 -> resets to None
+    ignore(src.splice(0, 200, inserted=[1, 2, 3]))
+    assert_eq(sel.peek(), None)
+    assert_eq(read_selection_flags(view), [false, false, false])
+
+    // Full-range splice deleting entire list (ins_len == 0)
+    sel.set(Some(2))
+    assert_eq(read_selection_flags(view), [false, true, false])
+    ignore(src.splice(0, 3))
+    assert_eq(sel.peek(), None)
+    assert_eq(view.peek_length(), 0)
+
+    // Multi selection: |set| < |deleted| (2 selected out of 200) on ReplaceAll & Clear
+    let msrc = @list.RxList::new(rt, batch1)
+    let msel = @set.RxSet::new(rt, [10, 150, 999])
+    let mview = @selection.create_multi_selection(msrc, msel, auto_reset=true)
+    msrc.replace_data(batch2)
+    assert_false(msel.peek_has(10))
+    assert_true(msel.peek_has(150))
+    assert_true(msel.peek_has(999))
+    assert_true(mview.peek_at(50).unwrap().1.peek())
+
+    // Multi selection: |set| > |deleted| (50 selected, deleting 1 item)
+    for i = 100; i < 150; i = i + 1 {
+      msel.add(i)
+    }
+    ignore(msrc.splice(0, 1))
+    assert_false(msel.peek_has(100))
+    assert_true(msel.peek_has(101))
+    assert_true(msel.peek_has(150))
+
+    msrc.clear()
+    assert_eq(msel.peek_size(), 1)
+    assert_true(msel.peek_has(999))
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "issue-8: multi-element Swap and Reposition (overlapping & non-overlapping) keep slots synced" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    let src = @list.RxList::new(rt, [0, 1, 2, 3, 4, 5, 6, 7])
+    let sel = @core.Atom::new(rt, Some(2))
+    let view = @selection.create_single_selection(src, sel, auto_reset=true)
+    let idx_sel = @core.Atom::new(rt, Some(2))
+    let idx_view = @selection.create_single_index_key_selection(
+      src,
+      idx_sel,
+      auto_reset=true,
+    )
+    let runs = Ref(0)
+    let mapped = @list_ops.map(view, fn(entry) {
+      let (_, flag) = entry
+      @core.Computed::new(rt, fn() {
+        runs.val += 1
+        flag.get()
+      })
+    })
+    assert_eq(read_bool_computeds(mapped), [
+      false, false, true, false, false, false, false, false,
+    ])
+    assert_eq(runs.val, 8)
+
+    // Multi-element swap: [1,2,3] <-> [5,6,7]
+    src.swap(1, 5, limit=3)
+    assert_eq(src.peek_array(), [0, 5, 6, 7, 4, 1, 2, 3])
+    assert_eq(read_bool_computeds(mapped), [
+      false, false, false, false, false, false, true, false,
+    ])
+    assert_eq(runs.val, 8)
+    assert_eq(read_selection_flags(idx_view), [
+      false, false, true, false, false, false, false, false,
+    ])
+
+    // Multi-element overlapping backward reposition: [4,1,2] at 4..7 -> 2..5
+    src.reposition(4, 2, limit=3)
+    assert_eq(src.peek_array(), [0, 5, 4, 1, 2, 6, 7, 3])
+    assert_eq(read_bool_computeds(mapped), [
+      false, false, false, false, true, false, false, false,
+    ])
+    assert_eq(runs.val, 8)
+    assert_eq(read_selection_flags(idx_view), [
+      false, false, true, false, false, false, false, false,
+    ])
+
+    // Multi-element overlapping forward reposition: [5,4,1] at 1..4 -> 2..5
+    src.reposition(1, 2, limit=3)
+    assert_eq(src.peek_array(), [0, 2, 5, 4, 1, 6, 7, 3])
+    assert_eq(read_bool_computeds(mapped), [
+      false, true, false, false, false, false, false, false,
+    ])
+    assert_eq(runs.val, 8)
+    assert_eq(read_selection_flags(idx_view), [
+      false, false, true, false, false, false, false, false,
+    ])
+
+    // Delete moved selected element at index 1 -> proves slot_indicators stayed aligned!
+    ignore(src.splice(1, 1))
+    assert_eq(sel.peek(), None)
+    assert_eq(read_selection_flags(view), [
+      false, false, false, false, false, false, false,
+    ])
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "issue-8: re-entrant source and selection mutation during reconcile_single" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    // Case 1: subscriber on old indicator removes the newly selected item re-entrantly
+    let src1 = @list.RxList::new(rt, ["a", "b", "c"])
+    let sel1 = @core.Atom::new(rt, Some("a"))
+    let view1 = @selection.create_single_selection(src1, sel1, auto_reset=true)
+    let flag_a = view1.peek_at(0).unwrap().1
+    let triggered1 = Ref(false)
+    ignore(
+      @core.autorun(rt, fn() {
+        if !flag_a.get() && !triggered1.val {
+          triggered1.val = true
+          // Delete "b" while switching "a" -> "b"
+          ignore(src1.splice(1, 1))
+        }
+      }),
+    )
+    sel1.set(Some("b"))
+    assert_eq(sel1.peek(), None)
+    assert_eq(read_selection_flags(view1), [false, false])
+
+    // Case 2: subscriber on old indicator pushes a duplicate of newly selected item
+    let src2 = @list.RxList::new(rt, ["a", "b"])
+    let sel2 = @core.Atom::new(rt, Some("a"))
+    let view2 = @selection.create_single_selection(src2, sel2, auto_reset=true)
+    let flag_a2 = view2.peek_at(0).unwrap().1
+    let triggered2 = Ref(false)
+    ignore(
+      @core.autorun(rt, fn() {
+        if !flag_a2.get() && !triggered2.val {
+          triggered2.val = true
+          src2.push("b")
+        }
+      }),
+    )
+    sel2.set(Some("b"))
+    assert_eq(sel2.peek(), Some("b"))
+    assert_eq(read_selection_flags(view2), [false, true, true])
+    sel2.set(Some("a"))
+    assert_eq(read_selection_flags(view2), [true, false, false])
+
+    // Case 3: subscriber on old indicator re-entrantly switches selected to "c"
+    let src3 = @list.RxList::new(rt, ["a", "b", "c"])
+    let sel3 = @core.Atom::new(rt, Some("a"))
+    let view3 = @selection.create_single_selection(src3, sel3, auto_reset=true)
+    let flag_a3 = view3.peek_at(0).unwrap().1
+    let triggered3 = Ref(false)
+    ignore(
+      @core.autorun(rt, fn() {
+        if !flag_a3.get() && !triggered3.val {
+          triggered3.val = true
+          sel3.set(Some("c"))
+        }
+      }),
+    )
+    sel3.set(Some("b"))
+    assert_eq(sel3.peek(), Some("c"))
+    assert_eq(read_selection_flags(view3), [false, false, true])
+
+    // Case 4: Multi selection with duplicate copies defers auto_reset until last copy removed
+    let msrc = @list.RxList::new(rt, ["a", "b", "a", "c"])
+    let msel = @set.RxSet::new(rt, ["a", "b"])
+    let mview = @selection.create_multi_selection(msrc, msel, auto_reset=true)
+    assert_eq(read_selection_flags(mview), [true, true, true, false])
+    // Remove primary copy of "a": second copy remains true, "a" stays in msel
+    ignore(msrc.splice(0, 1))
+    assert_true(msel.peek_has("a"))
+    assert_eq(read_selection_flags(mview), [true, true, false])
+    // Toggle "a" off and on in msel via promoted primary indicator
+    msel.delete("a")
+    assert_eq(read_selection_flags(mview), [true, false, false])
+    msel.add("a")
+    assert_eq(read_selection_flags(mview), [true, true, false])
+    // Remove last remaining copy of "a" -> auto_reset deletes "a" from msel
+    ignore(msrc.splice(1, 1))
+    assert_false(msel.peek_has("a"))
+    assert_true(msel.peek_has("b"))
+    assert_eq(read_selection_flags(mview), [true, false])
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

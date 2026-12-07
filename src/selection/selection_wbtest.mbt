@@ -29,32 +29,43 @@ test "wb: SelectionSpecState duplicate unregister uses physical identity and cle
       false,
       "wb",
     )
-    spec.applied_single.val = Some("a")
+    spec.applied_single = Some("a")
     let ind0 = spec.register_indicator(rt, "a")
+    assert_true(physical_equal(spec.item_to_indicator.get("a").unwrap(), ind0))
+    assert_true(spec.item_to_extra is None)
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), ind0))
+    assert_true(spec.applied_single_extra is None)
+
     let ind1 = spec.register_indicator(rt, "a")
-    assert_eq(spec.item_to_indicators.get("a").unwrap().length(), 2)
+    assert_true(physical_equal(spec.item_to_indicator.get("a").unwrap(), ind0))
+    assert_eq(spec.item_to_extra.unwrap().get("a").unwrap().length(), 1)
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), ind0))
+    assert_eq(spec.applied_single_extra.unwrap().length(), 1)
     assert_true(ind0.peek())
     assert_true(ind1.peek())
 
-    // Removing ind0 must leave ind1 alive and registered.
+    // Removing primary ind0 must promote ind1 to primary, clean item_to_extra, and update cache.
     spec.unregister_and_dispose("a", ind0)
     assert_false(ind0.is_alive())
     assert_true(ind1.is_alive())
-    assert_eq(spec.item_to_indicators.get("a").unwrap().length(), 1)
-    assert_true(
-      physical_equal(spec.item_to_indicators.get("a").unwrap()[0], ind1),
-    )
+    assert_true(physical_equal(spec.item_to_indicator.get("a").unwrap(), ind1))
+    assert_true(spec.item_to_extra is None)
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), ind1))
+    assert_true(spec.applied_single_extra is None)
 
     // Sole-writer reconcile_single flips remaining alive indicator.
     spec.reconcile_single(Some("b"))
     assert_false(ind1.peek())
+    assert_true(spec.applied_single_indicator is None)
     spec.reconcile_single(Some("a"))
     assert_true(ind1.peek())
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), ind1))
 
-    // Removing last copy deletes the map entry cleanly.
+    // Removing last copy deletes the map entry and clears cache cleanly.
     spec.unregister_and_dispose("a", ind1)
     assert_false(ind1.is_alive())
-    assert_false(spec.item_to_indicators.contains("a"))
+    assert_false(spec.item_to_indicator.contains("a"))
+    assert_true(spec.applied_single_indicator is None)
   })
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
@@ -165,6 +176,198 @@ test "wb: force_recompute cleanly resets state and preserves O(1) incremental up
     // Auto-reset still works after force_recompute.
     ignore(source.pop())
     assert_eq(idx_sel.peek(), None)
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: SelectionSpecState 3-way duplicates, primary promotion, extra removal, and cache invariants" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    let sel = @core.Atom::new(rt, Some("a"))
+    let spec = SelectionSpecState::new(
+      rt,
+      SelectionSource::Single(sel),
+      true,
+      "wb-dup3",
+    )
+    spec.applied_single = Some("a")
+    let a0 = spec.register_indicator(rt, "a")
+    let b0 = spec.register_indicator(rt, "b")
+    let a1 = spec.register_indicator(rt, "a")
+    let a2 = spec.register_indicator(rt, "a")
+
+    assert_true(a0.peek())
+    assert_true(a1.peek())
+    assert_true(a2.peek())
+    assert_false(b0.peek())
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), a0))
+    assert_eq(spec.applied_single_extra.unwrap().length(), 2)
+
+    // Remove unique key "b" while "a" still has duplicates in item_to_extra.
+    spec.unregister_and_dispose("b", b0)
+    assert_false(b0.is_alive())
+    assert_false(spec.item_to_indicator.contains("b"))
+    assert_true(spec.item_to_extra is Some(_))
+
+    // Remove an extra copy (a1) while 2 copies remain (a0 primary, a2 extra).
+    spec.unregister_and_dispose("a", a1)
+    assert_false(a1.is_alive())
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), a0))
+    assert_eq(spec.applied_single_extra.unwrap().length(), 1)
+    assert_true(physical_equal(spec.applied_single_extra.unwrap()[0], a2))
+
+    // Add a3 so a0 is primary and [a2, a3] are extras, then remove primary a0.
+    let a3 = spec.register_indicator(rt, "a")
+    assert_true(a3.peek())
+    assert_eq(spec.applied_single_extra.unwrap().length(), 2)
+    spec.unregister_and_dispose("a", a0)
+    assert_false(a0.is_alive())
+    // Promoted primary is a3, remaining extra is [a2].
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), a3))
+    assert_eq(spec.applied_single_extra.unwrap().length(), 1)
+    assert_true(physical_equal(spec.applied_single_extra.unwrap()[0], a2))
+
+    // Reconcile away to absent value clears both a3 and a2 via cached handles.
+    spec.reconcile_single(Some("missing"))
+    assert_false(a2.peek())
+    assert_false(a3.peek())
+    assert_true(spec.applied_single_indicator is None)
+    assert_true(spec.applied_single_extra is None)
+
+    // Reconcile back to "a" restores both cached primary and extra.
+    spec.reconcile_single(Some("a"))
+    assert_true(a2.peek())
+    assert_true(a3.peek())
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), a3))
+    assert_eq(spec.applied_single_extra.unwrap().length(), 1)
+
+    // Remove last extra a2: item_to_extra collapses back to None.
+    spec.unregister_and_dispose("a", a2)
+    assert_false(a2.is_alive())
+    assert_true(spec.item_to_extra is None)
+    assert_true(spec.applied_single_extra is None)
+    assert_true(physical_equal(spec.applied_single_indicator.unwrap(), a3))
+
+    // dispose_all_slots cleans everything cleanly.
+    spec.slot_indicators.push(a3)
+    spec.dispose_all_slots()
+    assert_false(a3.is_alive())
+    assert_true(spec.item_to_indicator.is_empty())
+    assert_true(spec.item_to_extra is None)
+    assert_true(spec.applied_single_indicator is None)
+    assert_true(spec.applied_single_extra is None)
+  })
+  scope.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: ReorderInfo::apply_to_array handles canonical Swap/Reposition in-place without materializing moves" {
+  // 1. Swap limit=1 with canonical lazy ReorderInfo
+  let a1 : Array[Int32] = [0, 1, 2, 3, 4, 5]
+  let swap1 = @patch.ReorderInfo::from_swap(1, 4, 1)
+  swap1.apply_to_array(a1)
+  assert_eq(a1, [0, 4, 2, 3, 1, 5])
+
+  // 2. Swap limit=2 with canonical lazy ReorderInfo
+  let a2 : Array[Int32] = [0, 1, 2, 3, 4, 5]
+  let swap2 = @patch.ReorderInfo::from_swap(0, 4, 2)
+  swap2.apply_to_array(a2)
+  assert_eq(a2, [4, 5, 2, 3, 0, 1])
+
+  // 3. Reposition forward limit=1 (head to tail)
+  let a3 : Array[Int32] = [0, 1, 2, 3, 4, 5]
+  let rep_fwd1 = @patch.ReorderInfo::from_reposition(0, 5, 1)
+  rep_fwd1.apply_to_array(a3)
+  assert_eq(a3, [1, 2, 3, 4, 5, 0])
+
+  // 4. Reposition backward limit=1 (tail to head)
+  let rep_bwd1 = @patch.ReorderInfo::from_reposition(5, 0, 1)
+  rep_bwd1.apply_to_array(a3)
+  assert_eq(a3, [0, 1, 2, 3, 4, 5])
+
+  // 5. Reposition forward limit=2 (overlapping)
+  let a5 : Array[Int32] = [0, 1, 2, 3, 4]
+  let rep_fwd_ov = @patch.ReorderInfo::from_reposition(1, 2, 2)
+  rep_fwd_ov.apply_to_array(a5)
+  assert_eq(a5, [0, 3, 1, 2, 4])
+
+  // 6. Reposition backward limit=2 (overlapping)
+  let a6 : Array[Int32] = [0, 1, 2, 3, 4]
+  let rep_bwd_ov = @patch.ReorderInfo::from_reposition(2, 1, 2)
+  rep_bwd_ov.apply_to_array(a6)
+  assert_eq(a6, [0, 2, 3, 1, 4])
+
+  // 7. Reposition forward & backward limit=3 (non-overlapping)
+  let a7 : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7]
+  @patch.ReorderInfo::from_reposition(1, 5, 3).apply_to_array(a7)
+  assert_eq(a7, [0, 4, 5, 6, 7, 1, 2, 3])
+  @patch.ReorderInfo::from_reposition(5, 1, 3).apply_to_array(a7)
+  assert_eq(a7, [0, 1, 2, 3, 4, 5, 6, 7])
+
+  // 8. No-op start == new_start
+  @patch.ReorderInfo::from_swap(2, 2, 2).apply_to_array(a7)
+  @patch.ReorderInfo::from_reposition(2, 2, 2).apply_to_array(a7)
+  assert_eq(a7, [0, 1, 2, 3, 4, 5, 6, 7])
+
+  // 9. Sort / Reorder explicit moves fallback
+  let a9 : Array[Int32] = [30, 10, 20]
+  @patch.ReorderInfo::from_moves(@patch.ReorderKind::Sort, [
+    (1, 0),
+    (2, 1),
+    (0, 2),
+  ]).apply_to_array(a9)
+  assert_eq(a9, [10, 20, 30])
+  @patch.ReorderInfo::from_moves(@patch.ReorderKind::Swap, [(0, 2), (2, 0)]).apply_to_array(
+    a9,
+  )
+  assert_eq(a9, [30, 20, 10])
+}
+
+///|
+test "wb: 1000-row create/replace/append/toggle/reorder/clear lifecycle has zero retained leaks" {
+  let rt = @core.Runtime::new()
+  let scope = rt.create_scope()
+  scope.with_scope(() => {
+    let rows_a : Array[Int32] = Array(capacity=1000)
+    let rows_b : Array[Int32] = Array(capacity=1000)
+    for i = 0; i < 1000; i = i + 1 {
+      rows_a.push(i)
+      rows_b.push(i + 1000)
+    }
+    let source = @list.RxList::new(rt, rows_a)
+    let selected : @core.Atom[Int32?] = @core.Atom::new(rt, Some(500))
+    let view = create_single_selection(source, selected, auto_reset=true)
+    let baseline_atoms = rt.diagnostics().active_atoms
+
+    // Toggle across rows, append 1000, splice back, reorder, replace, clear
+    for i = 0; i < 20; i = i + 1 {
+      selected.set(Some(i * 47 % 1000))
+    }
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms)
+
+    source.push_all(rows_b)
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms + 1000)
+    ignore(source.splice(1000, 1000))
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms)
+
+    source.swap(1, 998)
+    source.reposition(0, 999)
+    source.reposition(0, 500, limit=100)
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms)
+
+    source.replace_data(rows_b)
+    assert_eq(selected.peek(), None)
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms)
+
+    selected.set(Some(1500))
+    source.clear()
+    assert_eq(selected.peek(), None)
+    assert_eq(view.peek_length(), 0)
+    assert_eq(rt.diagnostics().active_atoms, baseline_atoms - 1000)
   })
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
