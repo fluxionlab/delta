@@ -28,10 +28,97 @@ priv struct ScopeSlot {
   mut eval_owner : SubscriberId?
   mut disposing : Bool
   mut depth : Int32
-  children : Array[ScopeId]
-  cleanups : Array[() -> Unit]
-  owned_signals : Array[SignalId]
-  owned_effects : Array[EffectId]
+  mut item_count : Int32
+  mut children : Array[ScopeId]?
+  mut cleanups : Array[() -> Unit]?
+  mut owned_signals : Array[SignalId]?
+  mut owned_effects : Array[EffectId]?
+}
+
+///|
+fn ScopeSlot::has_children(self : ScopeSlot) -> Bool {
+  match self.children {
+    Some(arr) => arr.length() > 0
+    None => false
+  }
+}
+
+///|
+fn ScopeSlot::has_owned_signals(self : ScopeSlot) -> Bool {
+  match self.owned_signals {
+    Some(arr) => arr.length() > 0
+    None => false
+  }
+}
+
+///|
+fn ScopeSlot::has_owned_effects(self : ScopeSlot) -> Bool {
+  match self.owned_effects {
+    Some(arr) => arr.length() > 0
+    None => false
+  }
+}
+
+///|
+fn ScopeSlot::is_empty(self : ScopeSlot) -> Bool {
+  self.item_count == 0
+}
+
+///|
+fn ScopeSlot::push_child(self : ScopeSlot, child_id : ScopeId) -> Int32 {
+  self.item_count += 1
+  match self.children {
+    Some(arr) => {
+      let pos = arr.length()
+      arr.push(child_id)
+      pos
+    }
+    None => {
+      self.children = Some([child_id])
+      0
+    }
+  }
+}
+
+///|
+fn ScopeSlot::push_cleanup(self : ScopeSlot, cb : () -> Unit) -> Unit {
+  self.item_count += 1
+  match self.cleanups {
+    Some(arr) => arr.push(cb)
+    None => self.cleanups = Some([cb])
+  }
+}
+
+///|
+fn ScopeSlot::push_owned_signal(self : ScopeSlot, sig_id : SignalId) -> Int32 {
+  self.item_count += 1
+  match self.owned_signals {
+    Some(arr) => {
+      let pos = arr.length()
+      arr.push(sig_id)
+      pos
+    }
+    None => {
+      self.owned_signals = Some([sig_id])
+      0
+    }
+  }
+}
+
+///|
+fn ScopeSlot::push_owned_effect(self : ScopeSlot, eff_id : EffectId) -> Int32 {
+  self.item_count += 1
+  match self.owned_effects {
+    Some(arr) => {
+      let pos = arr.length()
+      arr.push(eff_id)
+      pos
+    }
+    None => {
+      self.owned_effects = Some([eff_id])
+      0
+    }
+  }
 }
 
 ///|
@@ -115,6 +202,9 @@ fn EffectSlot::is_currently_scheduled(self : EffectSlot) -> Bool {
 
 ///|
 let empty_signal_ids : Array[SignalId] = []
+
+///|
+let noop_cleanup : () -> Unit = fn() { () }
 
 ///|
 priv struct ScopeFrame {
@@ -346,14 +436,7 @@ pub fn Runtime::is_scope_empty(self : Runtime, id : ScopeId) -> Bool {
     return true
   }
   let sc = self.scopes[idx]
-  !sc.alive ||
-  sc.gen != id.gen ||
-  (
-    sc.children.is_empty() &&
-    sc.owned_signals.is_empty() &&
-    sc.owned_effects.is_empty() &&
-    sc.cleanups.is_empty()
-  )
+  !sc.alive || sc.gen != id.gen || sc.is_empty()
 }
 
 ///|
@@ -401,6 +484,19 @@ pub fn Runtime::exit_scope(self : Runtime) -> Unit {
 }
 
 ///|
+/// Low-level zero-closure detached-owner push; must be paired with
+/// `exit_without_owner`.
+pub fn Runtime::enter_without_owner(self : Runtime) -> Unit {
+  self.push_scope_frame(None)
+}
+
+///|
+/// Low-level zero-closure detached-owner pop.
+pub fn Runtime::exit_without_owner(self : Runtime) -> Unit {
+  self.pop_scope_frame()
+}
+
+///|
 /// Low-level dependency probe: pushes a probe frame onto `tracking_stack`.
 /// Must be paired with `exit_dep_probe`.
 pub fn Runtime::enter_dep_probe(self : Runtime, out : Array[SignalId]) -> Unit {
@@ -430,26 +526,7 @@ pub fn Runtime::attach_probed_autorun_plain(
     Some(sc) =>
       if self.is_scope_alive(sc.id) {
         let sslot = self.scopes[sc.id.index]
-        let pos = sslot.parent_pos
-        sslot.parent_pos = -1
-        match sslot.parent {
-          Some(pid) => {
-            sslot.parent = None
-            if self.is_scope_alive(pid) {
-              let pchildren = self.scopes[pid.index].children
-              if pos >= 0 && pos < pchildren.length() {
-                let last_idx = pchildren.length() - 1
-                if pos != last_idx {
-                  let moved = pchildren[last_idx]
-                  pchildren[pos] = moved
-                  self.scopes[moved.index].parent_pos = pos
-                }
-                ignore(pchildren.pop())
-              }
-            }
-          }
-          None => ()
-        }
+        self.detach_scope_from_parent(sslot)
         sslot.eval_owner = Some(sub_id)
         let owner_depth = self.effects[id.index].owner_depth
         sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
@@ -490,26 +567,7 @@ pub fn Runtime::attach_probed_autorun(
     Some(sc) =>
       if self.is_scope_alive(sc.id) {
         let sslot = self.scopes[sc.id.index]
-        let pos = sslot.parent_pos
-        sslot.parent_pos = -1
-        match sslot.parent {
-          Some(pid) => {
-            sslot.parent = None
-            if self.is_scope_alive(pid) {
-              let pchildren = self.scopes[pid.index].children
-              if pos >= 0 && pos < pchildren.length() {
-                let last_idx = pchildren.length() - 1
-                if pos != last_idx {
-                  let moved = pchildren[last_idx]
-                  pchildren[pos] = moved
-                  self.scopes[moved.index].parent_pos = pos
-                }
-                ignore(pchildren.pop())
-              }
-            }
-          }
-          None => ()
-        }
+        self.detach_scope_from_parent(sslot)
         sslot.eval_owner = Some(sub_id)
         let owner_depth = self.effects[id.index].owner_depth
         sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
@@ -673,10 +731,13 @@ fn[T] Runtime::with_isolated_context(
   self : Runtime,
   f : () -> T raise?,
 ) -> T raise? {
+  if self.tracking_stack.is_empty() && self.scope_stack.is_empty() {
+    return f()
+  }
   self.tracking_stack.push(Untracked)
   defer ignore(self.tracking_stack.pop())
-  self.scope_stack.push({ scope: None, paused: 0, })
-  defer ignore(self.scope_stack.pop())
+  self.push_scope_frame(None)
+  defer self.pop_scope_frame()
   f()
 }
 
@@ -742,33 +803,39 @@ fn[T : Eq] array_contains(arr : Array[T], target : T) -> Bool {
 
 ///|
 fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
-  let resolved_parent = match parent {
-    Some(pid) => if self.is_scope_active(pid) { Some(pid) } else { None }
-    None => None
+  let mut resolved_parent : ScopeId? = None
+  let mut parent_slot : ScopeSlot? = None
+  let mut depth : Int32 = 0
+  match parent {
+    Some(pid) => {
+      let pidx = pid.index
+      if pidx >= 0 && pidx < self.scopes.length() {
+        let pslot = self.scopes[pidx]
+        if pslot.alive && !pslot.disposing && pslot.gen == pid.gen {
+          resolved_parent = Some(pid)
+          parent_slot = Some(pslot)
+          depth = pslot.depth + 1
+        }
+      }
+    }
+    None => ()
   }
-  let depth = match resolved_parent {
-    Some(pid) => self.scopes[pid.index].depth + 1
-    None => 0
-  }
-  let id : ScopeId = match self.free_scopes.pop() {
+  let (id, slot) : (ScopeId, ScopeSlot) = match self.free_scopes.pop() {
     Some(idx) => {
-      let slot = self.scopes[idx]
-      slot.alive = true
-      slot.parent = resolved_parent
-      slot.parent_pos = -1
-      slot.eval_owner = None
-      slot.disposing = false
-      slot.depth = depth
-      slot.children.clear()
-      slot.cleanups.clear()
-      slot.owned_signals.clear()
-      slot.owned_effects.clear()
-      { index: idx, gen: slot.gen, }
+      let s = self.scopes[idx]
+      s.alive = true
+      s.parent = resolved_parent
+      s.parent_pos = -1
+      s.eval_owner = None
+      s.disposing = false
+      s.depth = depth
+      s.item_count = 0
+      ({ index: idx, gen: s.gen, }, s)
     }
     None => {
       let idx = self.scopes.length()
       let gen = 1
-      self.scopes.push({
+      let s : ScopeSlot = {
         alive: true,
         gen,
         parent: resolved_parent,
@@ -776,22 +843,20 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
         eval_owner: None,
         disposing: false,
         depth,
-        children: [],
-        cleanups: [],
-        owned_signals: [],
-        owned_effects: [],
-      })
-      { index: idx, gen, }
+        item_count: 0,
+        children: None,
+        cleanups: None,
+        owned_signals: None,
+        owned_effects: None,
+      }
+      self.scopes.push(s)
+      ({ index: idx, gen, }, s)
     }
   }
   self.active_scopes += 1
   self.created_scopes += 1
-  match resolved_parent {
-    Some(pid) => {
-      let pchildren = self.scopes[pid.index].children
-      self.scopes[id.index].parent_pos = pchildren.length()
-      pchildren.push(id)
-    }
+  match parent_slot {
+    Some(pslot) => slot.parent_pos = pslot.push_child(id)
     None => ()
   }
   id
@@ -825,10 +890,7 @@ fn Runtime::alloc_eval_scope(
       slot.eval_owner = Some(eval_owner)
       slot.disposing = false
       slot.depth = depth
-      slot.children.clear()
-      slot.cleanups.clear()
-      slot.owned_signals.clear()
-      slot.owned_effects.clear()
+      slot.item_count = 0
       { index: idx, gen: slot.gen, }
     }
     None => {
@@ -842,10 +904,11 @@ fn Runtime::alloc_eval_scope(
         eval_owner: Some(eval_owner),
         disposing: false,
         depth,
-        children: [],
-        cleanups: [],
-        owned_signals: [],
-        owned_effects: [],
+        item_count: 0,
+        children: None,
+        cleanups: None,
+        owned_signals: None,
+        owned_effects: None,
       })
       { index: idx, gen, }
     }
@@ -862,83 +925,65 @@ fn Runtime::alloc_eval_scope(
 /// callback runs, preventing any cleanup mutation of external signals from
 /// resurrecting nodes in teardown.
 fn Runtime::mark_subtree_disposing(self : Runtime, id : ScopeId) -> Unit {
-  if !self.is_scope_alive(id) {
+  let idx = id.index
+  if idx < 0 || idx >= self.scopes.length() {
     return
   }
-  let slot = self.scopes[id.index]
-  if slot.disposing {
+  let slot = self.scopes[idx]
+  if !slot.alive || slot.gen != id.gen || slot.disposing {
     return
   }
   slot.disposing = true
-  for i = 0; i < slot.children.length(); i = i + 1 {
-    self.mark_subtree_disposing(slot.children[i])
+  if slot.item_count == 0 {
+    return
   }
-  for i = 0; i < slot.owned_effects.length(); i = i + 1 {
-    let eff_id = slot.owned_effects[i]
-    if self.is_effect_alive(eff_id) {
-      let eff_slot = self.effects[eff_id.index]
-      eff_slot.disposing = true
-      match eff_slot.eval_scope {
-        Some(esid) => self.mark_subtree_disposing(esid)
-        None => ()
+  match slot.children {
+    Some(children) =>
+      for i = 0; i < children.length(); i = i + 1 {
+        self.mark_subtree_disposing(children[i])
       }
-    }
+    None => ()
   }
-  for i = 0; i < slot.owned_signals.length(); i = i + 1 {
-    let sig_id = slot.owned_signals[i]
-    if self.is_signal_alive(sig_id) {
-      let sig_slot = self.signals[sig_id.index]
-      if sig_slot.kind == KIND_COMPUTED {
-        sig_slot.disposing = true
-        match sig_slot.eval_scope {
-          Some(esid) => self.mark_subtree_disposing(esid)
-          None => ()
+  match slot.owned_effects {
+    Some(oeffs) =>
+      for i = 0; i < oeffs.length(); i = i + 1 {
+        let eff_id = oeffs[i]
+        if self.is_effect_alive(eff_id) {
+          let eff_slot = self.effects[eff_id.index]
+          eff_slot.disposing = true
+          match eff_slot.eval_scope {
+            Some(esid) => self.mark_subtree_disposing(esid)
+            None => ()
+          }
         }
       }
-    }
+    None => ()
+  }
+  match slot.owned_signals {
+    Some(osigs) =>
+      for i = 0; i < osigs.length(); i = i + 1 {
+        let sig_id = osigs[i]
+        if self.is_signal_alive(sig_id) {
+          let sig_slot = self.signals[sig_id.index]
+          if sig_slot.kind == KIND_COMPUTED {
+            sig_slot.disposing = true
+            match sig_slot.eval_scope {
+              Some(esid) => self.mark_subtree_disposing(esid)
+              None => ()
+            }
+          }
+        }
+      }
+    None => ()
   }
 }
 
 ///|
-/// Idempotently disposes the scope identified by `id` along with all nested
-/// child scopes, owned effects & computed evaluation scopes, `on_cleanup`
-/// callbacks (LIFO), and remaining owned signals. Pre-disarms the entire
-/// disposing subtree before executing any user cleanup callback so mutations
-/// to external signals can never resurrect disposing nodes.
-pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
-  if !self.is_scope_alive(id) {
-    return
-  }
-  if self.tracking_stack.is_empty() && self.scope_stack.is_empty() {
-    self.dispose_scope_isolated(id)
-  } else {
-    self.tracking_stack.push(Untracked)
-    self.scope_stack.push({ scope: None, paused: 0, })
-    self.dispose_scope_isolated(id)
-    ignore(self.scope_stack.pop())
-    ignore(self.tracking_stack.pop())
-  }
-}
-
-///|
-fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
-  if !self.is_scope_alive(id) {
-    return
-  }
-  let slot = self.scopes[id.index]
-  if !slot.disposing {
-    // Leaf fast path: if empty, skip recursive mark_subtree_disposing.
-    if slot.children.is_empty() &&
-      slot.owned_effects.is_empty() &&
-      slot.owned_signals.is_empty() {
-      slot.disposing = true
-    } else {
-      self.mark_subtree_disposing(id)
-    }
-  }
-  slot.alive = false
-  slot.gen += 1
-  slot.disposing = false
+fn Runtime::clear_eval_owner_link(
+  self : Runtime,
+  id : ScopeId,
+  slot : ScopeSlot,
+) -> Unit {
   match slot.eval_owner {
     Some(owner_sub) => {
       slot.eval_owner = None
@@ -958,106 +1003,249 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
     }
     None => ()
   }
-  self.active_scopes -= 1
+}
 
-  // 1. Detach from parent scope in O(1).
+///|
+fn Runtime::detach_scope_from_parent(self : Runtime, slot : ScopeSlot) -> Unit {
   let pos = slot.parent_pos
   slot.parent_pos = -1
   match slot.parent {
     Some(pid) => {
       slot.parent = None
       if self.is_scope_alive(pid) {
-        let pchildren = self.scopes[pid.index].children
-        if pos >= 0 && pos < pchildren.length() {
-          let last_idx = pchildren.length() - 1
-          if pos != last_idx {
-            let moved = pchildren[last_idx]
-            pchildren[pos] = moved
-            self.scopes[moved.index].parent_pos = pos
-          }
-          ignore(pchildren.pop())
+        let pslot = self.scopes[pid.index]
+        match pslot.children {
+          Some(pchildren) =>
+            if pos >= 0 && pos < pchildren.length() {
+              let last_idx = pchildren.length() - 1
+              if pos != last_idx {
+                let moved = pchildren[last_idx]
+                pchildren[pos] = moved
+                self.scopes[moved.index].parent_pos = pos
+              }
+              ignore(pchildren.pop())
+              pslot.item_count -= 1
+            }
+          None => ()
         }
       }
     }
     None => ()
   }
+}
+
+///|
+/// Fast-path disposal for a live scope with zero children, cleanups, owned
+/// signals, and owned effects. Runs zero user callbacks and therefore requires
+/// no tracking/scope stack isolation frame.
+fn Runtime::dispose_empty_scope_slot(
+  self : Runtime,
+  id : ScopeId,
+  slot : ScopeSlot,
+) -> Unit {
+  slot.alive = false
+  slot.gen += 1
+  slot.disposing = false
+  if slot.eval_owner is Some(_) {
+    self.clear_eval_owner_link(id, slot)
+  }
+  self.active_scopes -= 1
+  if slot.parent is Some(_) {
+    self.detach_scope_from_parent(slot)
+  } else {
+    slot.parent_pos = -1
+  }
+  slot.depth = 0
+  slot.item_count = 0
+  self.free_scopes.push(id.index)
+}
+
+///|
+/// Idempotently disposes the scope identified by `id` along with all nested
+/// child scopes, owned effects & computed evaluation scopes, `on_cleanup`
+/// callbacks (LIFO), and remaining owned signals. Pre-disarms the entire
+/// disposing subtree before executing any user cleanup callback so mutations
+/// to external signals can never resurrect disposing nodes.
+pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
+  let idx = id.index
+  if idx < 0 || idx >= self.scopes.length() {
+    return
+  }
+  let slot = self.scopes[idx]
+  if !slot.alive || slot.gen != id.gen {
+    return
+  }
+  if slot.is_empty() {
+    self.dispose_empty_scope_slot(id, slot)
+    return
+  }
+  if self.tracking_stack.is_empty() && self.scope_stack.is_empty() {
+    self.dispose_scope_isolated(id)
+  } else {
+    self.tracking_stack.push(Untracked)
+    self.push_scope_frame(None)
+    self.dispose_scope_isolated(id)
+    self.pop_scope_frame()
+    ignore(self.tracking_stack.pop())
+  }
+}
+
+///|
+fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
+  let idx = id.index
+  if idx < 0 || idx >= self.scopes.length() {
+    return
+  }
+  let slot = self.scopes[idx]
+  if !slot.alive || slot.gen != id.gen {
+    return
+  }
+  if slot.is_empty() {
+    self.dispose_empty_scope_slot(id, slot)
+    return
+  }
+  if !slot.disposing {
+    // Leaf fast path: if only cleanups exist (no structural children), skip
+    // recursive mark_subtree_disposing.
+    if !slot.has_children() &&
+      !slot.has_owned_effects() &&
+      !slot.has_owned_signals() {
+      slot.disposing = true
+    } else {
+      self.mark_subtree_disposing(id)
+    }
+  }
+  slot.alive = false
+  slot.gen += 1
+  slot.disposing = false
+  if slot.eval_owner is Some(_) {
+    self.clear_eval_owner_link(id, slot)
+  }
+  self.active_scopes -= 1
+
+  // 1. Detach from parent scope in O(1).
+  if slot.parent is Some(_) {
+    self.detach_scope_from_parent(slot)
+  } else {
+    slot.parent_pos = -1
+  }
 
   // 2. Recursively dispose user child scopes in reverse order (D-02).
-  while slot.children.length() > 0 {
-    match slot.children.pop() {
-      Some(child_id) => {
-        if self.is_scope_alive(child_id) {
-          self.scopes[child_id.index].parent_pos = -1
+  match slot.children {
+    Some(children) =>
+      while children.length() > 0 {
+        match children.pop() {
+          Some(child_id) => {
+            let cidx = child_id.index
+            if cidx >= 0 && cidx < self.scopes.length() {
+              let cslot = self.scopes[cidx]
+              if cslot.alive && cslot.gen == child_id.gen {
+                cslot.parent = None
+                cslot.parent_pos = -1
+                if cslot.is_empty() {
+                  cslot.alive = false
+                  cslot.gen += 1
+                  cslot.disposing = false
+                  if cslot.eval_owner is Some(_) {
+                    self.clear_eval_owner_link(child_id, cslot)
+                  }
+                  cslot.depth = 0
+                  self.active_scopes -= 1
+                  self.free_scopes.push(cidx)
+                } else {
+                  self.dispose_scope_isolated(child_id)
+                }
+              }
+            }
+          }
+          None => break
         }
-        self.dispose_scope_isolated(child_id)
       }
-      None => break
-    }
+    None => ()
   }
 
   // 3. Dispose owned effects and owned Computed signals (inner-before-outer,
   //    each Effect / Computed solely owns & disposes its eval_scope) before
   //    this scope's own cleanups.
-  while slot.owned_effects.length() > 0 {
-    match slot.owned_effects.pop() {
-      Some(eff_id) => {
-        if self.is_effect_alive(eff_id) {
-          self.effects[eff_id.index].owner_pos = -1
+  match slot.owned_effects {
+    Some(oeffs) =>
+      while oeffs.length() > 0 {
+        match oeffs.pop() {
+          Some(eff_id) => {
+            if self.is_effect_alive(eff_id) {
+              self.effects[eff_id.index].owner_pos = -1
+            }
+            self.dispose_effect(eff_id)
+          }
+          None => break
         }
-        self.dispose_effect(eff_id)
       }
-      None => break
-    }
+    None => ()
   }
-  if slot.owned_signals.length() > 0 {
-    let mut has_computed = false
-    for i = 0; i < slot.owned_signals.length(); i = i + 1 {
-      let sig_id = slot.owned_signals[i]
-      if self.is_signal_alive(sig_id) &&
-        self.signals[sig_id.index].kind == KIND_COMPUTED {
-        has_computed = true
-        break
-      }
-    }
-    if has_computed {
-      let owned_computeds : Array[SignalId] = []
-      let mut idx = slot.owned_signals.length() - 1
-      while idx >= 0 {
-        let sig_id = slot.owned_signals[idx]
-        if self.is_signal_alive(sig_id) &&
-          self.signals[sig_id.index].kind == KIND_COMPUTED {
-          owned_computeds.push(sig_id)
+  match slot.owned_signals {
+    Some(osigs) =>
+      if osigs.length() > 0 {
+        let mut has_computed = false
+        for i = 0; i < osigs.length(); i = i + 1 {
+          let sig_id = osigs[i]
+          if self.is_signal_alive(sig_id) &&
+            self.signals[sig_id.index].kind == KIND_COMPUTED {
+            has_computed = true
+            break
+          }
         }
-        idx -= 1
+        if has_computed {
+          let owned_computeds : Array[SignalId] = []
+          let mut sig_idx = osigs.length() - 1
+          while sig_idx >= 0 {
+            let sig_id = osigs[sig_idx]
+            if self.is_signal_alive(sig_id) &&
+              self.signals[sig_id.index].kind == KIND_COMPUTED {
+              owned_computeds.push(sig_id)
+            }
+            sig_idx -= 1
+          }
+          for j = 0; j < owned_computeds.length(); j = j + 1 {
+            self.dispose_signal(owned_computeds[j])
+          }
+        }
       }
-      for j = 0; j < owned_computeds.length(); j = j + 1 {
-        self.dispose_signal(owned_computeds[j])
-      }
-    }
+    None => ()
   }
 
-  // 4. Execute on_cleanup callbacks in LIFO order and release closure refs.
-  while slot.cleanups.length() > 0 {
-    match slot.cleanups.pop() {
-      Some(cb) => cb()
-      None => break
-    }
+  // 4. Execute on_cleanup callbacks in LIFO order and release closure refs
+  //    from the backing buffer so retained empty arrays never hold user state.
+  match slot.cleanups {
+    Some(cleanups) =>
+      while cleanups.length() > 0 {
+        let last = cleanups.length() - 1
+        let cb = cleanups[last]
+        cleanups[last] = noop_cleanup
+        ignore(cleanups.pop())
+        cb()
+      }
+    None => ()
   }
 
   // 5. Dispose remaining owned signals (Atom / Custom) in reverse order.
-  while slot.owned_signals.length() > 0 {
-    match slot.owned_signals.pop() {
-      Some(sig_id) => {
-        if self.is_signal_alive(sig_id) {
-          self.signals[sig_id.index].owner_pos = -1
+  match slot.owned_signals {
+    Some(osigs) =>
+      while osigs.length() > 0 {
+        match osigs.pop() {
+          Some(sig_id) => {
+            if self.is_signal_alive(sig_id) {
+              self.signals[sig_id.index].owner_pos = -1
+            }
+            self.dispose_signal(sig_id)
+          }
+          None => break
         }
-        self.dispose_signal(sig_id)
       }
-      None => break
-    }
+    None => ()
   }
 
   slot.depth = 0
+  slot.item_count = 0
   self.free_scopes.push(id.index)
 }
 
@@ -1145,11 +1333,10 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
     self.created_custom_signals += 1
   }
   match owner {
-    Some(scope_id) => {
-      let osigs = self.scopes[scope_id.index].owned_signals
-      self.signals[id.index].owner_pos = osigs.length()
-      osigs.push(id)
-    }
+    Some(scope_id) =>
+      self.signals[id.index].owner_pos = self.scopes[scope_id.index].push_owned_signal(
+        id,
+      )
     None => ()
   }
   id
@@ -1319,15 +1506,20 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
     Some(scope_id) => {
       slot.owner = None
       if self.is_scope_alive(scope_id) {
-        let osigs = self.scopes[scope_id.index].owned_signals
-        if pos >= 0 && pos < osigs.length() {
-          let last_idx = osigs.length() - 1
-          if pos != last_idx {
-            let moved = osigs[last_idx]
-            osigs[pos] = moved
-            self.signals[moved.index].owner_pos = pos
-          }
-          ignore(osigs.pop())
+        let oslot = self.scopes[scope_id.index]
+        match oslot.owned_signals {
+          Some(osigs) =>
+            if pos >= 0 && pos < osigs.length() {
+              let last_idx = osigs.length() - 1
+              if pos != last_idx {
+                let moved = osigs[last_idx]
+                osigs[pos] = moved
+                self.signals[moved.index].owner_pos = pos
+              }
+              ignore(osigs.pop())
+              oslot.item_count -= 1
+            }
+          None => ()
         }
       }
     }
@@ -1750,7 +1942,7 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
             !self.scope_stack.is_empty()
           if need_iso {
             self.tracking_stack.push(Untracked)
-            self.scope_stack.push({ scope: None, paused: 0, })
+            self.push_scope_frame(None)
           }
           self.flushing = true
           eslot.dirty = false
@@ -1764,7 +1956,7 @@ fn Runtime::notify_signal_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit 
           }
           self.flushing = false
           if need_iso {
-            ignore(self.scope_stack.pop())
+            self.pop_scope_frame()
             ignore(self.tracking_stack.pop())
           }
           return
@@ -2117,11 +2309,7 @@ fn Runtime::eval_computed_raw(self : Runtime, idx : Int32, gen : Int32) -> Bool 
   match slot.eval_scope {
     Some(sid) =>
       if self.is_scope_active(sid) {
-        let sc = self.scopes[sid.index]
-        if sc.children.is_empty() &&
-          sc.owned_signals.is_empty() &&
-          sc.owned_effects.is_empty() &&
-          sc.cleanups.is_empty() {
+        if self.scopes[sid.index].is_empty() {
           reused_scope = Some(sid)
         } else {
           slot.eval_scope = None
@@ -2539,13 +2727,13 @@ fn Runtime::flush(self : Runtime) -> Unit {
   let need_iso = !self.tracking_stack.is_empty() || !self.scope_stack.is_empty()
   if need_iso {
     self.tracking_stack.push(Untracked)
-    self.scope_stack.push({ scope: None, paused: 0, })
+    self.push_scope_frame(None)
   }
   self.flushing = true
   self.flush_isolated_loop()
   self.flushing = false
   if need_iso {
-    ignore(self.scope_stack.pop())
+    self.pop_scope_frame()
     ignore(self.tracking_stack.pop())
   }
 }
@@ -2887,11 +3075,10 @@ fn Runtime::alloc_effect(
   self.active_effects += 1
   self.created_effects += 1
   match owner {
-    Some(scope_id) => {
-      let oeffs = self.scopes[scope_id.index].owned_effects
-      self.effects[id.index].owner_pos = oeffs.length()
-      oeffs.push(id)
-    }
+    Some(scope_id) =>
+      self.effects[id.index].owner_pos = self.scopes[scope_id.index].push_owned_effect(
+        id,
+      )
     None => ()
   }
   id
@@ -2915,11 +3102,7 @@ fn Runtime::run_tracked_autorun(
   match slot.eval_scope {
     Some(sid) =>
       if self.is_scope_active(sid) {
-        let sc = self.scopes[sid.index]
-        if sc.children.is_empty() &&
-          sc.owned_signals.is_empty() &&
-          sc.owned_effects.is_empty() &&
-          sc.cleanups.is_empty() {
+        if self.scopes[sid.index].is_empty() {
           reused_scope = Some(sid)
         } else {
           slot.eval_scope = None
@@ -2971,11 +3154,7 @@ fn Runtime::run_tracked_effect(
   match slot.eval_scope {
     Some(sid) =>
       if self.is_scope_active(sid) {
-        let sc = self.scopes[sid.index]
-        if sc.children.is_empty() &&
-          sc.owned_signals.is_empty() &&
-          sc.owned_effects.is_empty() &&
-          sc.cleanups.is_empty() {
+        if self.scopes[sid.index].is_empty() {
           reused_scope = Some(sid)
         } else {
           slot.eval_scope = None
@@ -3106,15 +3285,20 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
     Some(scope_id) => {
       slot.owner = None
       if self.is_scope_alive(scope_id) {
-        let oeffs = self.scopes[scope_id.index].owned_effects
-        if pos >= 0 && pos < oeffs.length() {
-          let last_idx = oeffs.length() - 1
-          if pos != last_idx {
-            let moved = oeffs[last_idx]
-            oeffs[pos] = moved
-            self.effects[moved.index].owner_pos = pos
-          }
-          ignore(oeffs.pop())
+        let oslot = self.scopes[scope_id.index]
+        match oslot.owned_effects {
+          Some(oeffs) =>
+            if pos >= 0 && pos < oeffs.length() {
+              let last_idx = oeffs.length() - 1
+              if pos != last_idx {
+                let moved = oeffs[last_idx]
+                oeffs[pos] = moved
+                self.effects[moved.index].owner_pos = pos
+              }
+              ignore(oeffs.pop())
+              oslot.item_count -= 1
+            }
+          None => ()
         }
       }
     }

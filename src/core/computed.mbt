@@ -12,7 +12,7 @@ pub struct TrackContext {
 /// order right before the next recomputation or upon disposal.
 pub fn TrackContext::on_cleanup(self : TrackContext, cb : () -> Unit) -> Unit {
   if self.rt.is_scope_active(self.eval_scope) {
-    self.rt.scopes[self.eval_scope.index].cleanups.push(cb)
+    self.rt.scopes[self.eval_scope.index].push_cleanup(cb)
   }
 }
 

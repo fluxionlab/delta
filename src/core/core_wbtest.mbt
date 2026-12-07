@@ -118,6 +118,22 @@ fn[T] wb_with_tracking_effect(
 }
 
 ///|
+fn[T : Eq] wb_opt_array_contains(arr : Array[T]?, target : T) -> Bool {
+  match arr {
+    Some(a) => array_contains(a, target)
+    None => false
+  }
+}
+
+///|
+fn[T] wb_opt_array_len(arr : Array[T]?) -> Int32 {
+  match arr {
+    Some(a) => a.length()
+    None => 0
+  }
+}
+
+///|
 /// Full-table Arena scan reconciling every O(1) counter in `RetainedDiagnostics`
 /// against the physical SlotMap arrays, bidirectional adjacency symmetry, free
 /// list integrity, and zero-residue guarantees on dead slots.
@@ -130,6 +146,13 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.scopes.length(); i = i + 1 {
     let slot = rt.scopes[i]
     let sid : ScopeId = { index: i, gen: slot.gen, }
+    assert_eq(
+      slot.item_count,
+      wb_opt_array_len(slot.children) +
+      wb_opt_array_len(slot.cleanups) +
+      wb_opt_array_len(slot.owned_signals) +
+      wb_opt_array_len(slot.owned_effects),
+    )
     if slot.alive {
       live_scopes += 1
       assert_false(slot.disposing)
@@ -140,7 +163,9 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           assert_eq(slot.parent, None)
           for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
             if rt.scopes[s_idx].alive {
-              assert_false(array_contains(rt.scopes[s_idx].children, sid))
+              assert_false(
+                wb_opt_array_contains(rt.scopes[s_idx].children, sid),
+              )
             }
           }
           match wb_to_computed_id(owner_sub) {
@@ -182,43 +207,59 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
             Some(pid) => {
               assert_true(rt.is_scope_alive(pid))
               let pslot = rt.scopes[pid.index]
-              assert_true(array_contains(pslot.children, sid))
+              assert_true(wb_opt_array_contains(pslot.children, sid))
               assert_eq(slot.depth, pslot.depth + 1)
             }
             None => assert_eq(slot.depth, 0)
           }
       }
       // Children symmetry & uniqueness
-      for j = 0; j < slot.children.length(); j = j + 1 {
-        let cid = slot.children[j]
-        assert_true(rt.is_scope_alive(cid))
-        assert_eq(rt.scopes[cid.index].parent, Some(sid))
-        for k = j + 1; k < slot.children.length(); k = k + 1 {
-          assert_true(slot.children[k] != cid)
-        }
+      match slot.children {
+        Some(children) =>
+          for j = 0; j < children.length(); j = j + 1 {
+            let cid = children[j]
+            assert_true(rt.is_scope_alive(cid))
+            assert_eq(rt.scopes[cid.index].parent, Some(sid))
+            assert_eq(rt.scopes[cid.index].parent_pos, j)
+            for k = j + 1; k < children.length(); k = k + 1 {
+              assert_true(children[k] != cid)
+            }
+          }
+        None => ()
       }
       // Owned signals symmetry
-      for j = 0; j < slot.owned_signals.length(); j = j + 1 {
-        let sig_id = slot.owned_signals[j]
-        assert_true(rt.is_signal_alive(sig_id))
-        assert_eq(rt.signals[sig_id.index].owner, Some(sid))
+      match slot.owned_signals {
+        Some(osigs) =>
+          for j = 0; j < osigs.length(); j = j + 1 {
+            let sig_id = osigs[j]
+            assert_true(rt.is_signal_alive(sig_id))
+            assert_eq(rt.signals[sig_id.index].owner, Some(sid))
+            assert_eq(rt.signals[sig_id.index].owner_pos, j)
+          }
+        None => ()
       }
       // Owned effects symmetry
-      for j = 0; j < slot.owned_effects.length(); j = j + 1 {
-        let eff_id = slot.owned_effects[j]
-        assert_true(rt.is_effect_alive(eff_id))
-        assert_eq(rt.effects[eff_id.index].owner, Some(sid))
+      match slot.owned_effects {
+        Some(oeffs) =>
+          for j = 0; j < oeffs.length(); j = j + 1 {
+            let eff_id = oeffs[j]
+            assert_true(rt.is_effect_alive(eff_id))
+            assert_eq(rt.effects[eff_id.index].owner, Some(sid))
+            assert_eq(rt.effects[eff_id.index].owner_pos, j)
+          }
+        None => ()
       }
     } else {
       dead_scopes += 1
       assert_eq(slot.parent, None)
+      assert_eq(slot.parent_pos, -1)
       assert_true(slot.eval_owner is None)
       assert_false(slot.disposing)
       assert_eq(slot.depth, 0)
-      assert_eq(slot.children.length(), 0)
-      assert_eq(slot.cleanups.length(), 0)
-      assert_eq(slot.owned_signals.length(), 0)
-      assert_eq(slot.owned_effects.length(), 0)
+      assert_eq(wb_opt_array_len(slot.children), 0)
+      assert_eq(wb_opt_array_len(slot.cleanups), 0)
+      assert_eq(wb_opt_array_len(slot.owned_signals), 0)
+      assert_eq(wb_opt_array_len(slot.owned_effects), 0)
     }
   }
   assert_eq(snap.active_scopes, live_scopes)
@@ -268,7 +309,9 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
             assert_eq(rt.scopes[esid.index].parent, None)
             for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
               if rt.scopes[s_idx].alive {
-                assert_false(array_contains(rt.scopes[s_idx].children, esid))
+                assert_false(
+                  wb_opt_array_contains(rt.scopes[s_idx].children, esid),
+                )
               }
             }
           }
@@ -311,7 +354,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         Some(sid) => {
           assert_true(rt.is_scope_alive(sid))
           assert_true(
-            array_contains(rt.scopes[sid.index].owned_signals, sig_id),
+            wb_opt_array_contains(rt.scopes[sid.index].owned_signals, sig_id),
           )
         }
         None => ()
@@ -406,7 +449,9 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           assert_eq(rt.scopes[esid.index].parent, None)
           for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
             if rt.scopes[s_idx].alive {
-              assert_false(array_contains(rt.scopes[s_idx].children, esid))
+              assert_false(
+                wb_opt_array_contains(rt.scopes[s_idx].children, esid),
+              )
             }
           }
         }
@@ -416,7 +461,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         Some(sid) => {
           assert_true(rt.is_scope_alive(sid))
           assert_true(
-            array_contains(rt.scopes[sid.index].owned_effects, eff_id),
+            wb_opt_array_contains(rt.scopes[sid.index].owned_effects, eff_id),
           )
         }
         None => ()
@@ -465,6 +510,11 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   // 4. Edge counter consistency & quiescent runtime stack invariants
   assert_eq(signal_edge_sum, computed_dep_sum + effect_edge_sum)
   assert_eq(snap.active_edges, signal_edge_sum)
+  for i = 0; i < rt.scope_frame_pool.length(); i = i + 1 {
+    let f = rt.scope_frame_pool[i]
+    assert_eq(f.scope, None)
+    assert_eq(f.paused, 0)
+  }
   if !rt.flushing {
     assert_eq(rt.tracking_stack.length(), 0)
     assert_eq(rt.eval_stack.length(), 0)
@@ -3651,4 +3701,270 @@ test "wb: high-intensity Arena SlotMap 25-round recycling and stale-handle guard
   assert_true(rt.signals[0].gen > 10)
   assert_true(rt.effects[0].gen > 10)
   assert_diagnostics_consistent(rt)
+}
+
+///|
+test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on recycle" {
+  let rt = Runtime::new()
+
+  // 1. Fresh empty scope allocates zero internal arrays
+  let s_empty = rt.create_detached_scope()
+  let slot_empty = rt.scopes[s_empty.id().index()]
+  assert_true(slot_empty.children is None)
+  assert_true(slot_empty.cleanups is None)
+  assert_true(slot_empty.owned_signals is None)
+  assert_true(slot_empty.owned_effects is None)
+  assert_true(rt.is_scope_empty(s_empty.id()))
+
+  // 2. Scope with only a child allocates ONLY children
+  let s_child_owner = rt.create_detached_scope()
+  let s_leaf = s_child_owner.with_scope(fn() { rt.create_scope() })
+  let slot_co = rt.scopes[s_child_owner.id().index()]
+  let slot_leaf = rt.scopes[s_leaf.id().index()]
+  assert_true(slot_co.children is Some(_))
+  assert_true(slot_co.cleanups is None)
+  assert_true(slot_co.owned_signals is None)
+  assert_true(slot_co.owned_effects is None)
+  assert_true(slot_leaf.children is None)
+  assert_true(slot_leaf.cleanups is None)
+  assert_true(slot_leaf.owned_signals is None)
+  assert_true(slot_leaf.owned_effects is None)
+
+  // 3. Scope with only a cleanup allocates ONLY cleanups
+  let s_cleanup = rt.create_detached_scope()
+  let cleaned = Ref(0)
+  s_cleanup.on_cleanup(fn() { cleaned.val += 1 })
+  let slot_cl = rt.scopes[s_cleanup.id().index()]
+  assert_true(slot_cl.children is None)
+  assert_true(slot_cl.cleanups is Some(_))
+  assert_true(slot_cl.owned_signals is None)
+  assert_true(slot_cl.owned_effects is None)
+
+  // 4. Scope with only a signal allocates ONLY owned_signals
+  let s_sig = rt.create_detached_scope()
+  let a = s_sig.with_scope(fn() { Atom::new(rt, 7) })
+  let slot_sig = rt.scopes[s_sig.id().index()]
+  assert_true(slot_sig.children is None)
+  assert_true(slot_sig.cleanups is None)
+  assert_true(slot_sig.owned_signals is Some(_))
+  assert_true(slot_sig.owned_effects is None)
+
+  // 5. Scope with only an effect allocates ONLY owned_effects, and the
+  //    effect's empty eval_scope keeps all 4 arrays as None.
+  let s_eff = rt.create_detached_scope()
+  let eff = s_eff.with_scope(fn() { autorun(rt, fn() { ignore(a.get()) }) })
+  let slot_eff = rt.scopes[s_eff.id().index()]
+  assert_true(slot_eff.children is None)
+  assert_true(slot_eff.cleanups is None)
+  assert_true(slot_eff.owned_signals is None)
+  assert_true(slot_eff.owned_effects is Some(_))
+  let eval_sid = rt.effects[eff.id().index()].eval_scope.unwrap()
+  let slot_eval = rt.scopes[eval_sid.index()]
+  assert_true(slot_eval.children is None)
+  assert_true(slot_eval.cleanups is None)
+  assert_true(slot_eval.owned_signals is None)
+  assert_true(slot_eval.owned_effects is None)
+  assert_diagnostics_consistent(rt)
+
+  // 6. Dispose cleanup-only scope and verify buffer retained (empty) on recycle
+  let cl_idx = s_cleanup.id().index()
+  s_cleanup.dispose()
+  assert_eq(cleaned.val, 1)
+  assert_eq(wb_opt_array_len(rt.scopes[cl_idx].cleanups), 0)
+  assert_true(rt.scopes[cl_idx].cleanups is Some(_))
+  assert_true(rt.scopes[cl_idx].children is None)
+  assert_true(rt.scopes[cl_idx].owned_signals is None)
+  assert_true(rt.scopes[cl_idx].owned_effects is None)
+
+  let s_reused = rt.create_detached_scope()
+  assert_eq(s_reused.id().index(), cl_idx)
+  assert_true(rt.is_scope_empty(s_reused.id()))
+  let lifo_log : Array[String] = []
+  s_reused.on_cleanup(fn() {
+    cleaned.val += 10
+    lifo_log.push("first")
+  })
+  s_reused.on_cleanup(fn() { lifo_log.push("second") })
+  s_reused.on_cleanup(fn() { lifo_log.push("third") })
+  assert_false(rt.is_scope_empty(s_reused.id()))
+  s_reused.dispose()
+  assert_eq(cleaned.val, 11)
+  assert_eq(lifo_log, ["third", "second", "first"])
+  s_reused.dispose()
+  assert_eq(lifo_log, ["third", "second", "first"])
+
+  // 7. Direct disposal of an empty eval_scope clears eval_owner back-link
+  //    through the empty-scope fast path for both Computed and Effect.
+  let c_probe = Computed::new(rt, fn() { a.get() + 1 })
+  let c_eval_sid = rt.signals[c_probe.id().index()].eval_scope.unwrap()
+  assert_true(rt.is_scope_empty(c_eval_sid))
+  rt.dispose_scope(c_eval_sid)
+  assert_eq(rt.signals[c_probe.id().index()].eval_scope, None)
+  assert_false(rt.is_scope_alive(c_eval_sid))
+  let e_probe = autorun(rt, fn() { ignore(a.get()) })
+  let e_eval_sid = rt.effects[e_probe.id().index()].eval_scope.unwrap()
+  assert_true(rt.is_scope_empty(e_eval_sid))
+  rt.dispose_scope(e_eval_sid)
+  assert_eq(rt.effects[e_probe.id().index()].eval_scope, None)
+  assert_false(rt.is_scope_alive(e_eval_sid))
+  e_probe.dispose()
+  c_probe.dispose()
+
+  // 8. Disposing an active empty scope while it is on scope_stack detaches
+  //    subsequent creations and cleanly returns its pooled ScopeFrame.
+  let self_empty = rt.create_detached_scope()
+  let mut detached_after_self : Atom[Int32]? = None
+  rt.with_scope(self_empty, () => {
+    assert_true(rt.is_scope_empty(self_empty.id()))
+    self_empty.dispose()
+    assert_false(self_empty.is_alive())
+    assert_eq(rt.current_scope(), None)
+    detached_after_self = Some(Atom::new(rt, 123))
+  })
+  assert_true(detached_after_self.unwrap().is_alive())
+  assert_eq(
+    rt.signals[detached_after_self.unwrap().id().unwrap().index()].owner,
+    None,
+  )
+  detached_after_self.unwrap().dispose()
+
+  // Clean up everything else
+  s_eff.dispose()
+  s_sig.dispose()
+  s_child_owner.dispose()
+  s_empty.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: scope_frame_pool reuse, empty dispose fast path, and non-empty dispose isolation" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let other = rt.create_detached_scope()
+  let a = Atom::new(rt, 0)
+  let c1 = Computed::new(rt, fn() { a.get() + 1 })
+  let c2 = Computed::new(rt, fn() { a.get() * 2 })
+  let c3 = Computed::new(rt, fn() { c1.get() + c2.get() })
+  let q = QueueScheduler::new()
+  let q_hits = Ref(0)
+  let q_eff = autorun_with_options(rt, scheduler=q, fn(_ctx) {
+    ignore(a.get())
+    q_hits.val += 1
+  })
+  let single_a = Atom::new(rt, 0)
+  let single_hits = Ref(0)
+  let single_eff = autorun(rt, fn() {
+    ignore(single_a.get())
+    single_hits.val += 1
+  })
+  let diamond_hits = Ref(0)
+  let diamond_eff = autorun(rt, fn() {
+    ignore(c3.get())
+    diamond_hits.val += 1
+  })
+
+  // 1. Run 100 rounds exercising every pooled scope_stack path and verify
+  //    scope_frame_pool stays tightly bounded (no per-call ScopeFrame leak).
+  for round = 0; round < 100; round = round + 1 {
+    rt.with_scope(root, () => {
+      rt.without_owner(() => assert_eq(rt.current_scope(), None))
+      rt.enter_without_owner()
+      assert_eq(rt.current_scope(), None)
+      rt.exit_without_owner()
+      rt.with_scope(other, () => assert_eq(rt.current_scope(), Some(other.id())))
+      single_a.set(round + 1)
+      a.set(round + 1)
+      q.flush()
+      let tmp = rt.create_scope()
+      tmp.on_cleanup(fn() { () })
+      tmp.dispose()
+    })
+  }
+  assert_eq(rt.scope_stack.length(), 0)
+  assert_true(rt.scope_frame_pool.length() > 0)
+  assert_true(rt.scope_frame_pool.length() <= 8)
+  assert_diagnostics_consistent(rt)
+
+  // 2. Empty-scope dispose fast path while inside active with_scope + tracking
+  //    does NOT touch scope_stack, tracking_stack, or scope_frame_pool.
+  let pool_before = rt.scope_frame_pool.length()
+  let spy_eff = wb_alloc_effect(rt, fn() { () })
+  rt.with_scope(root, () => {
+    let empty_child = rt.create_scope()
+    wb_with_tracking_effect(rt, spy_eff, () => {
+      let s_len = rt.scope_stack.length()
+      let t_len = rt.tracking_stack.length()
+      let p_len = rt.scope_frame_pool.length()
+      empty_child.dispose()
+      assert_false(empty_child.is_alive())
+      assert_eq(rt.scope_stack.length(), s_len)
+      assert_eq(rt.tracking_stack.length(), t_len)
+      assert_eq(rt.scope_frame_pool.length(), p_len)
+    })
+  })
+  assert_eq(rt.scope_frame_pool.length(), pool_before)
+  rt.dispose_effect(spy_eff)
+
+  // 3. Non-empty cleanups-only dispose inside active with_scope + tracking
+  //    MUST isolate both scope_stack and tracking_stack so user cleanups
+  //    never hijack caller ownership or leak tracking edges.
+  let cleanup_saw_scope : Ref[ScopeId?] = Ref(Some(root.id()))
+  let cleanup_saw_tracking = Ref(true)
+  let cleanup_spawned : Ref[Atom[Int32]?] = Ref(None)
+  let track_eff = wb_alloc_effect(rt, fn() { () })
+  rt.with_scope(root, () => {
+    let cl_scope = rt.create_scope()
+    cl_scope.on_cleanup(fn() {
+      cleanup_saw_scope.val = rt.current_scope()
+      cleanup_saw_tracking.val = rt.is_tracking()
+      ignore(a.get())
+      cleanup_spawned.val = Some(Atom::new(rt, 42))
+    })
+    wb_with_tracking_effect(rt, track_eff, () => cl_scope.dispose())
+  })
+  assert_eq(cleanup_saw_scope.val, None)
+  assert_false(cleanup_saw_tracking.val)
+  assert_eq(rt.effects[track_eff.index()].deps.length(), 0)
+  let spawned_atom = cleanup_spawned.val.unwrap()
+  assert_eq(rt.signals[spawned_atom.id().unwrap().index()].owner, None)
+  spawned_atom.dispose()
+  rt.dispose_effect(track_eff)
+
+  // 4. Exception safety: raising inside nested with_scope / without_owner
+  //    returns pooled ScopeFrames cleanly with reset scope/paused fields.
+  let mut caught = false
+  rt.with_scope(root, () => {
+    rt.pause_collect_child()
+    try {
+      let _ : Unit = rt.without_owner(() => {
+        rt.pause_collect_child()
+        rt.with_scope(other, () => {
+          rt.pause_collect_child()
+          raise TestWbError::Boom
+        })
+      })
+    } catch {
+      TestWbError::Boom => caught = true
+    }
+    assert_true(caught)
+    assert_eq(rt.current_scope(), Some(root.id()))
+    assert_eq(rt.scope_stack[rt.scope_stack.length() - 1].paused, 1)
+    rt.resume_collect_child()
+  })
+  assert_eq(rt.scope_stack.length(), 0)
+
+  // Clean up everything
+  diamond_eff.dispose()
+  single_eff.dispose()
+  q_eff.dispose()
+  c3.dispose()
+  c2.dispose()
+  c1.dispose()
+  single_a.dispose()
+  a.dispose()
+  other.dispose()
+  root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
 }
