@@ -337,25 +337,11 @@ pub fn[T] filter(
                 old_out.push(-1)
               }
             }
-            let moves = info.moves
-            let moved_slots : Array[FilterSlot[T]] = Array(
-              capacity=moves.length(),
-            )
-            let moved_old_out : Array[Int32] = Array(capacity=moves.length())
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, _) = moves[i]
-              moved_slots.push(slots[old_idx])
-              moved_old_out.push(old_out[old_idx])
-            }
-            for i = 0; i < moves.length(); i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let slot = moved_slots[i]
-              slots[new_idx] = slot
-              old_out[new_idx] = moved_old_out[i]
-              if old_idx != new_idx {
-                slot.src_idx = new_idx
-              }
-            }
+            info.apply_to_array(slots)
+            info.apply_to_array(old_out)
+            info.for_each_moved_dest(fn(new_idx) {
+              slots[new_idx].src_idx = new_idx
+            })
             if matched_cnt >= 2 {
               let filtered_moves : Array[(Int32, Int32)] = []
               let mut new_out : Int32 = 0

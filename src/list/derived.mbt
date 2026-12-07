@@ -247,7 +247,9 @@ pub fn[T, P] RxList::derived(
         if !list.is_alive() {
           return @patch.PatchOutcome::Unchanged
         }
-        let res = rt.batch(fn() { apply_patch(ctx, writer, patches) })
+        rt.enter_batch()
+        let res = apply_patch(ctx, writer, patches)
+        rt.exit_batch()
         match res {
           Applied => @patch.PatchOutcome::Unchanged
           FallbackFullRecompute => @patch.PatchOutcome::FallbackFullRecompute

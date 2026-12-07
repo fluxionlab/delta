@@ -863,25 +863,134 @@ fn[T] RxList::clear_unchecked(self : RxList[T]) -> Unit {
 
 ///|
 fn validate_reorder_moves(moves : Array[(Int32, Int32)], len : Int32) -> Unit {
-  let seen_old : Map[Int32, Bool] = Map([])
-  let seen_new : Map[Int32, Bool] = Map([])
-  for i = 0; i < moves.length(); i = i + 1 {
+  let mlen = moves.length()
+  if mlen == 0 {
+    return
+  }
+  if mlen == 1 {
+    let (old_idx, new_idx) = moves[0]
+    if old_idx < 0 || old_idx >= len || new_idx < 0 || new_idx >= len {
+      abort("reorder index out of range")
+    }
+    if old_idx != new_idx {
+      abort("reorder moves must form a permutation")
+    }
+    return
+  }
+  if mlen == 2 {
+    let (o0, n0) = moves[0]
+    let (o1, n1) = moves[1]
+    if o0 < 0 ||
+      o0 >= len ||
+      n0 < 0 ||
+      n0 >= len ||
+      o1 < 0 ||
+      o1 >= len ||
+      n1 < 0 ||
+      n1 >= len {
+      abort("reorder index out of range")
+    }
+    if o0 == o1 || n0 == n1 {
+      abort("duplicate reorder index")
+    }
+    if !((n0 == o0 || n0 == o1) && (n1 == o0 || n1 == o1)) {
+      abort("reorder moves must form a permutation")
+    }
+    return
+  }
+  let mut min_idx : Int32 = len
+  let mut max_idx : Int32 = -1
+  for i = 0; i < mlen; i = i + 1 {
     let (old_idx, new_idx) = moves[i]
     if old_idx < 0 || old_idx >= len || new_idx < 0 || new_idx >= len {
       abort("reorder index out of range")
     }
-    if seen_old.contains(old_idx) || seen_new.contains(new_idx) {
+    let lo = if old_idx < new_idx { old_idx } else { new_idx }
+    let hi = if old_idx > new_idx { old_idx } else { new_idx }
+    if lo < min_idx {
+      min_idx = lo
+    }
+    if hi > max_idx {
+      max_idx = hi
+    }
+  }
+  let span = max_idx - min_idx + 1
+  // Bit 1: seen as old_idx; Bit 2: seen as new_idx. Zero hashing, zero Map growth.
+  let flags : FixedArray[Int32] = FixedArray::make(span, 0)
+  for i = 0; i < mlen; i = i + 1 {
+    let (old_idx, new_idx) = moves[i]
+    let oi = old_idx - min_idx
+    let ni = new_idx - min_idx
+    if (flags[oi] & 1) != 0 {
       abort("duplicate reorder index")
     }
-    seen_old.set(old_idx, true)
-    seen_new.set(new_idx, true)
+    flags[oi] = flags[oi] | 1
+    if (flags[ni] & 2) != 0 {
+      abort("duplicate reorder index")
+    }
+    flags[ni] = flags[ni] | 2
   }
-  for i = 0; i < moves.length(); i = i + 1 {
+  for i = 0; i < mlen; i = i + 1 {
     let (_, new_idx) = moves[i]
-    if !seen_old.contains(new_idx) {
+    if (flags[new_idx - min_idx] & 1) == 0 {
       abort("reorder moves must form a permutation")
     }
   }
+}
+
+///|
+fn[T] RxList::notify_reorder_indices(
+  self : RxList[T],
+  info : @patch.ReorderInfo,
+) -> Unit {
+  if self.index_sigs.is_empty() || info.moved_count == 0 {
+    return
+  }
+  if info.is_canonical_reposition() {
+    match info.affected_range {
+      Some((lo, hi)) => self.notify_index_range(lo, hi + 1)
+      None => ()
+    }
+  } else if info.is_canonical_swap() {
+    match (info.start, info.new_start, info.limit) {
+      (Some(start), Some(new_start), Some(limit)) => {
+        self.notify_index_range(start, start + limit)
+        self.notify_index_range(new_start, new_start + limit)
+      }
+      _ => ()
+    }
+  } else {
+    info.for_each_moved_dest(fn(new_idx) { self.notify_index(new_idx) })
+  }
+}
+
+///|
+fn[T] RxList::reorder_with_info_trusted(
+  self : RxList[T],
+  info : @patch.ReorderInfo,
+) -> Unit {
+  info.apply_to_array(self.data)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_iter && !has_idx {
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+    return
+  }
+  self.rt.enter_batch()
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_reorder_indices(info)
+  }
+  if has_patch {
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+  }
+  self.rt.exit_batch()
 }
 
 ///|
@@ -892,32 +1001,39 @@ fn[T] RxList::reorder_with_info_unchecked(
   if !self.is_alive() {
     return
   }
-  validate_reorder_moves(info.moves, self.data.length())
+  let len = self.data.length()
+  if info.is_canonical_reposition() {
+    match (info.start, info.new_start, info.limit) {
+      (Some(start), Some(new_start), Some(limit)) =>
+        validate_block_range(start, new_start, limit, len)
+      _ => validate_reorder_moves(info.moves(), len)
+    }
+  } else if info.is_canonical_swap() {
+    match (info.start, info.new_start, info.limit) {
+      (Some(start), Some(new_start), Some(limit)) => {
+        validate_block_range(start, new_start, limit, len)
+        let dist = if start > new_start {
+          start - new_start
+        } else {
+          new_start - start
+        }
+        if limit > 1 && dist < limit {
+          abort("swap ranges overlap")
+        }
+      }
+      _ => validate_reorder_moves(info.moves(), len)
+    }
+  } else if info.is_permutation() {
+    if info.permutation_length() > len {
+      abort("reorder index out of range")
+    }
+  } else {
+    validate_reorder_moves(info.moves(), len)
+  }
   if info.moved_count == 0 {
     return
   }
-  self.rt.batch(fn() {
-    let moves = info.moves
-    let snapshot : Array[T] = Array(capacity=moves.length())
-    for i = 0; i < moves.length(); i = i + 1 {
-      let (old_idx, _) = moves[i]
-      snapshot.push(self.data[old_idx])
-    }
-    for i = 0; i < moves.length(); i = i + 1 {
-      let (_, new_idx) = moves[i]
-      self.data[new_idx] = snapshot[i]
-    }
-    self.rt.notify_signal(self.iterate_sig)
-    if !self.index_sigs.is_empty() {
-      for i = 0; i < moves.length(); i = i + 1 {
-        let (old_idx, new_idx) = moves[i]
-        if old_idx != new_idx {
-          self.notify_index(new_idx)
-        }
-      }
-    }
-    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
-  })
+  self.reorder_with_info_trusted(info)
 }
 
 ///|
@@ -929,11 +1045,19 @@ fn[T] RxList::reorder_unchecked(
     return
   }
   validate_reorder_moves(moves, self.data.length())
-  let info = @patch.ReorderInfo::from_moves(Reorder, moves)
-  if info.moved_count == 0 {
+  let mut any_moved = false
+  for i = 0; i < moves.length(); i = i + 1 {
+    let (old_idx, new_idx) = moves[i]
+    if old_idx != new_idx {
+      any_moved = true
+      break
+    }
+  }
+  if !any_moved {
     return
   }
-  self.reorder_with_info_unchecked(info)
+  let info = @patch.ReorderInfo::from_moves(Reorder, moves)
+  self.reorder_with_info_trusted(info)
 }
 
 ///|
@@ -955,6 +1079,89 @@ fn validate_block_range(
 }
 
 ///|
+fn[T] shift_block_in_place(
+  data : Array[T],
+  start : Int32,
+  new_start : Int32,
+  limit : Int32,
+) -> Unit {
+  if limit == 1 {
+    let moved = data[start]
+    if new_start < start {
+      for i = start; i > new_start; i = i - 1 {
+        data[i] = data[i - 1]
+      }
+    } else {
+      for i = start; i < new_start; i = i + 1 {
+        data[i] = data[i + 1]
+      }
+    }
+    data[new_start] = moved
+    return
+  }
+  let dist = if new_start < start {
+    start - new_start
+  } else {
+    new_start - start
+  }
+  if dist == 1 {
+    if new_start < start {
+      let saved = data[new_start]
+      for i = 0; i < limit; i = i + 1 {
+        data[new_start + i] = data[start + i]
+      }
+      data[new_start + limit] = saved
+    } else {
+      let saved = data[start + limit]
+      for i = limit - 1; i >= 0; i = i - 1 {
+        data[new_start + i] = data[start + i]
+      }
+      data[start] = saved
+    }
+  } else if limit <= dist {
+    let buf : Array[T] = Array(capacity=limit)
+    for i = 0; i < limit; i = i + 1 {
+      buf.push(data[start + i])
+    }
+    if new_start < start {
+      for i = start - 1; i >= new_start; i = i - 1 {
+        data[i + limit] = data[i]
+      }
+    } else {
+      for i = start + limit; i < new_start + limit; i = i + 1 {
+        data[i - limit] = data[i]
+      }
+    }
+    for i = 0; i < limit; i = i + 1 {
+      data[new_start + i] = buf[i]
+    }
+  } else {
+    let buf : Array[T] = Array(capacity=dist)
+    if new_start < start {
+      for i = new_start; i < start; i = i + 1 {
+        buf.push(data[i])
+      }
+      for i = 0; i < limit; i = i + 1 {
+        data[new_start + i] = data[start + i]
+      }
+      for i = 0; i < dist; i = i + 1 {
+        data[new_start + limit + i] = buf[i]
+      }
+    } else {
+      for i = start + limit; i < new_start + limit; i = i + 1 {
+        buf.push(data[i])
+      }
+      for i = limit - 1; i >= 0; i = i - 1 {
+        data[new_start + i] = data[start + i]
+      }
+      for i = 0; i < dist; i = i + 1 {
+        data[start + i] = buf[i]
+      }
+    }
+  }
+}
+
+///|
 fn[T] RxList::reposition_unchecked(
   self : RxList[T],
   start : Int32,
@@ -968,27 +1175,32 @@ fn[T] RxList::reposition_unchecked(
   if start == new_start {
     return
   }
-  let moves : Array[(Int32, Int32)] = []
-  for i = 0; i < limit; i = i + 1 {
-    moves.push((start + i, new_start + i))
+  shift_block_in_place(self.data, start, new_start, limit)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_iter && !has_idx && !has_patch {
+    return
   }
-  if new_start < start {
-    for i = new_start; i < start; i = i + 1 {
-      moves.push((i, i + limit))
-    }
-  } else {
-    for i = start + limit; i < new_start + limit; i = i + 1 {
-      moves.push((i, i - limit))
-    }
+  if !has_iter && !has_idx {
+    let info = @patch.ReorderInfo::from_reposition(start, new_start, limit)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+    return
   }
-  let info = @patch.ReorderInfo::from_moves(
-    Reposition,
-    moves,
-    start~,
-    new_start~,
-    limit~,
-  )
-  self.reorder_with_info_unchecked(info)
+  self.rt.enter_batch()
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    let lo = if start < new_start { start } else { new_start }
+    let hi_start = if start > new_start { start } else { new_start }
+    self.notify_index_range(lo, hi_start + limit)
+  }
+  if has_patch {
+    let info = @patch.ReorderInfo::from_reposition(start, new_start, limit)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+  }
+  self.rt.exit_batch()
 }
 
 ///|
@@ -1013,73 +1225,189 @@ fn[T] RxList::swap_unchecked(
   if limit > 1 && dist < limit {
     abort("swap ranges overlap")
   }
-  let moves : Array[(Int32, Int32)] = Array(capacity=limit * 2)
   for i = 0; i < limit; i = i + 1 {
-    moves.push((start + i, new_start + i))
-    moves.push((new_start + i, start + i))
+    let a = start + i
+    let b = new_start + i
+    let tmp = self.data[a]
+    self.data[a] = self.data[b]
+    self.data[b] = tmp
   }
-  let info = @patch.ReorderInfo::from_moves(
-    Swap,
-    moves,
-    start~,
-    new_start~,
-    limit~,
-  )
-  self.reorder_with_info_unchecked(info)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  if !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_iter && !has_idx {
+    let info = @patch.ReorderInfo::from_swap(start, new_start, limit)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+    return
+  }
+  self.rt.enter_batch()
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    self.notify_index_range(start, start + limit)
+    self.notify_index_range(new_start, new_start + limit)
+  }
+  if has_patch {
+    let info = @patch.ReorderInfo::from_swap(start, new_start, limit)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+  }
+  self.rt.exit_batch()
 }
 
 ///|
-/// Deterministic bottom-up stable merge sort over element indices `0 ..< len`.
-/// Always compares `(left, right)` in original order so equal elements keep
-/// their relative order identically across `native`, `js`, and `wasm-gc`.
+/// Deterministic hybrid insertion + bottom-up stable merge sort over element
+/// indices `0 ..< len`. Always compares `(left, right)` in original order so
+/// equal elements keep their relative order identically across `native`, `js`,
+/// and `wasm-gc`.
 fn[T] stable_sort_indices(
   data : Array[T],
   compare : (T, T) -> Int32,
-) -> Array[Int32] {
+) -> FixedArray[Int32] {
   let len = data.length()
-  let mut src : Array[Int32] = Array(capacity=len)
-  let mut dst : Array[Int32] = Array(capacity=len)
+  let mut src : FixedArray[Int32] = FixedArray::make(len, 0)
   for i = 0; i < len; i = i + 1 {
-    src.push(i)
-    dst.push(i)
+    src[i] = i
   }
-  let mut width = 1
+  let run = 16
+  let mut start = 0
+  while start < len {
+    let end = if start + run < len { start + run } else { len }
+    for i = start + 1; i < end; i = i + 1 {
+      let idx = src[i]
+      let val = data[idx]
+      let mut j = i
+      while j > start && compare(data[src[j - 1]], val) > 0 {
+        src[j] = src[j - 1]
+        j -= 1
+      }
+      src[j] = idx
+    }
+    start = end
+  }
+  if len <= run {
+    return src
+  }
+  let mut dst : FixedArray[Int32] = FixedArray::make(len, 0)
+  let mut width = run
   while width < len {
+    let step = width * 2
     let mut left = 0
     while left < len {
-      let mid = if left + width < len { left + width } else { len }
-      let right = if left + width * 2 < len { left + width * 2 } else { len }
-      let mut i = left
-      let mut j = mid
-      let mut k = left
-      while i < mid && j < right {
-        if compare(data[src[i]], data[src[j]]) <= 0 {
+      let mid = left + width
+      if mid >= len {
+        for k = left; k < len; k = k + 1 {
+          dst[k] = src[k]
+        }
+        break
+      }
+      let right = if len - left > step { left + step } else { len }
+      if compare(data[src[mid - 1]], data[src[mid]]) <= 0 {
+        for k = left; k < right; k = k + 1 {
+          dst[k] = src[k]
+        }
+      } else if compare(data[src[left]], data[src[right - 1]]) > 0 {
+        let mut k = left
+        for j = mid; j < right; j = j + 1 {
+          dst[k] = src[j]
+          k += 1
+        }
+        for i = left; i < mid; i = i + 1 {
+          dst[k] = src[i]
+          k += 1
+        }
+      } else {
+        let mut i = left
+        let mut j = mid
+        let mut k = left
+        let mut li = src[i]
+        let mut lv = data[li]
+        let mut rj = src[j]
+        let mut rv = data[rj]
+        while true {
+          if compare(lv, rv) <= 0 {
+            dst[k] = li
+            k += 1
+            i += 1
+            if i >= mid {
+              break
+            }
+            li = src[i]
+            lv = data[li]
+          } else {
+            dst[k] = rj
+            k += 1
+            j += 1
+            if j >= right {
+              break
+            }
+            rj = src[j]
+            rv = data[rj]
+          }
+        }
+        while i < mid {
           dst[k] = src[i]
           i += 1
-        } else {
+          k += 1
+        }
+        while j < right {
           dst[k] = src[j]
           j += 1
+          k += 1
         }
-        k += 1
       }
-      while i < mid {
-        dst[k] = src[i]
-        i += 1
-        k += 1
-      }
-      while j < right {
-        dst[k] = src[j]
-        j += 1
-        k += 1
-      }
-      left += width * 2
+      left += step
     }
     let tmp = src
     src = dst
     dst = tmp
-    width = width * 2
+    width = step
   }
   src
+}
+
+///|
+fn[T] apply_perm_in_place(
+  data : Array[T],
+  perm : FixedArray[Int32],
+  min_idx : Int32,
+  max_idx : Int32,
+  moved_count : Int32,
+  restore_perm : Bool,
+) -> Unit {
+  if moved_count == 2 {
+    let tmp = data[min_idx]
+    data[min_idx] = data[max_idx]
+    data[max_idx] = tmp
+    return
+  }
+  for i = min_idx; i <= max_idx; i = i + 1 {
+    let first_src = perm[i]
+    if first_src < 0 || first_src == i {
+      continue
+    }
+    let saved = data[i]
+    let mut cur = i
+    let mut src = first_src
+    while src != i {
+      data[cur] = data[src]
+      perm[cur] = -(src + 1)
+      cur = src
+      src = perm[cur]
+    }
+    data[cur] = saved
+    perm[cur] = -(src + 1)
+  }
+  if restore_perm {
+    for i = min_idx; i <= max_idx; i = i + 1 {
+      if perm[i] < 0 {
+        perm[i] = -(perm[i] + 1)
+      }
+    }
+  }
 }
 
 ///|
@@ -1087,19 +1415,156 @@ fn[T] RxList::sort_self_unchecked(
   self : RxList[T],
   compare : (T, T) -> Int32,
 ) -> Unit {
-  if !self.is_alive() || self.data.length() <= 1 {
+  let len = self.data.length()
+  if !self.is_alive() || len <= 1 {
     return
   }
-  let sorted_old = stable_sort_indices(self.data, compare)
-  let moves : Array[(Int32, Int32)] = Array(capacity=sorted_old.length())
-  for new_idx = 0; new_idx < sorted_old.length(); new_idx = new_idx + 1 {
-    moves.push((sorted_old[new_idx], new_idx))
+  let data = self.data
+  let c0 = compare(data[0], data[1])
+  if c0 <= 0 {
+    let mut sorted = true
+    for i = 2; i < len; i = i + 1 {
+      if compare(data[i - 1], data[i]) > 0 {
+        sorted = false
+        break
+      }
+    }
+    if sorted {
+      return
+    }
+  } else {
+    let mut strictly_desc = true
+    for i = 2; i < len; i = i + 1 {
+      if compare(data[i - 1], data[i]) <= 0 {
+        strictly_desc = false
+        break
+      }
+    }
+    if strictly_desc {
+      let mut lo = 0
+      let mut hi = len - 1
+      while lo < hi {
+        let tmp = data[lo]
+        data[lo] = data[hi]
+        data[hi] = tmp
+        lo += 1
+        hi -= 1
+      }
+      let has_iter = self.rt.has_subscribers(self.iterate_sig)
+      let has_idx = !self.index_sigs.is_empty()
+      let has_patch = self.has_patch_observers()
+      if !has_iter && !has_idx && !has_patch {
+        return
+      }
+      if !has_iter && !has_idx {
+        let sorted_old : FixedArray[Int32] = FixedArray::make(len, 0)
+        for i = 0; i < len; i = i + 1 {
+          sorted_old[i] = len - 1 - i
+        }
+        let info = @patch.ReorderInfo::from_permutation_owned(Sort, sorted_old)
+        self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+        return
+      }
+      self.rt.enter_batch()
+      if has_iter {
+        self.rt.notify_signal(self.iterate_sig)
+      }
+      if has_idx {
+        let mid = if len % 2 == 1 { len / 2 } else { -1 }
+        if self.index_sigs.length() < len {
+          self.index_sigs.each(fn(idx, sig) {
+            if idx >= 0 &&
+              idx < len &&
+              idx != mid &&
+              self.rt.is_signal_alive(sig) {
+              self.rt.notify_signal(sig)
+            }
+          })
+        } else {
+          for i = 0; i < len; i = i + 1 {
+            if i != mid {
+              self.notify_index(i)
+            }
+          }
+        }
+      }
+      if has_patch {
+        let sorted_old : FixedArray[Int32] = FixedArray::make(len, 0)
+        for i = 0; i < len; i = i + 1 {
+          sorted_old[i] = len - 1 - i
+        }
+        let info = @patch.ReorderInfo::from_permutation_owned(Sort, sorted_old)
+        self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+      }
+      self.rt.exit_batch()
+      return
+    }
   }
-  let info = @patch.ReorderInfo::from_moves(Sort, moves)
-  if info.moved_count == 0 {
+  let sorted_old = stable_sort_indices(data, compare)
+  let mut moved_count : Int32 = 0
+  let mut min_idx : Int32 = len
+  let mut max_idx : Int32 = -1
+  for i = 0; i < len; i = i + 1 {
+    if sorted_old[i] != i {
+      moved_count += 1
+      if i < min_idx {
+        min_idx = i
+      }
+      if i > max_idx {
+        max_idx = i
+      }
+    }
+  }
+  if moved_count == 0 {
     return
   }
-  self.reorder_with_info_unchecked(info)
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = self.has_patch_observers()
+  apply_perm_in_place(
+    data,
+    sorted_old,
+    min_idx,
+    max_idx,
+    moved_count,
+    has_idx || has_patch,
+  )
+  if !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !has_iter && !has_idx {
+    let info = @patch.ReorderInfo::from_permutation_owned(Sort, sorted_old)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+    return
+  }
+  self.rt.enter_batch()
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    let span = max_idx - min_idx + 1
+    if self.index_sigs.length() < span {
+      self.index_sigs.each(fn(idx, sig) {
+        if idx >= min_idx &&
+          idx <= max_idx &&
+          sorted_old[idx] != idx &&
+          self.rt.is_signal_alive(sig) {
+          self.rt.notify_signal(sig)
+        }
+      })
+    } else {
+      for i = min_idx; i <= max_idx; i = i + 1 {
+        if sorted_old[i] != i {
+          self.notify_index(i)
+        }
+      }
+    }
+  }
+  if has_patch {
+    let info = @patch.ReorderInfo::from_permutation_owned(Sort, sorted_old)
+    self.patch_channel.emit(@patch.ListPatch::Reorder(info))
+  }
+  self.rt.exit_batch()
 }
 
 ///|

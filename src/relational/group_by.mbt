@@ -552,17 +552,11 @@ pub fn[T, K : Hash + Eq] group_by(
             }
           }
           @patch.ListPatch::Reorder(info) => {
-            let moves = info.moves
-            let mlen = moves.length()
-            let moved_slots : Array[GroupSlot[T, K]] = Array(capacity=mlen)
             let affected_keys_set : Map[K, Unit] = Map([])
             let affected_keys : Array[K] = []
-            for i = 0; i < mlen; i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let slot = all_slots[old_idx]
-              moved_slots.push(slot)
+            info.for_each_move(fn(old_idx, new_idx) {
               if old_idx != new_idx {
-                match slot.key {
+                match all_slots[old_idx].key {
                   Some(k) =>
                     if !affected_keys_set.contains(k) {
                       affected_keys_set.set(k, ())
@@ -571,15 +565,11 @@ pub fn[T, K : Hash + Eq] group_by(
                   None => ()
                 }
               }
-            }
-            for i = 0; i < mlen; i = i + 1 {
-              let (old_idx, new_idx) = moves[i]
-              let slot = moved_slots[i]
-              all_slots[new_idx] = slot
-              if old_idx != new_idx {
-                slot.src_idx = new_idx
-              }
-            }
+            })
+            info.apply_to_array(all_slots)
+            info.for_each_moved_dest(fn(new_idx) {
+              all_slots[new_idx].src_idx = new_idx
+            })
             for i = 0; i < affected_keys.length(); i = i + 1 {
               let k = affected_keys[i]
               match buckets.get(k) {

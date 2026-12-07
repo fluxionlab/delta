@@ -1111,3 +1111,227 @@ test "panic reposition: newStart + limit exceeds len aborts (DEF-02)" {
   let list = @list.RxList::new(rt, [1, 2, 3])
   list.reposition(0, 2, limit=2)
 }
+
+///|
+test "issue4: stable_sort_indices deterministic stability across run boundaries (len 16, 17, 32, 33, 65, 100)" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let lengths : Array[Int32] = [16, 17, 31, 32, 33, 64, 65, 100]
+  for li = 0; li < lengths.length(); li = li + 1 {
+    let n = lengths[li]
+    // Pattern A: mixed keys with heavy duplicates (keys in 0..5)
+    let items : Array[(Int32, Int32)] = Array(capacity=n)
+    for i = 0; i < n; i = i + 1 {
+      let key = (i * 7 + 3) % 5
+      items.push((key, i))
+    }
+    let list = root.with_scope(fn() { @list.RxList::new(rt, items) })
+    let patches : Array[@patch.ReorderInfo] = []
+    root.with_scope(fn() {
+      ignore(
+        list.on_change(fn(batch) {
+          for k = 0; k < batch.length(); k = k + 1 {
+            match batch[k] {
+              @patch.ListPatch::Reorder(info) => patches.push(info)
+              _ => abort("expected Reorder")
+            }
+          }
+        }),
+      )
+    })
+    list.sort_self(fn(a, b) { a.0 - b.0 })
+    let sorted = list.peek_array()
+    for i = 1; i < n; i = i + 1 {
+      let (k_prev, id_prev) = sorted[i - 1]
+      let (k_cur, id_cur) = sorted[i]
+      assert_true(k_prev <= k_cur)
+      if k_prev == k_cur {
+        // Strict stability: original index must strictly increase
+        assert_true(id_prev < id_cur)
+      }
+    }
+    assert_eq(patches.length(), 1)
+    assert_eq(patches[0].kind, @patch.ReorderKind::Sort)
+    // Verify emitted ReorderInfo replays the exact same array
+    let replay = items.copy()
+    patches[0].apply_to_array(replay)
+    assert_eq(replay, sorted)
+
+    // Pattern B: already sorted must be a no-op
+    list.sort_self(fn(a, b) { a.0 - b.0 })
+    assert_eq(patches.length(), 1)
+
+    // Pattern C: descending with duplicates preserves stability (must NOT blindly reverse!)
+    list.sort_self(fn(a, b) { b.0 - a.0 })
+    let desc_dup = list.peek_array()
+    for i = 1; i < n; i = i + 1 {
+      let (k_prev, id_prev) = desc_dup[i - 1]
+      let (k_cur, id_cur) = desc_dup[i]
+      assert_true(k_prev >= k_cur)
+      if k_prev == k_cur {
+        assert_true(id_prev < id_cur)
+      }
+    }
+
+    // Pattern D: strictly descending unique values (odd and even lengths)
+    let desc_unique : Array[Int32] = Array(capacity=n)
+    for i = 0; i < n; i = i + 1 {
+      desc_unique.push(n - i)
+    }
+    let ulist = root.with_scope(fn() { @list.RxList::new(rt, desc_unique) })
+    let upatches : Array[@patch.ReorderInfo] = []
+    root.with_scope(fn() {
+      ignore(
+        ulist.on_change(fn(batch) {
+          for k = 0; k < batch.length(); k = k + 1 {
+            match batch[k] {
+              @patch.ListPatch::Reorder(info) => upatches.push(info)
+              _ => abort("expected Reorder")
+            }
+          }
+        }),
+      )
+    })
+    ulist.sort_self(fn(a, b) { a - b })
+    let usorted = ulist.peek_array()
+    for i = 0; i < n; i = i + 1 {
+      assert_eq(usorted[i], i + 1)
+    }
+    assert_eq(upatches.length(), 1)
+    let expected_moved = if n % 2 == 1 { n - 1 } else { n }
+    assert_eq(upatches[0].moved_count, expected_moved)
+    assert_eq(upatches[0].affected_range, Some((0, n - 1)))
+    if n % 2 == 1 {
+      assert_eq(upatches[0].new_index_of(n / 2), Some(n / 2))
+    }
+    assert_eq(upatches[0].new_index_of(0), Some(n - 1))
+    assert_eq(upatches[0].new_index_of(n - 1), Some(0))
+  }
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "issue4: fine-grained index notifications and observer modes for reposition, swap, sort_self, reorder" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  // Zero-observer fast path correctness
+  let bare = root.with_scope(fn() {
+    @list.RxList::new(rt, [1, 2, 3, 4, 5, 6, 7])
+  })
+  bare.reposition(0, 6)
+  assert_eq(bare.peek_array(), [2, 3, 4, 5, 6, 7, 1])
+  bare.reposition(6, 0)
+  assert_eq(bare.peek_array(), [1, 2, 3, 4, 5, 6, 7])
+  bare.reposition(1, 2, limit=4)
+  assert_eq(bare.peek_array(), [1, 6, 2, 3, 4, 5, 7])
+  bare.reposition(2, 1, limit=4)
+  assert_eq(bare.peek_array(), [1, 2, 3, 4, 5, 6, 7])
+  bare.swap(0, 5, limit=2)
+  assert_eq(bare.peek_array(), [6, 7, 3, 4, 5, 1, 2])
+  bare.sort_self(fn(a, b) { b - a })
+  assert_eq(bare.peek_array(), [7, 6, 5, 4, 3, 2, 1])
+  bare.sort_self(fn(a, b) { a - b })
+  assert_eq(bare.peek_array(), [1, 2, 3, 4, 5, 6, 7])
+
+  // Fine-grained index_sigs precision: stationary indices must NOT re-run
+  let list = root.with_scope(fn() {
+    @list.RxList::new(rt, [10, 20, 30, 40, 50])
+  })
+  let runs : Array[Int32] = [0, 0, 0, 0, 0]
+  root.with_scope(fn() {
+    for idx = 0; idx < 5; idx = idx + 1 {
+      let i = idx
+      ignore(
+        @core.autorun(rt, fn() {
+          ignore(list.at(i))
+          runs[i] += 1
+        }),
+      )
+    }
+  })
+  assert_eq(runs, [1, 1, 1, 1, 1])
+
+  // swap(1, 3): only indices 1 and 3 fire
+  list.swap(1, 3)
+  assert_eq(runs, [1, 2, 1, 2, 1])
+
+  // reposition(1, 3): indices 1, 2, 3 fire; 0 and 4 stay quiet
+  list.reposition(1, 3)
+  assert_eq(runs, [1, 3, 2, 3, 1])
+
+  // Restore to strictly descending [50, 40, 30, 20, 10] then sort ascending:
+  // middle index 2 (30) stays fixed and must NOT fire!
+  list.replace_data([50, 40, 30, 20, 10])
+  let before_desc_sort = runs.copy()
+  list.sort_self(fn(a, b) { a - b })
+  assert_eq(list.peek_array(), [10, 20, 30, 40, 50])
+  assert_eq(runs[0], before_desc_sort[0] + 1)
+  assert_eq(runs[1], before_desc_sort[1] + 1)
+  assert_eq(runs[2], before_desc_sort[2])
+  assert_eq(runs[3], before_desc_sort[3] + 1)
+  assert_eq(runs[4], before_desc_sort[4] + 1)
+
+  // Sparse index_sigs (< span) on strictly descending sort_self
+  let sparse = root.with_scope(fn() { @list.RxList::new(rt, [5, 4, 3, 2, 1]) })
+  let mid_runs : Ref[Int32] = Ref(0)
+  let edge_runs : Ref[Int32] = Ref(0)
+  root.with_scope(fn() {
+    ignore(
+      @core.autorun(rt, fn() {
+        ignore(sparse.at(2))
+        mid_runs.val += 1
+      }),
+    )
+    ignore(
+      @core.autorun(rt, fn() {
+        ignore(sparse.at(0))
+        edge_runs.val += 1
+      }),
+    )
+  })
+  sparse.sort_self(fn(a, b) { a - b })
+  assert_eq(mid_runs.val, 1)
+  assert_eq(edge_runs.val, 2)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "panic reorder_with_info: canonical reposition out of bounds aborts" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  let info = @patch.ReorderInfo::from_reposition(0, 5, 1)
+  list.reorder_with_info(info)
+}
+
+///|
+test "panic reorder_with_info: canonical swap out of bounds aborts" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  let info = @patch.ReorderInfo::from_swap(0, 5, 1)
+  list.reorder_with_info(info)
+}
+
+///|
+test "panic reorder_with_info: permutation longer than list aborts" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3])
+  let info = @patch.ReorderInfo::from_permutation(Sort, [3, 2, 1, 0])
+  list.reorder_with_info(info)
+}
+
+///|
+test "panic reorder: 3-move non-permutation aborts" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3, 4])
+  list.reorder([(0, 1), (1, 2), (2, 3)])
+}
+
+///|
+test "panic reorder: 3-move duplicate new_idx aborts" {
+  let rt = @core.Runtime::new()
+  let list = @list.RxList::new(rt, [1, 2, 3, 4])
+  list.reorder([(0, 1), (1, 2), (2, 2)])
+}

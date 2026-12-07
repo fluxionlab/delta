@@ -95,8 +95,7 @@ pub fn[K : Hash + Eq, V] to_map_with_eq(
               writer.set(new_key, new_val)
             }
           }
-          @patch.ListPatch::Reorder(info) =>
-            apply_reorder(slot_keys, info.moves)
+          @patch.ListPatch::Reorder(info) => info.apply_to_array(slot_keys)
           @patch.ListPatch::Clear(deleted=_) => {
             slot_keys.clear()
             writer.clear()
