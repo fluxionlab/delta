@@ -487,12 +487,34 @@ fn[T] RxList::splice_unchecked(
     self.data = []
     old
   } else if norm_delete == 1 && ins_len == 0 {
-    [self.data.remove(norm_start)]
+    [remove_scrubbed(self.data, norm_start)]
   } else if norm_delete == 0 && ins_len == 1 {
     self.data.insert(norm_start, inserted[0])
     []
+  } else if ins_len == 0 && origin_len - norm_start >= 2 * norm_delete {
+    // The tail shifted down covers every deleted slot, so the vacated slots
+    // only hold copies of survivors.
+    let del = self.data.drain(norm_start, norm_start + norm_delete)
+    bound_unused_capacity(self.data)
+    del
   } else if ins_len == 0 {
-    self.data.drain(norm_start, norm_start + norm_delete)
+    let tail_start = norm_start + norm_delete
+    let new_len = origin_len - norm_delete
+    let del = self.data[norm_start:tail_start].to_owned()
+    if tail_start < origin_len {
+      self.data[tail_start:origin_len].blit_to(self.data, dst_offset=norm_start)
+    }
+    truncate_scrubbed(
+      self.data,
+      new_len,
+      if new_len > norm_start {
+        new_len
+      } else {
+        norm_start
+      },
+      tail_start,
+    )
+    del
   } else {
     let del : Array[T] = if norm_delete == 0 {
       []
@@ -522,7 +544,8 @@ fn[T] RxList::splice_unchecked(
             dst_offset=norm_start + ins_len,
           )
         }
-        self.data.truncate(new_len)
+        // `new_len > norm_start` here, since `ins_len > 0`.
+        truncate_scrubbed(self.data, new_len, new_len, tail_start)
       }
     }
     del
@@ -605,7 +628,13 @@ fn[T] RxList::pop_unchecked(self : RxList[T]) -> T? {
     return None
   }
   let start = self.data.length() - 1
-  let item = self.data.pop().unwrap()
+  let item = if start == 0 {
+    let only = self.data[0]
+    self.data = []
+    only
+  } else {
+    pop_scrubbed(self.data)
+  }
   let has_len = self.length_atom.val is Some(_)
   let has_iter = self.rt.has_subscribers(self.iterate_sig)
   let has_idx = !self.index_sigs.is_empty()
@@ -644,7 +673,15 @@ fn[T] RxList::shift_unchecked(self : RxList[T]) -> T? {
     return None
   }
   let origin_len = self.data.length()
-  let item = self.data.remove(0)
+  let item = if origin_len == 1 {
+    let only = self.data[0]
+    self.data = []
+    only
+  } else {
+    let first = self.data.remove(0)
+    bound_unused_capacity(self.data)
+    first
+  }
   let has_len = self.length_atom.val is Some(_)
   let has_iter = self.rt.has_subscribers(self.iterate_sig)
   let has_idx = !self.index_sigs.is_empty()
@@ -790,7 +827,13 @@ fn[T] RxList::remove_at_unchecked(self : RxList[T], index : Int32) -> Unit {
   if index < 0 || index >= origin_len {
     return
   }
-  let removed = self.data.remove(index)
+  let removed = if origin_len == 1 {
+    let only = self.data[0]
+    self.data = []
+    only
+  } else {
+    remove_scrubbed(self.data, index)
+  }
   let has_len = self.length_atom.val is Some(_)
   let has_iter = self.rt.has_subscribers(self.iterate_sig)
   let has_idx = !self.index_sigs.is_empty()
@@ -878,10 +921,16 @@ fn[T] RxList::replace_data_unchecked(
   let has_patch = self.has_patch_observers()
   if !has_patch {
     if new_len == 0 {
-      self.data.clear()
+      self.data = []
     } else if self.data.capacity() >= new_len {
+      // Overwrite the slots past the new length first, so the replaced
+      // elements do not stay reachable from the reused buffer.
+      for i = new_len; i < old_len; i = i + 1 {
+        self.data[i] = items[0]
+      }
       self.data.clear()
       self.data.append(items)
+      bound_unused_capacity(self.data)
     } else {
       self.data = items.copy()
     }
@@ -951,7 +1000,7 @@ fn[T] RxList::clear_unchecked(self : RxList[T]) -> Unit {
   let has_idx = !self.index_sigs.is_empty()
   let has_patch = self.has_patch_observers()
   if !has_patch {
-    self.data.clear()
+    self.data = []
     if !has_len && !has_iter && !has_idx {
       return
     }
@@ -1843,4 +1892,70 @@ pub fn[T] RxList::sort_self(
 ) -> Unit {
   self.assert_mutable()
   self.sort_self_unchecked(compare)
+}
+
+///|
+/// Shortens `data` to `new_len` (at least 1) without leaving removed elements
+/// in its buffer. `[scrub_start, scrub_end)` are the vacated slots that still
+/// hold removed elements; they are overwritten with the first element first.
+/// (When survivors were shifted down over the removed range, the other vacated
+/// slots hold copies of survivors, which `bound_unused_capacity` accounts for.)
+/// Costs O(scrub_end - scrub_start).
+fn[T] truncate_scrubbed(
+  data : Array[T],
+  new_len : Int32,
+  scrub_start : Int32,
+  scrub_end : Int32,
+) -> Unit {
+  if scrub_start < scrub_end {
+    let keep = data[0]
+    for i = scrub_start; i < scrub_end; i = i + 1 {
+      data[i] = keep
+    }
+  }
+  data.truncate(new_len)
+  bound_unused_capacity(data)
+}
+
+///|
+/// Moves the elements of `data` into an exact-size buffer once at most a
+/// quarter of a buffer larger than 64 slots is in use, as `list_ops` does for
+/// its operator buffers. Slots past the length can still hold an element that
+/// was removed later on (a placeholder written by `truncate_scrubbed`, or a
+/// copy left behind when survivors were shifted down), so this bounds
+/// how many of them a shrunk list keeps to `max(64, 3 * length)`, at
+/// amortized O(1) per removal.
+fn[T] bound_unused_capacity(data : Array[T]) -> Unit {
+  let cap = data.capacity()
+  if cap > 64 && data.length() * 4 <= cap {
+    data.shrink_to_fit()
+  }
+}
+
+///|
+/// `Array::pop` for an array of at least two elements that does not leave the
+/// popped element in the buffer: its slot is overwritten with the first
+/// element (see `truncate_scrubbed`).
+fn[T] pop_scrubbed(data : Array[T]) -> T {
+  let last = data.length() - 1
+  let item = data[last]
+  data[last] = data[0]
+  data.truncate(last)
+  bound_unused_capacity(data)
+  item
+}
+
+///|
+/// `Array::remove` for an array of at least two elements that does not leave
+/// the removed element in the buffer: a removal before the end shifts a
+/// survivor over it, and the last element is popped with `pop_scrubbed`.
+/// Either way the capacity is bounded afterwards.
+fn[T] remove_scrubbed(data : Array[T], index : Int32) -> T {
+  if index == data.length() - 1 {
+    pop_scrubbed(data)
+  } else {
+    let item = data.remove(index)
+    bound_unused_capacity(data)
+    item
+  }
 }
