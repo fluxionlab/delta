@@ -89,8 +89,19 @@ pub fn[T, K : Hash + Eq] group_by(
   scheduler? : &@core.Scheduler,
   get_key : (T) -> K,
 ) -> @map.RxMap[K, @list.RxList[T]] {
+  group_by_with_slots(source, scheduler, get_key, [])
+}
+
+///|
+/// `group_by` over a caller-supplied (empty) `all_slots` buffer, so white-box
+/// tests can observe what the operator keeps in it.
+fn[T, K : Hash + Eq] group_by_with_slots(
+  source : @list.RxList[T],
+  scheduler : &@core.Scheduler?,
+  get_key : (T) -> K,
+  all_slots : Array[GroupSlot[T, K]],
+) -> @map.RxMap[K, @list.RxList[T]] {
   let rt = source.runtime()
-  let all_slots : Array[GroupSlot[T, K]] = []
   let buckets : Map[K, GroupBucket[T, K]] = Map([])
   let in_initial_compute : Ref[Bool] = Ref(false)
   let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
@@ -107,7 +118,7 @@ pub fn[T, K : Hash + Eq] group_by(
       return
     }
     let snapshot = all_slots.copy()
-    all_slots.clear()
+    clear_and_release(all_slots)
     for i = 0; i < snapshot.length(); i = i + 1 {
       dispose_group_slot(snapshot[i])
     }
@@ -174,7 +185,7 @@ pub fn[T, K : Hash + Eq] group_by(
       Some(bucket) => {
         let last_idx = bucket.slots.length() - 1
         if pos == last_idx {
-          ignore(bucket.slots.pop())
+          ignore(pop_released(bucket.slots))
           if bucket.slots.is_empty() {
             buckets.remove(key)
             writer.delete(key)
@@ -184,6 +195,7 @@ pub fn[T, K : Hash + Eq] group_by(
           }
         } else {
           ignore(bucket.slots.remove(pos))
+          release_vacated(bucket.slots)
           if bucket.slots.is_empty() {
             buckets.remove(key)
             writer.delete(key)

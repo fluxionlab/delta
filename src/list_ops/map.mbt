@@ -77,10 +77,10 @@ fn[T, U] map_impl(
   on_cleanup : ((U) -> Unit)?,
   before_patch : ((@patch.ListPatch[T]) -> Unit)?,
   scheduler : &@core.Scheduler?,
+  slots : Array[MapSlot[T, U]],
   eval_fn : (T, @core.Atom[Int32]?, MapContext) -> U,
 ) -> @list.RxList[U] {
   let rt = source.runtime()
-  let slots : Array[MapSlot[T, U]] = []
   let in_initial_compute : Ref[Bool] = Ref(false)
   let initial_results : Ref[Array[U]] = Ref([])
   let reactive_slot_count : Ref[Int32] = Ref(0)
@@ -100,7 +100,7 @@ fn[T, U] map_impl(
       return
     }
     let snapshot = slots.copy()
-    slots.clear()
+    clear_and_release(slots)
     for i = 0; i < snapshot.length(); i = i + 1 {
       dispose_map_slot(rt, snapshot[i], reactive_slot_count, on_cleanup)
     }
@@ -806,7 +806,7 @@ fn[T, U] map_impl(
             }
             // Fast path 2: single tail pop.
             if actual_del == 1 && ins_len == 0 && start == cur_len - 1 {
-              let removed = slots.pop().unwrap()
+              let removed = pop_released(slots).unwrap()
               dispose_map_slot(rt, removed, reactive_slot_count, on_cleanup)
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
@@ -841,6 +841,7 @@ fn[T, U] map_impl(
             // Fast path 4: single head shift.
             if actual_del == 1 && ins_len == 0 && start == 0 {
               let removed = slots.remove(0)
+              release_vacated(slots)
               dispose_map_slot(rt, removed, reactive_slot_count, on_cleanup)
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
@@ -1055,6 +1056,7 @@ pub fn[T, U] map(
     on_cleanup,
     before_patch,
     scheduler,
+    [],
     fn(item, _idx, _ctx) { map_fn(item) },
   )
 }
@@ -1070,7 +1072,7 @@ pub fn[T, U] map_with_index(
   scheduler? : &@core.Scheduler,
   map_fn : (T, @core.Atom[Int32], MapContext) -> U,
 ) -> @list.RxList[U] {
-  map_impl(source, true, false, on_cleanup, before_patch, scheduler, fn(
+  map_impl(source, true, false, on_cleanup, before_patch, scheduler, [], fn(
     item,
     idx_opt,
     ctx,

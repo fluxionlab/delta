@@ -49,8 +49,19 @@ pub fn[T] filter(
   scheduler? : &@core.Scheduler,
   predicate : (T) -> Bool,
 ) -> @list.RxList[T] {
+  filter_with_slots(source, scheduler, predicate, [])
+}
+
+///|
+/// `filter` over a caller-provided (empty) per-element slot table, which
+/// white-box tests inspect for retained elements.
+fn[T] filter_with_slots(
+  source : @list.RxList[T],
+  scheduler : &@core.Scheduler?,
+  predicate : (T) -> Bool,
+  slots : Array[FilterSlot[T]],
+) -> @list.RxList[T] {
   let rt = source.runtime()
-  let slots : Array[FilterSlot[T]] = []
   let in_initial_compute : Ref[Bool] = Ref(false)
   let reactive_slot_count : Ref[Int32] = Ref(0)
   let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
@@ -67,7 +78,7 @@ pub fn[T] filter(
       return
     }
     let snapshot = slots.copy()
-    slots.clear()
+    clear_and_release(slots)
     for i = 0; i < snapshot.length(); i = i + 1 {
       dispose_filter_slot(snapshot[i], reactive_slot_count)
     }
@@ -232,7 +243,7 @@ pub fn[T] filter(
             }
             // Fast path 2: single tail pop.
             if actual_del == 1 && ins_len == 0 && start == cur_len - 1 {
-              let removed = slots.pop().unwrap()
+              let removed = pop_released(slots).unwrap()
               let was_matched = removed.matched
               dispose_filter_slot(removed, reactive_slot_count)
               if !writer.is_alive() {

@@ -23,9 +23,9 @@ pub fn[T, K : Hash + Eq] index_by_with_eq(
     eq~,
     scheduler?,
     compute=fn(ctx, _writer) {
-      slot_keys.clear()
+      clear_and_release(slot_keys)
       ctx.track_channel_same(source.patch_channel())
-      ctx.on_cleanup(fn() { slot_keys.clear() })
+      ctx.on_cleanup(fn() { clear_and_release(slot_keys) })
       let items = source.peek_array()
       let len = items.length()
       let seen : Map[K, Unit] = Map([])
@@ -98,7 +98,7 @@ pub fn[T, K : Hash + Eq] index_by_with_eq(
           }
           @patch.ListPatch::Reorder(info) => info.apply_to_array(slot_keys)
           @patch.ListPatch::Clear(deleted=_) => {
-            slot_keys.clear()
+            clear_and_release(slot_keys)
             writer.clear()
           }
           @patch.ListPatch::ReplaceAll(old_items=_, new_items~) => {
@@ -120,6 +120,7 @@ pub fn[T, K : Hash + Eq] index_by_with_eq(
             for i = 0; i < new_keys.length(); i = i + 1 {
               slot_keys.push(new_keys[i])
             }
+            release_stale_tail(slot_keys)
             writer.replace(entries)
           }
         }

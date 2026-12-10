@@ -38,7 +38,7 @@ pub fn[T, U] reduce_to_atom_with_eq(
         return
       }
       let snap = watchers.copy()
-      watchers.clear()
+      clear_and_release(watchers)
       for i = 0; i < snap.length(); i = i + 1 {
         snap[i].dispose()
       }

@@ -34,10 +34,10 @@ fn[T] SortedBlocks::new() -> SortedBlocks[T] {
 
 ///|
 fn[T] SortedBlocks::clear(self : SortedBlocks[T]) -> Unit {
-  self.blocks.clear()
-  self.block_ids.clear()
-  self.id_to_block.clear()
-  self.free_ids.clear()
+  clear_and_release(self.blocks)
+  clear_and_release(self.block_ids)
+  clear_and_release(self.id_to_block)
+  clear_and_release(self.free_ids)
 }
 
 ///|
@@ -195,9 +195,7 @@ fn[T] SortedBlocks::insert_entry(
       e.block_id = right_bid
       right.push(e)
     }
-    while blk.length() > split_at {
-      ignore(blk.pop())
-    }
+    truncate_released(blk, split_at)
     self.blocks.insert(new_pos, right)
     self.block_ids.insert(new_pos, right_bid)
     for i = new_pos + 1; i < self.block_ids.length(); i = i + 1 {
@@ -269,10 +267,20 @@ fn[T] SortedBlocks::remove_entry(
   for i = 0; i < b; i = i + 1 {
     global_pos += self.blocks[i].length()
   }
-  ignore(blk.remove(local_pos))
+  if local_pos == blk.length() - 1 {
+    ignore(pop_released(blk))
+  } else {
+    ignore(blk.remove(local_pos))
+    release_vacated(blk)
+  }
   entry.block_id = -1
   if blk.is_empty() {
-    ignore(self.blocks.remove(b))
+    if b == self.blocks.length() - 1 {
+      ignore(pop_released(self.blocks))
+    } else {
+      ignore(self.blocks.remove(b))
+      release_vacated(self.blocks)
+    }
     ignore(self.block_ids.remove(b))
     self.id_to_block[bid] = -1
     self.free_ids.push(bid)
@@ -344,6 +352,7 @@ fn[T] rebuild_sorted_tables(
   for i = 0; i < len; i = i + 1 {
     by_source.push({ src_idx: i, block_id: -1, value: items[i], })
   }
+  release_stale_tail(by_source)
   let sorted = stable_merge_sort(by_source, fn(a, b) {
     compare(a.value, b.value)
   })
@@ -363,11 +372,22 @@ pub fn[T] to_sorted(
   scheduler? : &@core.Scheduler,
   compare : (T, T) -> Int32,
 ) -> @list.RxList[T] {
+  to_sorted_with_tables(source, scheduler, compare, [], SortedBlocks::new())
+}
+
+///|
+/// `to_sorted` over caller-supplied (empty) tables, so white-box tests can
+/// observe what the operator keeps in them.
+fn[T] to_sorted_with_tables(
+  source : @list.RxList[T],
+  scheduler : &@core.Scheduler?,
+  compare : (T, T) -> Int32,
+  by_source : Array[SortEntry[T]],
+  sorted_blocks : SortedBlocks[T],
+) -> @list.RxList[T] {
   let rt = source.runtime()
-  let by_source : Array[SortEntry[T]] = []
-  let sorted_blocks : SortedBlocks[T] = SortedBlocks::new()
   let clear_tables = fn() -> Unit {
-    by_source.clear()
+    clear_and_release(by_source)
     sorted_blocks.clear()
   }
   @list.RxList::derived(
@@ -408,7 +428,7 @@ pub fn[T] to_sorted(
             if actual_del == 1 &&
               ins_len == 0 &&
               start == by_source.length() - 1 {
-              let removed = by_source.pop().unwrap()
+              let removed = pop_released(by_source).unwrap()
               let s_idx = sorted_blocks.remove_entry(removed)
               if s_idx >= 0 {
                 writer.remove_at(s_idx)
