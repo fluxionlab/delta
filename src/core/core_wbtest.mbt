@@ -225,6 +225,73 @@ fn[T] wb_opt_array_len(arr : Array[T]?) -> Int32 {
 }
 
 ///|
+/// Checks a `released_*` list: distinct in-range indices whose Arena entry is
+/// the shared tombstone, and no tombstone anywhere else (in particular never
+/// on the last Arena entry, which trimming truncates).
+fn wb_assert_released_pool(
+  released : Array[Int32],
+  arena_len : Int32,
+  is_tomb : (Int32) -> Bool,
+) -> Unit raise {
+  let seen : Array[Bool] = Array::make(arena_len, false)
+  for i = 0; i < released.length(); i = i + 1 {
+    let idx = released[i]
+    assert_true(idx >= 0 && idx < arena_len)
+    assert_false(seen[idx])
+    seen[idx] = true
+    assert_true(is_tomb(idx))
+  }
+  for idx = 0; idx < arena_len; idx = idx + 1 {
+    if is_tomb(idx) {
+      assert_true(seen[idx])
+    }
+  }
+}
+
+///|
+fn wb_assert_scope_tombstone_pristine(t : ScopeSlot) -> Unit raise {
+  assert_false(t.alive)
+  assert_eq(t.gen, TOMBSTONE_GEN)
+  assert_eq(t.parent, None)
+  assert_true(t.eval_owner is None)
+  assert_eq(t.item_count, 0)
+  assert_true(t.children is None)
+  assert_true(t.cleanups is None)
+  assert_true(t.owned_signals is None)
+  assert_true(t.owned_effects is None)
+}
+
+///|
+fn wb_assert_signal_tombstone_pristine(t : SignalSlot) -> Unit raise {
+  assert_false(t.alive)
+  assert_eq(t.gen, TOMBSTONE_GEN)
+  assert_eq(t.owner, None)
+  assert_eq(t.sub_len, 0)
+  assert_eq(t.dep_len, 0)
+  assert_true(t.subscribers is None)
+  assert_true(t.sub_dep_pos is None)
+  assert_true(t.deps is None)
+  assert_true(t.dep_sub_pos is None)
+  assert_true(t.wave_children is None)
+  assert_true(t.eval_scope is None)
+  assert_true(t.eval_fn is None)
+  assert_true(t.scheduler is None)
+}
+
+///|
+fn wb_assert_effect_tombstone_pristine(t : EffectSlot) -> Unit raise {
+  assert_false(t.alive)
+  assert_eq(t.gen, TOMBSTONE_GEN)
+  assert_eq(t.owner, None)
+  assert_eq(t.dep_len, 0)
+  assert_true(t.deps is None)
+  assert_true(t.dep_sub_pos is None)
+  assert_true(t.eval_scope is None)
+  assert_true(t.on_notify is None)
+  assert_true(t.scheduler is None)
+}
+
+///|
 /// Full-table Arena scan reconciling every O(1) counter in `RetainedDiagnostics`
 /// against the physical SlotMap arrays, bidirectional adjacency symmetry, free
 /// list integrity, and zero-residue guarantees on dead slots.
@@ -354,15 +421,20 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     }
   }
   assert_eq(snap.active_scopes, live_scopes)
-  assert_eq(rt.free_scopes.length(), dead_scopes)
+  assert_eq(rt.free_scopes.length() + rt.released_scopes.length(), dead_scopes)
   for i = 0; i < rt.free_scopes.length(); i = i + 1 {
     let idx = rt.free_scopes[i]
     assert_true(idx >= 0 && idx < rt.scopes.length())
     assert_false(rt.scopes[idx].alive)
+    assert_false(physical_equal(rt.scopes[idx], rt.scope_tombstone))
     for j = i + 1; j < rt.free_scopes.length(); j = j + 1 {
       assert_true(rt.free_scopes[j] != idx)
     }
   }
+  wb_assert_released_pool(rt.released_scopes, rt.scopes.length(), fn(idx) {
+    physical_equal(rt.scopes[idx], rt.scope_tombstone)
+  })
+  wb_assert_scope_tombstone_pristine(rt.scope_tombstone)
 
   // 2. Scan signals (Atom, Computed, Custom)
   let mut live_atoms = 0
@@ -579,15 +651,23 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   assert_eq(snap.active_atoms, live_atoms)
   assert_eq(snap.active_computeds, live_computeds)
   assert_eq(snap.active_custom_signals, live_custom)
-  assert_eq(rt.free_signals.length(), dead_signals)
+  assert_eq(
+    rt.free_signals.length() + rt.released_signals.length(),
+    dead_signals,
+  )
   for i = 0; i < rt.free_signals.length(); i = i + 1 {
     let idx = rt.free_signals[i]
     assert_true(idx >= 0 && idx < rt.signals.length())
     assert_false(rt.signals[idx].alive)
+    assert_false(physical_equal(rt.signals[idx], rt.signal_tombstone))
     for j = i + 1; j < rt.free_signals.length(); j = j + 1 {
       assert_true(rt.free_signals[j] != idx)
     }
   }
+  wb_assert_released_pool(rt.released_signals, rt.signals.length(), fn(idx) {
+    physical_equal(rt.signals[idx], rt.signal_tombstone)
+  })
+  wb_assert_signal_tombstone_pristine(rt.signal_tombstone)
 
   // 3. Scan effects
   let mut live_effects = 0
@@ -707,15 +787,23 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     }
   }
   assert_eq(snap.active_effects, live_effects)
-  assert_eq(rt.free_effects.length(), dead_effects)
+  assert_eq(
+    rt.free_effects.length() + rt.released_effects.length(),
+    dead_effects,
+  )
   for i = 0; i < rt.free_effects.length(); i = i + 1 {
     let idx = rt.free_effects[i]
     assert_true(idx >= 0 && idx < rt.effects.length())
     assert_false(rt.effects[idx].alive)
+    assert_false(physical_equal(rt.effects[idx], rt.effect_tombstone))
     for j = i + 1; j < rt.free_effects.length(); j = j + 1 {
       assert_true(rt.free_effects[j] != idx)
     }
   }
+  wb_assert_released_pool(rt.released_effects, rt.effects.length(), fn(idx) {
+    physical_equal(rt.effects[idx], rt.effect_tombstone)
+  })
+  wb_assert_effect_tombstone_pristine(rt.effect_tombstone)
 
   // 4. Edge counter consistency & quiescent runtime stack invariants
   assert_eq(signal_edge_sum, computed_dep_sum + effect_edge_sum)
@@ -3720,10 +3808,20 @@ test "wb: >=100 dynamic nested Computed/autorun stress graph keeps full Arena re
   root.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
-  // Verify every single table slot is recycled into free lists with zero closures
-  assert_eq(rt.free_scopes.length(), rt.scopes.length())
-  assert_eq(rt.free_signals.length(), rt.signals.length())
-  assert_eq(rt.free_effects.length(), rt.effects.length())
+  // Verify every single table slot is recycled into the free lists (pooled)
+  // or released lists (slot object dropped) with zero closures
+  assert_eq(
+    rt.free_scopes.length() + rt.released_scopes.length(),
+    rt.scopes.length(),
+  )
+  assert_eq(
+    rt.free_signals.length() + rt.released_signals.length(),
+    rt.signals.length(),
+  )
+  assert_eq(
+    rt.free_effects.length() + rt.released_effects.length(),
+    rt.effects.length(),
+  )
 }
 
 ///|

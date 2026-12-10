@@ -488,6 +488,17 @@ pub struct Runtime {
   priv mut created_custom_signals : Int32
   priv mut created_effects : Int32
   priv mut created_edges : Int32
+  priv released_scopes : Array[Int32]
+  priv scope_tombstone : ScopeSlot
+  priv mut scope_gen_floor : Int32
+  priv released_signals : Array[Int32]
+  priv signal_tombstone : SignalSlot
+  priv mut signal_gen_floor : Int32
+  priv released_effects : Array[Int32]
+  priv effect_tombstone : EffectSlot
+  priv mut effect_gen_floor : Int32
+  priv mut trim_pending : Bool
+  priv mut dispose_depth : Int32
 }
 
 ///|
@@ -496,10 +507,21 @@ pub fn Runtime::new() -> Runtime {
   {
     scopes: [],
     free_scopes: [],
+    released_scopes: [],
+    scope_tombstone: new_scope_tombstone(),
+    scope_gen_floor: 1,
     signals: [],
     free_signals: [],
+    released_signals: [],
+    signal_tombstone: new_signal_tombstone(),
+    signal_gen_floor: 1,
     effects: [],
     free_effects: [],
+    released_effects: [],
+    effect_tombstone: new_effect_tombstone(),
+    effect_gen_floor: 1,
+    trim_pending: false,
+    dispose_depth: 0,
     scope_stack: [],
     tracking_stack: [],
     eval_stack: [],
@@ -666,6 +688,9 @@ pub fn Runtime::exit_batch(self : Runtime) -> Unit {
     !self.flushing &&
     self.pending_dirty_roots.length() > 0 {
     self.flush()
+  }
+  if self.trim_pending {
+    self.maybe_trim()
   }
 }
 
@@ -1212,6 +1237,9 @@ pub fn[T] Runtime::batch(self : Runtime, f : () -> T raise?) -> T raise? {
       self.pending_dirty_roots.length() > 0 {
       self.flush()
     }
+    if self.trim_pending {
+      self.maybe_trim()
+    }
   }
   f()
 }
@@ -1333,8 +1361,7 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
       ({ index: idx, gen: s.gen, }, s)
     }
     None => {
-      let idx = self.scopes.length()
-      let gen = 1
+      let gen = self.scope_gen_floor
       let s : ScopeSlot = {
         alive: true,
         gen,
@@ -1349,7 +1376,7 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
         owned_signals: None,
         owned_effects: None,
       }
-      self.scopes.push(s)
+      let idx = self.place_new_scope_slot(s)
       ({ index: idx, gen, }, s)
     }
   }
@@ -1394,9 +1421,8 @@ fn Runtime::alloc_eval_scope(
       { index: idx, gen: slot.gen, }
     }
     None => {
-      let idx = self.scopes.length()
-      let gen = 1
-      self.scopes.push({
+      let gen = self.scope_gen_floor
+      let idx = self.place_new_scope_slot({
         alive: true,
         gen,
         parent: None,
@@ -1535,8 +1561,10 @@ fn Runtime::detach_scope_from_parent(self : Runtime, slot : ScopeSlot) -> Unit {
                 pchildren[pos] = moved
                 self.scopes[moved.index].parent_pos = pos
               }
+              pchildren[last_idx] = stale_scope_id
               ignore(pchildren.pop())
               pslot.item_count -= 1
+              pslot.children = release_owner_list(pchildren, pslot.children)
             }
           None => ()
         }
@@ -1569,7 +1597,7 @@ fn Runtime::dispose_empty_scope_slot(
   }
   slot.depth = 0
   slot.item_count = 0
-  self.free_scopes.push(id.index)
+  self.recycle_scope_slot(id.index, slot)
 }
 
 ///|
@@ -1579,6 +1607,16 @@ fn Runtime::dispose_empty_scope_slot(
 /// disposing subtree before executing any user cleanup callback so mutations
 /// to external signals can never resurrect disposing nodes.
 pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
+  self.dispose_depth += 1
+  self.dispose_scope_entry(id)
+  self.dispose_depth -= 1
+  if self.trim_pending && self.dispose_depth == 0 {
+    self.maybe_trim()
+  }
+}
+
+///|
+fn Runtime::dispose_scope_entry(self : Runtime, id : ScopeId) -> Unit {
   let idx = id.index
   if idx < 0 || idx >= self.scopes.length() {
     return
@@ -1653,7 +1691,7 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
   match slot.children {
     Some(children) =>
       while children.length() > 0 {
-        match children.pop() {
+        match pop_id_scrubbed(children, stale_scope_id) {
           Some(child_id) => {
             let cidx = child_id.index
             if cidx >= 0 && cidx < self.scopes.length() {
@@ -1670,7 +1708,7 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
                   }
                   cslot.depth = 0
                   self.active_scopes -= 1
-                  self.free_scopes.push(cidx)
+                  self.recycle_scope_slot(cidx, cslot)
                 } else {
                   self.dispose_scope_isolated(child_id)
                 }
@@ -1689,12 +1727,12 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
   match slot.owned_effects {
     Some(oeffs) =>
       while oeffs.length() > 0 {
-        match oeffs.pop() {
+        match pop_id_scrubbed(oeffs, stale_effect_id) {
           Some(eff_id) => {
             if self.is_effect_alive(eff_id) {
               self.effects[eff_id.index].owner_pos = -1
             }
-            self.dispose_effect(eff_id)
+            self.dispose_effect_entry(eff_id)
           }
           None => break
         }
@@ -1733,7 +1771,7 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
             sig_idx -= 1
           }
           for j = 0; j < owned_computeds.length(); j = j + 1 {
-            self.dispose_signal(owned_computeds[j])
+            self.dispose_signal_entry(owned_computeds[j])
           }
         }
       }
@@ -1759,14 +1797,14 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
     Some(osigs) => {
       let signals = self.signals
       while osigs.length() > 0 {
-        match osigs.pop() {
+        match pop_id_scrubbed(osigs, stale_signal_id) {
           Some(sig_id) => {
             let sidx = sig_id.index
             if sidx >= 0 && sidx < signals.length() {
               let s = signals[sidx]
               if s.alive && s.gen == sig_id.gen {
                 s.owner_pos = -1
-                self.dispose_signal(sig_id)
+                self.dispose_signal_entry(sig_id)
               }
             }
           }
@@ -1779,7 +1817,7 @@ fn Runtime::dispose_scope_isolated(self : Runtime, id : ScopeId) -> Unit {
 
   slot.depth = 0
   slot.item_count = 0
-  self.free_scopes.push(id.index)
+  self.recycle_scope_slot(id.index, slot)
 }
 
 ///|
@@ -1801,10 +1839,9 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       s
     }
     None => {
-      idx = self.signals.length()
       let s : SignalSlot = {
         alive: true,
-        gen: 1,
+        gen: self.signal_gen_floor,
         kind,
         owner,
         owner_pos: -1,
@@ -1842,7 +1879,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
         evaluating: false,
         pending_rerun: false,
       }
-      self.signals.push(s)
+      idx = self.place_new_signal_slot(s)
       s
     }
   }
@@ -1972,6 +2009,7 @@ fn Runtime::unlink_sig_sub_at(
         sig_slot.sub0_dep_pos = kept_dep_pos
         subs.clear()
         sub_dep_pos.clear()
+        sig_slot.drop_large_spilled_subs()
         sig_slot.sub_len = 1
         if keep_idx == 1 {
           self.set_sub_dep_sub_pos(kept, kept_dep_pos, 0)
@@ -2024,6 +2062,7 @@ fn Runtime::unlink_comp_dep_at(
         comp_slot.dep0_sub_pos = kept_sub_pos
         deps.clear()
         dep_sub_pos.clear()
+        comp_slot.drop_large_spilled_deps()
         comp_slot.dep_len = 1
         if keep_idx == 1 {
           self.set_sig_sub_dep_pos(kept, kept_sub_pos, 0)
@@ -2076,6 +2115,7 @@ fn Runtime::unlink_eff_dep_at(
         eff_slot.dep0_sub_pos = kept_sub_pos
         deps.clear()
         dep_sub_pos.clear()
+        eff_slot.drop_large_spilled_deps()
         eff_slot.dep_len = 1
         if keep_idx == 1 {
           self.set_sig_sub_dep_pos(kept, kept_sub_pos, 0)
@@ -2103,6 +2143,16 @@ fn Runtime::unlink_eff_dep_at(
 /// computed evaluation scope, and updating `RetainedDiagnostics`. Safe no-op
 /// on stale or already-disposed handles.
 pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
+  self.dispose_depth += 1
+  self.dispose_signal_entry(id)
+  self.dispose_depth -= 1
+  if self.trim_pending && self.dispose_depth == 0 {
+    self.maybe_trim()
+  }
+}
+
+///|
+fn Runtime::dispose_signal_entry(self : Runtime, id : SignalId) -> Unit {
   let idx = id.index
   if idx < 0 || idx >= self.signals.length() {
     return
@@ -2166,8 +2216,13 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
                 osigs[pos] = moved
                 self.signals[moved.index].owner_pos = pos
               }
+              osigs[last_idx] = stale_signal_id
               ignore(osigs.pop())
               oslot.item_count -= 1
+              oslot.owned_signals = release_owner_list(
+                osigs,
+                oslot.owned_signals,
+              )
             }
           None => ()
         }
@@ -2263,7 +2318,7 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
   // 3. Dispose computed evaluation scope BEFORE recycling slot index to
   //    prevent re-entrant allocation during cleanup from aliasing this slot.
   match old_eval_scope {
-    Some(scope_id) => self.dispose_scope(scope_id)
+    Some(scope_id) => self.dispose_scope_entry(scope_id)
     None => ()
   }
   // 4. Release any pending wave children so surviving downstream nodes in an
@@ -2272,7 +2327,7 @@ pub fn Runtime::dispose_signal(self : Runtime, id : SignalId) -> Unit {
     Some(children) => self.release_wave_children(children, false)
     None => ()
   }
-  self.free_signals.push(id.index)
+  self.recycle_signal_slot(id.index, slot)
 }
 
 ///|
@@ -2460,6 +2515,9 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
               } else {
                 cslot.dep_len = rem
               }
+              if rem <= 1 {
+                cslot.drop_large_spilled_deps()
+              }
             }
             _ => ()
           }
@@ -2582,6 +2640,9 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
             )
           }
         }
+        if cslot.dep_len <= 1 {
+          cslot.drop_large_spilled_deps()
+        }
       }
     }
   } else {
@@ -2628,6 +2689,9 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
                 eslot.dep_len = 1
               } else {
                 eslot.dep_len = rem
+              }
+              if rem <= 1 {
+                eslot.drop_large_spilled_deps()
               }
             }
             _ => ()
@@ -2727,6 +2791,9 @@ fn Runtime::commit_fast_track(self : Runtime, st : FastTrackState) -> Unit {
             )
           }
         }
+        if eslot.dep_len <= 1 {
+          eslot.drop_large_spilled_deps()
+        }
       }
     }
   }
@@ -2806,6 +2873,9 @@ fn Runtime::notify_signal_slot(
           }
           if need_track_iso {
             ignore(self.tracking_stack.pop())
+          }
+          if self.trim_pending {
+            self.maybe_trim()
           }
           return
         }
@@ -2964,6 +3034,9 @@ fn Runtime::notify_signal_slot(
             if need_track_iso {
               ignore(self.tracking_stack.pop())
             }
+            if self.trim_pending {
+              self.maybe_trim()
+            }
             return
           } else {
             chain_idx.clear()
@@ -3046,6 +3119,9 @@ fn Runtime::notify_signal_slot(
         }
         if need_track_iso {
           ignore(self.tracking_stack.pop())
+        }
+        if self.trim_pending {
+          self.maybe_trim()
         }
         return
       }
@@ -3691,6 +3767,9 @@ fn Runtime::run_scheduled_computed(self : Runtime, id : SignalId) -> Unit {
       self.notify_signal(id)
     }
   })
+  if self.trim_pending {
+    self.maybe_trim()
+  }
 }
 
 ///|
@@ -3832,6 +3911,9 @@ fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
       }
     }
   })
+  if self.trim_pending {
+    self.maybe_trim()
+  }
 }
 
 ///|
@@ -3990,6 +4072,9 @@ fn Runtime::flush(self : Runtime) -> Unit {
   }
   if need_track_iso {
     ignore(self.tracking_stack.pop())
+  }
+  if self.trim_pending {
+    self.maybe_trim()
   }
 }
 
@@ -4432,9 +4517,8 @@ fn Runtime::alloc_effect(
       { index: idx, gen: slot.gen, }
     }
     None => {
-      let idx = self.effects.length()
-      let gen = 1
-      self.effects.push({
+      let gen = self.effect_gen_floor
+      let idx = self.place_new_effect_slot({
         alive: true,
         gen,
         owner,
@@ -4758,6 +4842,7 @@ pub fn Runtime::clear_effect_deps(self : Runtime, effect_id : EffectId) -> Unit 
       }
     _ => ()
   }
+  slot.drop_large_spilled_deps()
 }
 
 ///|
@@ -4765,6 +4850,16 @@ pub fn Runtime::clear_effect_deps(self : Runtime, effect_id : EffectId) -> Unit 
 /// edges, disposing its single-owner evaluation scope (if any), incrementing
 /// generation, and recycling its slot index.
 pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
+  self.dispose_depth += 1
+  self.dispose_effect_entry(id)
+  self.dispose_depth -= 1
+  if self.trim_pending && self.dispose_depth == 0 {
+    self.maybe_trim()
+  }
+}
+
+///|
+fn Runtime::dispose_effect_entry(self : Runtime, id : EffectId) -> Unit {
   if !self.is_effect_alive(id) {
     return
   }
@@ -4805,8 +4900,13 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
                 oeffs[pos] = moved
                 self.effects[moved.index].owner_pos = pos
               }
+              oeffs[last_idx] = stale_effect_id
               ignore(oeffs.pop())
               oslot.item_count -= 1
+              oslot.owned_effects = release_owner_list(
+                oeffs,
+                oslot.owned_effects,
+              )
             }
           None => ()
         }
@@ -4851,8 +4951,8 @@ pub fn Runtime::dispose_effect(self : Runtime, id : EffectId) -> Unit {
   // Dispose evaluation scope BEFORE recycling slot index so re-entrant
   // allocations inside cleanups can never alias this slot.
   match old_eval_scope {
-    Some(scope_id) => self.dispose_scope(scope_id)
+    Some(scope_id) => self.dispose_scope_entry(scope_id)
     None => ()
   }
-  self.free_effects.push(idx)
+  self.recycle_effect_slot(idx, slot)
 }
