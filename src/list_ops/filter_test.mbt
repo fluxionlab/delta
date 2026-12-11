@@ -421,3 +421,151 @@ test "filter R-03: early dispose, re-entrant dispose during multi-item splice, p
   }
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+priv struct BenchRow {
+  id : Int32
+  name : @core.Atom[String]
+}
+
+///|
+test "filter issue #12: shared query + per-item atom promotion, O(1) per-item update, and merged Splice patches" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let query = root.with_scope(fn() { @core.Atom::new(rt, "") })
+  let rows : Array[BenchRow] = root.with_scope(fn() {
+    Array::makei(200, fn(i) {
+      let tag = if i % 3 == 0 { "match_" } else { "other_" }
+      { id: i, name: @core.Atom::new(rt, tag + i.to_string()), }
+    })
+  })
+  let mut pred_calls : Int32 = 0
+  let mut map_calls : Int32 = 0
+  let delivered_batches : Array[Array[@patch.ListPatch[BenchRow]]] = []
+  let (src, filtered, mapped) = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, rows)
+    let f = @list_ops.filter(l, fn(row) {
+      pred_calls += 1
+      let q = query.get()
+      q == "" || row.name.get().has_prefix(q)
+    })
+    ignore(f.on_change(fn(batch) { delivered_batches.push(batch) }))
+    let m = @list_ops.map(f, fn(row) {
+      map_calls += 1
+      row.id
+    })
+    (l, f, m)
+  })
+  assert_eq(pred_calls, 200)
+  assert_eq(filtered.peek_length(), 200)
+  assert_eq(map_calls, 200)
+  // Because `query` was promoted to a shared dep and `q == ""` short-circuits
+  // `row.name`, we must NOT hold 200 per-item effects!
+  assert_true(rt.diagnostics().active_effects < 20)
+
+  // Keystroke: query = "match_" -> 133 rows stop matching (only i % 3 == 0 survive: 67 rows)
+  delivered_batches.clear()
+  pred_calls = 0
+  map_calls = 0
+  query.set("match_")
+  assert_eq(pred_calls, 200)
+  assert_eq(filtered.peek_length(), 67)
+  // Surviving 67 rows were preserved with ZERO re-maps!
+  assert_eq(map_calls, 0)
+  assert_eq(mapped.peek_length(), 67)
+  // Emitted in 1 batch with merged contiguous runs (2 consecutive non-matches merge into 1 Splice!)
+  assert_eq(delivered_batches.length(), 1)
+  assert_true(delivered_batches[0].length() <= 68)
+  // Verify every surviving item matches `i % 3 == 0` in strict order
+  for i = 0; i < 67; i = i + 1 {
+    assert_eq(filtered.peek_at(i).unwrap().id, i * 3)
+    assert_eq(mapped.peek_at(i), Some(i * 3))
+  }
+
+  // Per-item mutation while query == "match_": strictly O(1) = 1 predicate call!
+  pred_calls = 0
+  map_calls = 0
+  rows[1].name.set("match_1")
+  assert_eq(pred_calls, 1)
+  assert_eq(filtered.peek_length(), 68)
+  assert_eq(filtered.peek_at(0).unwrap().id, 0)
+  assert_eq(filtered.peek_at(1).unwrap().id, 1)
+  assert_eq(filtered.peek_at(2).unwrap().id, 3)
+  assert_eq(map_calls, 1)
+
+  // Batched per-item flips coalesce into a single pass
+  delivered_batches.clear()
+  pred_calls = 0
+  rt.batch(fn() {
+    rows[2].name.set("match_2")
+    rows[4].name.set("match_4")
+    rows[5].name.set("match_5")
+    rows[3].name.set("other_3")
+  })
+  assert_eq(pred_calls, 4)
+  assert_eq(filtered.peek_length(), 70)
+  assert_eq(filtered.peek_at(0).unwrap().id, 0)
+  assert_eq(filtered.peek_at(1).unwrap().id, 1)
+  assert_eq(filtered.peek_at(2).unwrap().id, 2)
+  assert_eq(filtered.peek_at(3).unwrap().id, 4)
+  assert_eq(filtered.peek_at(4).unwrap().id, 5)
+  assert_eq(filtered.peek_at(5).unwrap().id, 6)
+
+  // Clear search: query = "" -> all 200 rows restored; per-item effects on row.name disposed!
+  pred_calls = 0
+  query.set("")
+  assert_eq(pred_calls, 200)
+  assert_eq(filtered.peek_length(), 200)
+  assert_true(rt.diagnostics().active_effects < 20)
+  // Mutating row.name while query == "" triggers 0 predicate calls
+  pred_calls = 0
+  rows[1].name.set("other_1")
+  assert_eq(pred_calls, 0)
+
+  // Clear source releases all slots and unsubscribes shared effect
+  src.clear()
+  assert_eq(filtered.peek_length(), 0)
+  pred_calls = 0
+  query.set("match_")
+  assert_eq(pred_calls, 0)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "filter issue #12: shared dep pruning when predicate switches external signals" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let mode = root.with_scope(fn() { @core.Atom::new(rt, true) })
+  let thresh_a = root.with_scope(fn() { @core.Atom::new(rt, 5) })
+  let thresh_b = root.with_scope(fn() { @core.Atom::new(rt, 10) })
+  let mut calls : Int32 = 0
+  let (_src, filtered) = root.with_scope(fn() {
+    let l = @list.RxList::new(rt, Array::makei(20, fn(i) { i }))
+    let f = @list_ops.filter(l, fn(x) {
+      calls += 1
+      if mode.get() {
+        x >= thresh_a.get()
+      } else {
+        x >= thresh_b.get()
+      }
+    })
+    (l, f)
+  })
+  assert_eq(filtered.peek_length(), 15)
+  calls = 0
+  mode.set(false)
+  assert_eq(calls, 20)
+  assert_eq(filtered.peek_length(), 10)
+  // `thresh_a` was pruned from shared_deps -> mutating it triggers 0 calls!
+  calls = 0
+  thresh_a.set(0)
+  assert_eq(calls, 0)
+  // `thresh_b` is active -> mutating it updates filtered!
+  thresh_b.set(15)
+  assert_eq(calls, 20)
+  assert_eq(filtered.peek_length(), 5)
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

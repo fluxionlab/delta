@@ -55,6 +55,9 @@ pub struct RxListWriter[T] {
   // private fields
 }
 pub fn[T] RxListWriter::clear(Self[T]) -> Unit
+pub fn[T] RxListWriter::commit_patches(Self[T], Array[T], Array[@patch.ListPatch[T]], first_changed_idx? : Int32) -> Unit
+pub fn[T] RxListWriter::copy_range_to(Self[T], Int32, Int32, Array[T]) -> Unit
+pub fn[T] RxListWriter::has_patch_observers(Self[T]) -> Bool
 pub fn[T] RxListWriter::insert_at(Self[T], Int32, T) -> Unit
 pub fn[T] RxListWriter::is_alive(Self[T]) -> Bool
 pub fn[T] RxListWriter::peek_array(Self[T]) -> Array[T]

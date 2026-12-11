@@ -39,13 +39,19 @@ pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], a
 
 pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
+pub fn[K : Hash + Eq] create_multi_selector(@core.Runtime, @set.RxSet[K], scheduler? : &@core.Scheduler) -> (K) -> Bool
+
 pub fn[T : Hash + Eq] create_selection(@list.RxList[T], @selection.SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
 pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(@selection.SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
 
+pub fn[K : Hash + Eq] create_selector(@core.Runtime, @core.Atom[K?], scheduler? : &@core.Scheduler) -> (K) -> Bool
+
 pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
 pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[K : Hash + Eq] create_value_selector(@core.Runtime, @core.Atom[K], scheduler? : &@core.Scheduler) -> (K) -> Bool
 
 pub fn[T] every(@list.RxList[T], scheduler? : &@core.Scheduler, (T) -> Bool) -> @core.Atom[Bool]
 
@@ -211,6 +217,8 @@ pub using @time {type RxTime}
 pub using @core {type ScopeId}
 
 pub using @selection {type SelectionSource}
+
+pub using @selection {type Selector}
 
 pub using @patch {type SetPatch}
 

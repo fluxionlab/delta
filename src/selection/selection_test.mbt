@@ -1538,3 +1538,112 @@ test "issue-8: re-entrant source and selection mutation during reconcile_single"
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "create_selection issue #12: single-pass monotone splice compaction preserves surviving indicators and auto_reset" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let src = root.with_scope(fn() {
+    @list.RxList::new(rt, Array::makei(100, fn(i) { i }))
+  })
+  let selected = root.with_scope(fn() { @core.Atom::new(rt, Some(10)) })
+  let sel_list = root.with_scope(fn() {
+    @selection.create_single_selection(src, selected, auto_reset=true)
+  })
+  // Capture surviving indicator handle for item 10 and item 50
+  let ind10_before = sel_list.peek_at(10).unwrap().1
+  let ind50_before = sel_list.peek_at(50).unwrap().1
+  assert_true(ind10_before.peek())
+  assert_false(ind50_before.peek())
+
+  let shadow : Array[Int32] = Array::makei(100, fn(i) { i })
+  let mut batch_count : Int32 = 0
+  let mut mismatch = false
+  root.with_scope(fn() {
+    ignore(
+      sel_list.on_change(fn(patches) {
+        batch_count += 1
+        for p in patches {
+          match p {
+            @patch.ListPatch::Splice(start~, delete_count~, deleted~, inserted~) => {
+              if deleted.length() != delete_count {
+                mismatch = true
+              }
+              for _k = 0; _k < delete_count; _k = _k + 1 {
+                ignore(shadow.remove(start))
+              }
+              for k = 0; k < inserted.length(); k = k + 1 {
+                shadow.insert(start + k, inserted[k].0)
+              }
+            }
+            _ => ()
+          }
+        }
+      }),
+    )
+  })
+
+  // Emit 25 monotone splices in one batch (removes odd indices 1,3,5,...,49 and inserts 1000+k at some points)
+  rt.batch(fn() {
+    let mut offset : Int32 = 0
+    for i = 1; i < 50; i = i + 2 {
+      ignore(src.splice(i - offset, 1))
+      offset += 1
+    }
+    ignore(src.splice(50 - offset, 0, inserted=[1000, 1001]))
+  })
+  assert_false(mismatch)
+  assert_eq(batch_count, 1)
+  assert_eq(sel_list.peek_length(), 77)
+  assert_eq(sel_list.peek_array().map(fn(p) { p.0 }), shadow)
+  // Surviving indicators kept exact object identity!
+  assert_true(physical_equal(sel_list.peek_at(5).unwrap().1, ind10_before))
+  assert_true(ind10_before.peek())
+  assert_true(physical_equal(sel_list.peek_at(27).unwrap().1, ind50_before))
+  assert_eq(selected.peek(), Some(10))
+
+  // Now remove item 10 along with other items in a monotone splice batch -> auto_reset fires!
+  rt.batch(fn() {
+    ignore(src.splice(0, 1))
+    ignore(src.splice(4, 1)) // item 10 was at index 5, now index 4
+    ignore(src.splice(10, 1))
+  })
+  assert_eq(selected.peek(), None)
+  assert_false(ind10_before.is_alive())
+  assert_eq(sel_list.peek_array().map(fn(p) { p.0 }), shadow)
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "create_multi_selection issue #12: monotone splice compaction with Multi auto_reset" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let src = root.with_scope(fn() {
+    @list.RxList::new(rt, Array::makei(40, fn(i) { i }))
+  })
+  let selected = root.with_scope(fn() { @set.RxSet::new(rt, [2, 10, 20, 35]) })
+  let sel_list = root.with_scope(fn() {
+    @selection.create_multi_selection(src, selected, auto_reset=true)
+  })
+  let ind20 = sel_list.peek_at(20).unwrap().1
+  assert_true(ind20.peek())
+
+  // Delete indices 2, 10, 35 in a monotone batch (keeping 20)
+  rt.batch(fn() {
+    ignore(src.splice(2, 1)) // removes 2
+    ignore(src.splice(9, 1)) // removes 10
+    ignore(src.splice(33, 1)) // removes 35
+  })
+  assert_eq(sel_list.peek_length(), 37)
+  assert_false(selected.peek_has(2))
+  assert_false(selected.peek_has(10))
+  assert_true(selected.peek_has(20))
+  assert_false(selected.peek_has(35))
+  assert_true(ind20.is_alive())
+  assert_true(ind20.peek())
+
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

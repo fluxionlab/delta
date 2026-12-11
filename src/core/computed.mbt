@@ -41,7 +41,8 @@ pub fn TrackContext::scope_id(self : TrackContext) -> ScopeId {
 /// and deterministic `OwnerScope` cleanup.
 pub struct Computed[T] {
   priv rt : Runtime
-  priv id : SignalId
+  priv idx : Int32
+  priv gen : Int32
   priv cell : Ref[T]
 }
 
@@ -50,28 +51,7 @@ pub struct Computed[T] {
 /// Synchronously evaluates `getter` once to establish initial value and
 /// dependencies, and attaches to the currently active `OwnerScope`, if any.
 pub fn[T : Eq] Computed::new(rt : Runtime, getter : () -> T) -> Computed[T] {
-  let id = rt.alloc_signal(KIND_COMPUTED)
-  let initial = rt.eval_computed_initial_plain(id, getter)
-  let cell = Ref(initial)
-  if rt.is_signal_alive(id) {
-    match rt.signals[id.index].comp {
-      Some(c) =>
-        c.eval_fn = Some(fn() {
-          let next = getter()
-          if !rt.is_signal_alive(id) {
-            return false
-          }
-          if cell.val == next {
-            false
-          } else {
-            cell.val = next
-            true
-          }
-        })
-      None => ()
-    }
-  }
-  { rt, id, cell, }
+  Computed::new_with_eq(rt, getter, fn(a, b) { a == b })
 }
 
 ///|
@@ -83,15 +63,16 @@ pub fn[T] Computed::new_with_eq(
   getter : () -> T,
   eq : (T, T) -> Bool,
 ) -> Computed[T] {
-  let id = rt.alloc_signal(KIND_COMPUTED)
-  let initial = rt.eval_computed_initial_plain(id, getter)
+  let idx = rt.alloc_signal_idx(KIND_COMPUTED)
+  let gen = rt.signals[idx].gen
+  let initial = rt.eval_computed_initial_plain_raw(idx, gen, getter)
   let cell = Ref(initial)
-  if rt.is_signal_alive(id) {
-    match rt.signals[id.index].comp {
+  if rt.is_signal_alive_raw(idx, gen) {
+    match rt.signals[idx].comp {
       Some(c) =>
         c.eval_fn = Some(fn() {
           let next = getter()
-          if !rt.is_signal_alive(id) {
+          if !rt.is_signal_alive_raw(idx, gen) {
             return false
           }
           if eq(cell.val, next) {
@@ -104,7 +85,7 @@ pub fn[T] Computed::new_with_eq(
       None => ()
     }
   }
-  { rt, id, cell, }
+  { rt, idx, gen, cell, }
 }
 
 ///|
@@ -116,23 +97,27 @@ pub fn[T] Computed::new_with_options(
   scheduler? : &Scheduler,
   getter : (TrackContext) -> T,
 ) -> Computed[T] {
-  let id = rt.alloc_signal(KIND_COMPUTED)
-  match rt.signals[id.index].comp {
+  let idx = rt.alloc_signal_idx(KIND_COMPUTED)
+  let gen = rt.signals[idx].gen
+  match rt.signals[idx].comp {
     Some(c) => c.scheduler = scheduler
     None => ()
   }
-  let initial = rt.eval_computed_initial(id, getter)
+  let initial = rt.eval_computed_initial_raw(idx, gen, getter)
   let cell = Ref(initial)
-  if rt.is_signal_alive(id) {
-    match rt.signals[id.index].comp {
+  if rt.is_signal_alive_raw(idx, gen) {
+    match rt.signals[idx].comp {
       Some(c) =>
         c.eval_fn = Some(fn() {
-          let eval_scope = match c.eval_scope {
-            Some(sid) => sid
-            None => return false
+          if c.eval_scope_idx < 0 {
+            return false
+          }
+          let eval_scope : ScopeId = {
+            index: c.eval_scope_idx,
+            gen: c.eval_scope_gen,
           }
           let next = getter({ rt, eval_scope, })
-          if !rt.is_signal_alive(id) {
+          if !rt.is_signal_alive_raw(idx, gen) {
             return false
           }
           if eq(cell.val, next) {
@@ -145,7 +130,7 @@ pub fn[T] Computed::new_with_options(
       None => ()
     }
   }
-  { rt, id, cell, }
+  { rt, idx, gen, cell, }
 }
 
 ///|
@@ -154,28 +139,7 @@ pub fn[T] Computed::new_with_options(
 /// Raises `CoreError::CyclicDependency` if a direct or indirect dependency
 /// cycle is detected.
 pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
-  let rt = self.rt
-  let id = self.id
-  let idx = id.index
-  if idx >= 0 && idx < rt.signals.length() {
-    let slot = rt.signals[idx]
-    if slot.is_alive() && slot.gen == id.gen {
-      match slot.comp {
-        Some(c) => {
-          if c.in_eval_stack > 0 {
-            raise CoreError::CyclicDependency(id)
-          }
-          if c.state() != STATE_CLEAN && c.scheduler is None {
-            rt.ensure_computed_fresh(id)
-          }
-        }
-        None => ()
-      }
-      if rt.tracking_stack.length() > 0 {
-        rt.track_signal_slot(idx, id.gen, slot)
-      }
-    }
-  }
+  self.rt.prepare_computed_read_raw(self.idx, self.gen)
   self.cell.val
 }
 
@@ -183,31 +147,7 @@ pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
 /// Reads the current value with dependency tracking and on-demand pull.
 /// Aborts if a direct or indirect dependency cycle is detected.
 pub fn[T] Computed::get(self : Computed[T]) -> T {
-  let rt = self.rt
-  let id = self.id
-  let idx = id.index
-  if idx >= 0 && idx < rt.signals.length() {
-    let slot = rt.signals[idx]
-    if slot.is_alive() && slot.gen == id.gen {
-      match slot.comp {
-        Some(c) => {
-          if c.in_eval_stack > 0 {
-            abort("Cyclic dependency detected in Computed")
-          }
-          if c.state() != STATE_CLEAN && c.scheduler is None {
-            rt.ensure_computed_fresh(id) catch {
-              CoreError::CyclicDependency(_) =>
-                abort("Cyclic dependency detected in Computed")
-            }
-          }
-        }
-        None => ()
-      }
-      if rt.tracking_stack.length() > 0 {
-        rt.track_signal_slot(idx, id.gen, slot)
-      }
-    }
-  }
+  self.rt.prepare_computed_read_abort_raw(self.idx, self.gen)
   self.cell.val
 }
 
@@ -227,13 +167,13 @@ pub fn[T] Computed::raw(self : Computed[T]) -> T {
 ///|
 /// Returns the generational Arena `SignalId` backing this `Computed`.
 pub fn[T] Computed::id(self : Computed[T]) -> SignalId {
-  self.id
+  { index: self.idx, gen: self.gen, }
 }
 
 ///|
 /// Returns `true` if this `Computed`'s Arena slot is still alive.
 pub fn[T] Computed::is_alive(self : Computed[T]) -> Bool {
-  self.rt.is_signal_alive(self.id)
+  self.rt.is_signal_alive_raw(self.idx, self.gen)
 }
 
 ///|
@@ -241,5 +181,5 @@ pub fn[T] Computed::is_alive(self : Computed[T]) -> Bool {
 /// callbacks, disposing its evaluation scope, clearing closures, and detaching
 /// all incoming and outgoing dependency edges.
 pub fn[T] Computed::dispose(self : Computed[T]) -> Unit {
-  self.rt.dispose_signal(self.id)
+  self.rt.dispose_signal_raw(self.idx, self.gen)
 }

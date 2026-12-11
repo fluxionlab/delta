@@ -260,11 +260,11 @@ test "wb: trimming waits for a quiescent point" {
   ignore(make_pool_rows(rt, sc, shared, 3000, runs))
   rt.batch(fn() raise {
     sc.dispose()
-    assert_true(rt.trim_pending)
+    assert_true(rt.trim_pending_mask != 0)
     assert_true(rt.free_signals.length() >= 6000)
     assert_eq(rt.released_signals.length(), 0)
   })
-  assert_false(rt.trim_pending)
+  assert_false(rt.trim_pending_mask != 0)
   assert_eq(rt.free_signals.length(), POOL_MIN_SLOTS)
   assert_diagnostics_consistent(rt)
   // Inside an effect run (a tracking frame): deferred until the effect's
@@ -278,7 +278,7 @@ test "wb: trimming waits for a quiescent point" {
       autorun(rt, fn() {
         if trigger.get() {
           sc2.dispose()
-          seen_pending.val = rt.trim_pending &&
+          seen_pending.val = rt.trim_pending_mask != 0 &&
             rt.released_signals.length() == 0 &&
             rt.free_signals.length() >= 6000
         }
@@ -287,7 +287,7 @@ test "wb: trimming waits for a quiescent point" {
   })
   trigger.set(true)
   assert_true(seen_pending.val)
-  assert_false(rt.trim_pending)
+  assert_false(rt.trim_pending_mask != 0)
   assert_eq(rt.free_signals.length(), POOL_MIN_SLOTS)
   assert_diagnostics_consistent(rt)
   shell.dispose()
@@ -372,7 +372,7 @@ test "wb: freed slots drop or scrub their adjacency and ownership buffers" {
   wide_scope.dispose()
   small_scope.dispose()
   // Well below the trim threshold: the slot objects stay pooled ...
-  assert_false(rt.trim_pending)
+  assert_false(rt.trim_pending_mask != 0)
   assert_false(
     physical_equal(rt.signals[hub.id().unwrap().index], rt.signal_tombstone),
   )
@@ -494,7 +494,7 @@ test "wb: ids the runtime still holds stay safe across a trim" {
   assert_eq(queue.tasks.length(), 1)
   let eff_index = eff.id().index
   sc.dispose()
-  assert_false(rt.trim_pending)
+  assert_false(rt.trim_pending_mask != 0)
   assert_true(eff_index >= rt.effects.length())
   for task in queue.tasks {
     task()
@@ -512,7 +512,7 @@ test "wb: ids the runtime still holds stay safe across a trim" {
   let last_index = last.id().index
   let inner = last.with_scope(fn() raise {
     outer.dispose()
-    assert_false(rt.trim_pending)
+    assert_false(rt.trim_pending_mask != 0)
     assert_true(last_index >= rt.scopes.length())
     let s = rt.create_scope()
     let a = s.with_scope(fn() { Atom::new(rt, 7) })
@@ -839,6 +839,53 @@ test "wb: tail collapse runs immediately while a low-index survivor stays alive"
   assert_eq(low_pin.get(), 1)
 
   low_pin.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: issue #12 sequential atom disposal uses monotonic hysteresis and never touches effect/scope pools" {
+  let rt = Runtime::new()
+  let shell = rt.create_scope()
+  let shared = shell.with_scope(fn() { Atom::new(rt, 0) })
+  // Create 100 shell effects + 3000 sequential row atoms (facet-benchmark clear pattern)
+  let row_atoms : Array[Atom[Int32]] = []
+  shell.with_scope(fn() {
+    for _i = 0; _i < 100; _i = _i + 1 {
+      ignore(autorun(rt, fn() { ignore(shared.get()) }))
+    }
+  })
+  for i = 0; i < 3000; i = i + 1 {
+    row_atoms.push(Atom::new(rt, i))
+  }
+  let eff_len_before = rt.effects.length()
+  let scope_len_before = rt.scopes.length()
+  // Dispose 3000 atoms sequentially outside any batch
+  for i = 0; i < row_atoms.length(); i = i + 1 {
+    row_atoms[i].dispose()
+  }
+  assert_diagnostics_consistent(rt)
+  assert_eq(rt.effects.length(), eff_len_before)
+  assert_eq(rt.scopes.length(), scope_len_before)
+  assert_true(rt.free_signals.length() <= POOL_MIN_SLOTS)
+  assert_eq(rt.released_signals.length(), 0)
+  assert_true(rt.signals.length() <= rt.live_signal_count() + POOL_MIN_SLOTS)
+
+  // Refill and dispose in reverse order -> released_signals stays 0 and arena shrinks
+  let rev_atoms : Array[Atom[Int32]] = []
+  for i = 0; i < 3000; i = i + 1 {
+    rev_atoms.push(Atom::new(rt, i))
+  }
+  // Allocating past the pool must have reset signal_retrim_free to 0
+  assert_eq(rt.signal_retrim_free, 0)
+  for i = rev_atoms.length() - 1; i >= 0; i = i - 1 {
+    rev_atoms[i].dispose()
+  }
+  assert_diagnostics_consistent(rt)
+  assert_eq(rt.released_signals.length(), 0)
+  assert_true(rt.free_signals.length() <= 256)
+
+  shell.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }

@@ -14,13 +14,19 @@ pub fn[T] create_multi_index_key_selection(@list.RxList[T], @set.RxSet[Int32], a
 
 pub fn[T : Hash + Eq] create_multi_selection(@list.RxList[T], @set.RxSet[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
+pub fn[K : Hash + Eq] create_multi_selector(@core.Runtime, @set.RxSet[K], scheduler? : &@core.Scheduler) -> (K) -> Bool
+
 pub fn[T : Hash + Eq] create_selection(@list.RxList[T], SelectionSource[T], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
 pub fn[T : Hash + Eq] create_selections(@list.RxList[T], Array[(SelectionSource[T], Bool)], scheduler? : &@core.Scheduler) -> @list.RxList[(T, Array[@core.Atom[Bool]])]
 
+pub fn[K : Hash + Eq] create_selector(@core.Runtime, @core.Atom[K?], scheduler? : &@core.Scheduler) -> (K) -> Bool
+
 pub fn[T] create_single_index_key_selection(@list.RxList[T], @core.Atom[Int32?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
 
 pub fn[T : Hash + Eq] create_single_selection(@list.RxList[T], @core.Atom[T?], auto_reset? : Bool, scheduler? : &@core.Scheduler) -> @list.RxList[(T, @core.Atom[Bool])]
+
+pub fn[K : Hash + Eq] create_value_selector(@core.Runtime, @core.Atom[K], scheduler? : &@core.Scheduler) -> (K) -> Bool
 
 // Errors
 
@@ -29,6 +35,18 @@ pub(all) enum SelectionSource[T] {
   Single(@core.Atom[T?])
   Multi(@set.RxSet[T])
 }
+
+pub struct Selector[K] {
+  // private fields
+}
+pub fn[K] Selector::dispose(Self[K]) -> Unit
+pub fn[K : Hash + Eq] Selector::from_multi(@core.Runtime, @set.RxSet[K], scheduler? : &@core.Scheduler) -> Self[K]
+pub fn[K : Hash + Eq] Selector::from_option(@core.Runtime, @core.Atom[K?], scheduler? : &@core.Scheduler) -> Self[K]
+pub fn[K : Hash + Eq] Selector::from_selection(@core.Runtime, SelectionSource[K], scheduler? : &@core.Scheduler) -> Self[K]
+pub fn[K] Selector::is_alive(Self[K]) -> Bool
+pub fn[K : Hash + Eq] Selector::is_selected(Self[K], K) -> Bool
+pub fn[K : Hash + Eq] Selector::new(@core.Runtime, @core.Atom[K], scheduler? : &@core.Scheduler) -> Self[K]
+pub fn[K : Hash + Eq] Selector::peek(Self[K], K) -> Bool
 
 // Type aliases
 

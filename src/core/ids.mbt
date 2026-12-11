@@ -64,28 +64,7 @@ pub fn EffectId::gen(self : EffectId) -> Int32 {
 }
 
 ///|
-/// Internal generational value-type handle for a signal subscriber (either a
-/// Computed signal or an Effect). Stored directly in Arena adjacency arrays
-/// without heap allocation or object back-references.
-#valtype
-priv struct SubscriberId {
-  kind : Int32
-  index : Int32
-  gen : Int32
-}
-
-///|
 const SUBSCRIBER_KIND_COMPUTED : Int32 = 0
 
 ///|
 const SUBSCRIBER_KIND_EFFECT : Int32 = 1
-
-///|
-fn SubscriberId::from_computed(id : SignalId) -> SubscriberId {
-  { kind: SUBSCRIBER_KIND_COMPUTED, index: id.index, gen: id.gen, }
-}
-
-///|
-fn SubscriberId::from_effect(id : EffectId) -> SubscriberId {
-  { kind: SUBSCRIBER_KIND_EFFECT, index: id.index, gen: id.gen, }
-}

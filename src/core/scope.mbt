@@ -7,24 +7,26 @@
 /// signals.
 pub struct OwnerScope {
   priv rt : Runtime
-  priv id : ScopeId
+  priv idx : Int32
+  priv gen : Int32
 }
 
 ///|
 /// Creates a new `OwnerScope`, attached to the currently active owner scope
 /// unless detached or child collection is paused.
 pub fn Runtime::create_scope(self : Runtime) -> OwnerScope {
-  let parent = self.active_owner_scope()
-  let id = self.alloc_scope(parent)
-  { rt: self, id, }
+  let parent_idx = self.active_owner_scope_idx()
+  let parent_gen = if parent_idx >= 0 { self.scopes[parent_idx].gen } else { 0 }
+  let idx = self.alloc_scope_idx(parent_idx, parent_gen)
+  { rt: self, idx, gen: self.scopes[idx].gen, }
 }
 
 ///|
 /// Creates a new detached root `OwnerScope` with no parent, regardless of the
 /// currently active owner scope.
 pub fn Runtime::create_detached_scope(self : Runtime) -> OwnerScope {
-  let id = self.alloc_scope(None)
-  { rt: self, id, }
+  let idx = self.alloc_scope_idx(-1, 0)
+  { rt: self, idx, gen: self.scopes[idx].gen, }
 }
 
 ///|
@@ -38,7 +40,7 @@ pub fn[T] Runtime::with_scope(
   if !physical_equal(self, scope.rt) {
     abort("OwnerScope belongs to a different Runtime")
   }
-  self.push_scope_frame(Some(scope.id))
+  self.push_scope_frame_raw(scope.idx, scope.gen)
   defer self.pop_scope_frame()
   f()
 }
@@ -50,7 +52,7 @@ pub fn[T] Runtime::without_owner(
   self : Runtime,
   f : () -> T raise?,
 ) -> T raise? {
-  self.push_scope_frame(None)
+  self.push_scope_frame_raw(-1, 0)
   defer self.pop_scope_frame()
   f()
 }
@@ -81,22 +83,22 @@ pub fn Runtime::resume_collect_child(self : Runtime) -> Unit {
 /// Registers a cleanup callback on the currently active live `OwnerScope`.
 /// Safe no-op if there is no active live scope.
 pub fn Runtime::on_cleanup(self : Runtime, cb : () -> Unit) -> Unit {
-  match self.current_scope() {
-    Some(scope_id) => self.scopes[scope_id.index].push_cleanup(cb)
-    None => ()
+  let sidx = self.current_scope_idx()
+  if sidx >= 0 {
+    self.scopes[sidx].push_cleanup(cb)
   }
 }
 
 ///|
 /// Returns the underlying generational `ScopeId`.
 pub fn OwnerScope::id(self : OwnerScope) -> ScopeId {
-  self.id
+  { index: self.idx, gen: self.gen, }
 }
 
 ///|
 /// Returns `true` if this scope is still alive in its `Runtime`.
 pub fn OwnerScope::is_alive(self : OwnerScope) -> Bool {
-  self.rt.is_scope_alive(self.id)
+  self.rt.is_scope_alive_raw(self.idx, self.gen)
 }
 
 ///|
@@ -104,8 +106,8 @@ pub fn OwnerScope::is_alive(self : OwnerScope) -> Bool {
 /// `dispose`. Safe no-op if this scope has already been disposed or is
 /// currently disposing.
 pub fn OwnerScope::on_cleanup(self : OwnerScope, cb : () -> Unit) -> Unit {
-  if self.rt.is_scope_active(self.id) {
-    self.rt.scopes[self.id.index].push_cleanup(cb)
+  if self.rt.is_scope_active_raw(self.idx, self.gen) {
+    self.rt.scopes[self.idx].push_cleanup(cb)
   }
 }
 
@@ -122,5 +124,5 @@ pub fn[T] OwnerScope::with_scope(
 /// Idempotently disposes this scope and all owned descendants, cleanups,
 /// effects, and signals.
 pub fn OwnerScope::dispose(self : OwnerScope) -> Unit {
-  self.rt.dispose_scope(self.id)
+  self.rt.dispose_scope_raw(self.idx, self.gen)
 }
