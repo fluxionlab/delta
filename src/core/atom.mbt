@@ -31,16 +31,9 @@ pub struct Atom[T] {
 /// Creates a mutable `Atom[T]` using `Eq::equal` for equality short-circuiting.
 /// Automatically attaches to the currently active `OwnerScope`, if any.
 pub fn[T : Eq] Atom::new(rt : Runtime, initial : T) -> Atom[T] {
-  let id = rt.alloc_signal(KIND_ATOM)
-  {
-    repr: Mutable(
-      rt~,
-      idx=id.index,
-      gen=id.gen,
-      val=initial,
-      eq=default_atom_eq,
-    ),
-  }
+  let idx = rt.alloc_atom_idx()
+  let gen = rt.signals[idx].gen
+  { repr: Mutable(rt~, idx~, gen~, val=initial, eq=default_atom_eq), }
 }
 
 ///|
@@ -51,8 +44,9 @@ pub fn[T] Atom::new_with_eq(
   initial : T,
   eq : (T, T) -> Bool,
 ) -> Atom[T] {
-  let id = rt.alloc_signal(KIND_ATOM)
-  { repr: Mutable(rt~, idx=id.index, gen=id.gen, val=initial, eq~), }
+  let idx = rt.alloc_atom_idx()
+  let gen = rt.signals[idx].gen
+  { repr: Mutable(rt~, idx~, gen~, val=initial, eq~), }
 }
 
 ///|
@@ -112,7 +106,7 @@ pub fn[T] Atom::set(self : Atom[T], next : T) -> Unit {
         return
       }
       let slot = rt.signals[idx]
-      if !slot.alive || slot.gen != gen {
+      if !slot.is_alive() || slot.gen != gen {
         return
       }
       if eq(val, next) {
@@ -138,11 +132,11 @@ pub fn[T] Atom::update(self : Atom[T], f : (T) -> T) -> Unit {
         return
       }
       let slot = rt.signals[idx]
-      if !slot.alive || slot.gen != gen {
+      if !slot.is_alive() || slot.gen != gen {
         return
       }
       let next = f(val)
-      if !slot.alive || slot.gen != gen {
+      if !slot.is_alive() || slot.gen != gen {
         return
       }
       if eq(m.val, next) {
@@ -177,7 +171,7 @@ pub fn[T] Atom::is_alive(self : Atom[T]) -> Bool {
         false
       } else {
         let slot = rt.signals[idx]
-        slot.alive && slot.gen == gen
+        slot.is_alive() && slot.gen == gen
       }
     Fixed(_) | Lazy(_) => true
   }
@@ -188,7 +182,7 @@ pub fn[T] Atom::is_alive(self : Atom[T]) -> Bool {
 /// Safe no-op on `Fixed`, `Lazy`, or already-disposed atoms.
 pub fn[T] Atom::dispose(self : Atom[T]) -> Unit {
   match self.repr {
-    Mutable(rt~, idx~, gen~, ..) => rt.dispose_signal({ index: idx, gen, })
+    Mutable(rt~, idx~, gen~, ..) => rt.dispose_signal_raw(idx, gen)
     Fixed(_) | Lazy(_) => ()
   }
 }

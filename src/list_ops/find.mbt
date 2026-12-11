@@ -47,6 +47,8 @@ fn[T, R] find_engine(
   eq : (R, R) -> Bool,
   same_item_short_circuit : Bool,
   scheduler? : &@core.Scheduler,
+  mirror~ : Array[T] = [],
+  slots~ : Array[CandSlot[T]?] = [],
 ) -> @core.Atom[R] {
   let rt = source.runtime()
   let op_scope = rt.create_scope()
@@ -56,13 +58,11 @@ fn[T, R] find_engine(
     let cand_ch : @patch.PatchChannel[FindPatch[T]] = @patch.PatchChannel::new(
       rt,
     )
-    let mirror : Array[T] = []
-    let slots : Array[CandSlot[T]?] = []
     let found : Ref[Int32] = Ref(-1)
     let dispose_all_slots = fn() -> Unit {
       if !slots.is_empty() {
         let snap = slots.copy()
-        slots.clear()
+        clear_and_release(slots)
         for i = 0; i < snap.length(); i = i + 1 {
           match snap[i] {
             Some(s) => dispose_cand_slot(s)
@@ -70,7 +70,7 @@ fn[T, R] find_engine(
           }
         }
       }
-      mirror.clear()
+      clear_and_release(mirror)
       found.val = -1
     }
     let attach_watcher = fn(
@@ -127,10 +127,17 @@ fn[T, R] find_engine(
       slot
     }
     let truncate_slots = fn(keep_len : Int32) -> Unit {
-      while slots.length() > keep_len {
-        match slots.pop() {
-          Some(Some(s)) => dispose_cand_slot(s)
-          _ => ()
+      let len = slots.length()
+      if keep_len >= len {
+        return
+      }
+      // Detach the tail before disposing it, as `dispose_all_slots` does.
+      let tail = slots[keep_len:len].to_owned()
+      truncate_released(slots, keep_len)
+      for i = tail.length() - 1; i >= 0; i = i - 1 {
+        match tail[i] {
+          Some(s) => dispose_cand_slot(s)
+          None => ()
         }
       }
     }
@@ -287,8 +294,8 @@ fn[T, R] find_engine(
                         None => ()
                       }
                     }
-                    slots.clear()
-                    mirror.clear()
+                    clear_and_release(slots)
+                    clear_and_release(mirror)
                   }
                   @patch.ListPatch::ReplaceAll(old_items=_, new_items~) => {
                     prefix_touched = true
@@ -298,11 +305,9 @@ fn[T, R] find_engine(
                         None => ()
                       }
                     }
-                    slots.clear()
-                    mirror.clear()
-                    for i = 0; i < new_items.length(); i = i + 1 {
-                      mirror.push(new_items[i])
-                    }
+                    clear_and_release(slots)
+                    clear_and_release(mirror)
+                    mirror.append(new_items)
                   }
                 }
             }

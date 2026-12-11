@@ -6,11 +6,26 @@ priv struct PatchSub[P] {
 }
 
 ///|
+fn[P] dead_patch_sub() -> PatchSub[P] {
+  { token: -1, alive: false, deliver: fn(_p) { () }, }
+}
+
+///|
 fn[P] remove_patch_sub(subs : Array[PatchSub[P]], token : Int32) -> Unit {
   for i = 0; i < subs.length(); i = i + 1 {
     if subs[i].token == token {
       subs[i].alive = false
-      ignore(subs.remove(i))
+      let last = subs.length() - 1
+      if i == last {
+        subs[i] = dead_patch_sub()
+        ignore(subs.pop())
+      } else {
+        ignore(subs.remove(i))
+      }
+      if subs.is_empty() ||
+        (subs.capacity() > 64 && subs.length() * 4 <= subs.capacity()) {
+        subs.shrink_to_fit()
+      }
       return
     }
   }
@@ -18,10 +33,13 @@ fn[P] remove_patch_sub(subs : Array[PatchSub[P]], token : Int32) -> Unit {
 
 ///|
 fn[P] clear_patch_subs(subs : Array[PatchSub[P]]) -> Unit {
+  let dead = dead_patch_sub()
   for i = 0; i < subs.length(); i = i + 1 {
     subs[i].alive = false
+    subs[i] = dead
   }
   subs.clear()
+  subs.shrink_to_fit()
 }
 
 ///|
@@ -63,6 +81,7 @@ fn[P] PendingPatches::push(self : PendingPatches[P], patch : P) -> Unit {
 ///|
 fn[P] PendingPatches::clear(self : PendingPatches[P]) -> Unit {
   self.buf = None
+  self.hint_cap = 1
 }
 
 ///|

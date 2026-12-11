@@ -317,3 +317,42 @@ test "wb: PendingPatches adapts hint_cap across single, batched, >256 clamped, a
   q.clear()
   assert_true(q.is_empty())
 }
+
+///|
+test "wb: PatchChannel releases subs capacity on unsub, sparse shrink, and dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let ch : PatchChannel[Int32] = root.with_scope(fn() { PatchChannel::new(rt) })
+  let subs : Array[PatchSubscription] = []
+  root.with_scope(fn() {
+    for i = 0; i < 120; i = i + 1 {
+      subs.push(ch.on_patch(fn(_p) { () }))
+    }
+  })
+  assert_true(ch.subs.capacity() >= 120)
+  // Unsubscribing down to sparse count triggers shrink_to_fit
+  for i = 0; i < 100; i = i + 1 {
+    subs[i].dispose()
+  }
+  assert_eq(ch.subs.length(), 20)
+  assert_true(ch.subs.capacity() <= 64)
+  // Unsubscribing the remaining shrinks to 0
+  for i = 100; i < 120; i = i + 1 {
+    subs[i].dispose()
+  }
+  assert_eq(ch.subs.length(), 0)
+  assert_eq(ch.subs.capacity(), 0)
+
+  // Disposing channel directly after many subscriptions releases capacity to 0
+  root.with_scope(fn() {
+    for i = 0; i < 80; i = i + 1 {
+      ignore(ch.on_patch(fn(_p) { () }))
+    }
+  })
+  assert_true(ch.subs.capacity() >= 80)
+  ch.dispose()
+  assert_eq(ch.subs.length(), 0)
+  assert_eq(ch.subs.capacity(), 0)
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

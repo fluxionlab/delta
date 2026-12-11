@@ -33,6 +33,7 @@ priv struct MapSlot[T, U] {
   mut idx : Int32
   mut alive : Bool
   mut has_effect : Bool
+  mut effect : @core.EffectHandle?
   mut value : U?
   mut item_scope : @core.OwnerScope?
   index_atom : @core.Atom[Int32]?
@@ -43,6 +44,7 @@ fn[T, U] dispose_map_slot(
   rt : @core.Runtime,
   slot : MapSlot[T, U],
   reactive_slot_count : Ref[Int32],
+  custom_scope_count : Ref[Int32],
   on_cleanup : ((U) -> Unit)?,
 ) -> Unit {
   let prev_val = slot.value
@@ -52,9 +54,17 @@ fn[T, U] dispose_map_slot(
     slot.has_effect = false
     reactive_slot_count.val -= 1
   }
+  match slot.effect {
+    Some(eff) => {
+      slot.effect = None
+      eff.dispose()
+    }
+    None => ()
+  }
   match slot.item_scope {
     Some(sc) => {
       slot.item_scope = None
+      custom_scope_count.val -= 1
       sc.dispose()
     }
     None => ()
@@ -77,13 +87,15 @@ fn[T, U] map_impl(
   on_cleanup : ((U) -> Unit)?,
   before_patch : ((@patch.ListPatch[T]) -> Unit)?,
   scheduler : &@core.Scheduler?,
+  slots : Array[MapSlot[T, U]],
   eval_fn : (T, @core.Atom[Int32]?, MapContext) -> U,
 ) -> @list.RxList[U] {
   let rt = source.runtime()
-  let slots : Array[MapSlot[T, U]] = []
   let in_initial_compute : Ref[Bool] = Ref(false)
   let initial_results : Ref[Array[U]] = Ref([])
   let reactive_slot_count : Ref[Int32] = Ref(0)
+  let custom_scope_count : Ref[Int32] = Ref(0)
+  let items_scope : Ref[@core.OwnerScope?] = Ref(None)
   let pure_mode : Ref[Bool] = Ref(!with_index && on_cleanup is None)
   let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
   let probe_deps : Array[@core.SignalId] = []
@@ -95,15 +107,62 @@ fn[T, U] map_impl(
       }
       None => ()
     }
+    clear_and_release(probe_deps)
     pure_mode.val = !with_index && on_cleanup is None
     if slots.is_empty() {
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
       return
     }
-    let snapshot = slots.copy()
-    slots.clear()
-    for i = 0; i < snapshot.length(); i = i + 1 {
-      dispose_map_slot(rt, snapshot[i], reactive_slot_count, on_cleanup)
+    if custom_scope_count.val > 0 || on_cleanup is Some(_) {
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
+      let snapshot = slots.copy()
+      clear_and_release(slots)
+      for i = 0; i < snapshot.length(); i = i + 1 {
+        let s = snapshot[i]
+        let prev_val = s.value
+        s.value = None
+        s.alive = false
+        s.has_effect = false
+        s.effect = None
+        match s.item_scope {
+          Some(sc) => {
+            s.item_scope = None
+            sc.dispose()
+          }
+          None => ()
+        }
+        match (prev_val, on_cleanup) {
+          (Some(u), Some(cb)) => {
+            rt.enter_untrack()
+            cb(u)
+            rt.exit_untrack()
+          }
+          _ => ()
+        }
+      }
+    } else {
+      clear_and_release(slots)
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
     }
+    custom_scope_count.val = 0
     reactive_slot_count.val = 0
   }
   let get_probe_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
@@ -127,6 +186,27 @@ fn[T, U] map_impl(
       }
     }
   }
+  let get_items_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
+    match items_scope.val {
+      Some(isc) =>
+        if isc.is_alive() {
+          isc
+        } else {
+          rt.enter_scope(eval_scope)
+          let ns = rt.create_scope()
+          rt.exit_scope()
+          items_scope.val = Some(ns)
+          ns
+        }
+      None => {
+        rt.enter_scope(eval_scope)
+        let ns = rt.create_scope()
+        rt.exit_scope()
+        items_scope.val = Some(ns)
+        ns
+      }
+    }
+  }
   let make_slot = fn(
     eval_scope : @core.OwnerScope,
     writer : @list.RxListWriter[U],
@@ -146,6 +226,7 @@ fn[T, U] map_impl(
           None
         } else {
           probe_scope.val = None
+          custom_scope_count.val += 1
           Some(ps)
         }
         let alive = ps.is_alive()
@@ -154,6 +235,7 @@ fn[T, U] map_impl(
           idx: initial_idx,
           alive,
           has_effect: false,
+          effect: None,
           value: if alive {
             Some(val)
           } else {
@@ -172,25 +254,81 @@ fn[T, U] map_impl(
         rt.exit_scope()
         let has_deps = !probe_deps.is_empty()
         let is_empty = rt.is_scope_empty(ps.id())
-        if !has_deps && is_empty && ps.is_alive() {
+        let alive = ps.is_alive()
+        if !has_deps && is_empty && alive {
           let slot : MapSlot[T, U] = {
             item,
             idx: initial_idx,
             alive: true,
             has_effect: false,
+            effect: None,
             value: Some(val),
             item_scope: None,
             index_atom: None,
           }
           (slot, val)
+        } else if has_deps && is_empty && alive {
+          let slot : MapSlot[T, U] = {
+            item,
+            idx: initial_idx,
+            alive: true,
+            has_effect: true,
+            effect: None,
+            value: Some(val),
+            item_scope: None,
+            index_atom: None,
+          }
+          reactive_slot_count.val += 1
+          let isc = get_items_scope(eval_scope)
+          rt.enter_scope(isc)
+          let eff = rt.attach_probed_autorun_plain(scheduler?, probe_deps, fn() {
+            if !slot.alive || !writer.is_alive() {
+              return
+            }
+            let next_u = eval_fn(slot.item, None, {
+              item_scope: isc,
+              track_ctx: None,
+            })
+            if !slot.alive || !writer.is_alive() {
+              match on_cleanup {
+                Some(cb) => {
+                  rt.enter_untrack()
+                  cb(next_u)
+                  rt.exit_untrack()
+                }
+                None => ()
+              }
+              return
+            }
+            let prev_u = slot.value
+            slot.value = Some(next_u)
+            rt.enter_untrack()
+            if in_initial_compute.val {
+              if slot.idx >= 0 && slot.idx < initial_results.val.length() {
+                initial_results.val[slot.idx] = next_u
+              }
+            } else {
+              writer.set(slot.idx, next_u)
+            }
+            match (prev_u, on_cleanup) {
+              (Some(old_u), Some(cb)) => cb(old_u)
+              _ => ()
+            }
+            rt.exit_untrack()
+          })
+          rt.exit_scope()
+          slot.effect = Some(eff)
+          probe_deps.clear()
+          (slot, val)
         } else {
           probe_scope.val = None
-          let alive = ps.is_alive()
+          custom_scope_count.val += 1
           let slot : MapSlot[T, U] = {
             item,
             idx: initial_idx,
             alive,
             has_effect: false,
+            effect: None,
             value: if alive {
               Some(val)
             } else {
@@ -269,10 +407,12 @@ fn[T, U] map_impl(
         idx: initial_idx,
         alive: true,
         has_effect: true,
+        effect: None,
         value: None,
         item_scope: Some(item_scope),
         index_atom,
       }
+      custom_scope_count.val += 1
       reactive_slot_count.val += 1
       let is_first : Ref[Bool] = Ref(true)
       let initial_val : Ref[U?] = Ref(None)
@@ -369,12 +509,14 @@ fn[T, U] map_impl(
             // Promote out of pure_mode: backfill prior slots and add this slot.
             pure_mode.val = false
             probe_scope.val = None
+            custom_scope_count.val += 1
             for k = 0; k < i; k = k + 1 {
               slots.push({
                 item: items[k],
                 idx: k,
                 alive: true,
                 has_effect: false,
+                effect: None,
                 value: Some(result[k]),
                 item_scope: None,
                 index_atom: None,
@@ -386,6 +528,7 @@ fn[T, U] map_impl(
               idx: i,
               alive,
               has_effect: false,
+              effect: None,
               value: if alive {
                 Some(val)
               } else {
@@ -395,7 +538,9 @@ fn[T, U] map_impl(
               index_atom: None,
             }
             if !writer.is_alive() {
-              dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+              dispose_map_slot(
+                rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+              )
               break
             }
             slots.push(slot)
@@ -409,81 +554,128 @@ fn[T, U] map_impl(
             rt.exit_dep_probe()
             rt.exit_scope()
             let has_deps = !probe_deps.is_empty()
-            if !has_deps && rt.is_scope_empty(ps.id()) && ps.is_alive() {
+            let is_empty = rt.is_scope_empty(ps.id())
+            let alive = ps.is_alive()
+            if !has_deps && is_empty && alive {
               result.push(val)
               continue
             }
             // Promote out of pure_mode.
             pure_mode.val = false
-            probe_scope.val = None
             for k = 0; k < i; k = k + 1 {
               slots.push({
                 item: items[k],
                 idx: k,
                 alive: true,
                 has_effect: false,
+                effect: None,
                 value: Some(result[k]),
                 item_scope: None,
                 index_atom: None,
               })
             }
-            let alive = ps.is_alive()
-            let slot : MapSlot[T, U] = {
-              item,
-              idx: i,
-              alive,
-              has_effect: false,
-              value: if alive {
-                Some(val)
-              } else {
-                None
-              },
-              item_scope: Some(ps),
-              index_atom: None,
-            }
-            if has_deps && alive {
-              rt.enter_scope(eval_scope)
-              let item_scope = rt.create_scope()
-              rt.exit_scope()
-              slot.item_scope = Some(item_scope)
-              slot.has_effect = true
+            let slot : MapSlot[T, U] = if has_deps && is_empty && alive {
+              let s : MapSlot[T, U] = {
+                item,
+                idx: i,
+                alive: true,
+                has_effect: true,
+                effect: None,
+                value: Some(val),
+                item_scope: None,
+                index_atom: None,
+              }
               reactive_slot_count.val += 1
-              rt.enter_scope(item_scope)
-              ignore(
-                rt.attach_probed_autorun_plain(
-                  scheduler?,
-                  initial_eval_scope=ps,
-                  probe_deps,
-                  fn() {
-                    if !slot.alive || !writer.is_alive() {
-                      return
-                    }
-                    let next_u = eval_fn(slot.item, None, {
-                      item_scope,
-                      track_ctx: None,
-                    })
-                    if !slot.alive || !writer.is_alive() {
-                      return
-                    }
-                    slot.value = Some(next_u)
-                    rt.enter_untrack()
-                    if in_initial_compute.val {
-                      if slot.idx >= 0 &&
-                        slot.idx < initial_results.val.length() {
-                        initial_results.val[slot.idx] = next_u
-                      }
-                    } else {
-                      writer.set(slot.idx, next_u)
-                    }
-                    rt.exit_untrack()
-                  },
-                ),
-              )
+              let isc = get_items_scope(eval_scope)
+              rt.enter_scope(isc)
+              let eff = rt.attach_probed_autorun_plain(scheduler?, probe_deps, fn() {
+                if !s.alive || !writer.is_alive() {
+                  return
+                }
+                let next_u = eval_fn(s.item, None, {
+                  item_scope: isc,
+                  track_ctx: None,
+                })
+                if !s.alive || !writer.is_alive() {
+                  return
+                }
+                s.value = Some(next_u)
+                rt.enter_untrack()
+                if in_initial_compute.val {
+                  if s.idx >= 0 && s.idx < initial_results.val.length() {
+                    initial_results.val[s.idx] = next_u
+                  }
+                } else {
+                  writer.set(s.idx, next_u)
+                }
+                rt.exit_untrack()
+              })
               rt.exit_scope()
+              s.effect = Some(eff)
+              s
+            } else {
+              probe_scope.val = None
+              custom_scope_count.val += 1
+              let s : MapSlot[T, U] = {
+                item,
+                idx: i,
+                alive,
+                has_effect: false,
+                effect: None,
+                value: if alive {
+                  Some(val)
+                } else {
+                  None
+                },
+                item_scope: Some(ps),
+                index_atom: None,
+              }
+              if has_deps && alive {
+                rt.enter_scope(eval_scope)
+                let item_scope = rt.create_scope()
+                rt.exit_scope()
+                s.item_scope = Some(item_scope)
+                s.has_effect = true
+                reactive_slot_count.val += 1
+                rt.enter_scope(item_scope)
+                ignore(
+                  rt.attach_probed_autorun_plain(
+                    scheduler?,
+                    initial_eval_scope=ps,
+                    probe_deps,
+                    fn() {
+                      if !s.alive || !writer.is_alive() {
+                        return
+                      }
+                      let next_u = eval_fn(s.item, None, {
+                        item_scope,
+                        track_ctx: None,
+                      })
+                      if !s.alive || !writer.is_alive() {
+                        return
+                      }
+                      s.value = Some(next_u)
+                      rt.enter_untrack()
+                      if in_initial_compute.val {
+                        if s.idx >= 0 && s.idx < initial_results.val.length() {
+                          initial_results.val[s.idx] = next_u
+                        }
+                      } else {
+                        writer.set(s.idx, next_u)
+                      }
+                      rt.exit_untrack()
+                    },
+                  ),
+                )
+                rt.exit_scope()
+              }
+              s
             }
             probe_deps.clear()
             if !writer.is_alive() {
-              dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+              dispose_map_slot(
+                rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+              )
               break
             }
             slots.push(slot)
@@ -493,7 +685,9 @@ fn[T, U] map_impl(
         }
         let (slot, val) = make_slot(eval_scope, writer, items[i], i)
         if !writer.is_alive() {
-          dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+          dispose_map_slot(
+            rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+          )
           break
         }
         slots.push(slot)
@@ -608,6 +802,7 @@ fn[T, U] map_impl(
                     idx: k,
                     alive: true,
                     has_effect: false,
+                    effect: None,
                     value: Some(out_arr[k]),
                     item_scope: None,
                     index_atom: None,
@@ -797,7 +992,9 @@ fn[T, U] map_impl(
                 cur_len,
               )
               if !writer.is_alive() {
-                dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+                dispose_map_slot(
+                  rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+                )
                 return @patch.PatchApplyResult::Applied
               }
               slots.push(slot)
@@ -806,8 +1003,10 @@ fn[T, U] map_impl(
             }
             // Fast path 2: single tail pop.
             if actual_del == 1 && ins_len == 0 && start == cur_len - 1 {
-              let removed = slots.pop().unwrap()
-              dispose_map_slot(rt, removed, reactive_slot_count, on_cleanup)
+              let removed = pop_released(slots).unwrap()
+              dispose_map_slot(
+                rt, removed, reactive_slot_count, custom_scope_count, on_cleanup,
+              )
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
               }
@@ -818,7 +1017,9 @@ fn[T, U] map_impl(
             if actual_del == 0 && ins_len == 1 && start == 0 {
               let (slot, val) = make_slot(eval_scope, writer, inserted[0], 0)
               if !writer.is_alive() {
-                dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+                dispose_map_slot(
+                  rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+                )
                 return @patch.PatchApplyResult::Applied
               }
               slots.insert(0, slot)
@@ -841,7 +1042,10 @@ fn[T, U] map_impl(
             // Fast path 4: single head shift.
             if actual_del == 1 && ins_len == 0 && start == 0 {
               let removed = slots.remove(0)
-              dispose_map_slot(rt, removed, reactive_slot_count, on_cleanup)
+              release_vacated(slots)
+              dispose_map_slot(
+                rt, removed, reactive_slot_count, custom_scope_count, on_cleanup,
+              )
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
               }
@@ -874,6 +1078,7 @@ fn[T, U] map_impl(
                   rt,
                   deleted_slots[i],
                   reactive_slot_count,
+                  custom_scope_count,
                   on_cleanup,
                 )
               }
@@ -902,6 +1107,7 @@ fn[T, U] map_impl(
                   rt,
                   new_slots[i],
                   reactive_slot_count,
+                  custom_scope_count,
                   on_cleanup,
                 )
               }
@@ -926,7 +1132,13 @@ fn[T, U] map_impl(
             }
           }
           @patch.ListPatch::SetAt(index~, old_value=_, new_value~) => {
-            dispose_map_slot(rt, slots[index], reactive_slot_count, on_cleanup)
+            dispose_map_slot(
+              rt,
+              slots[index],
+              reactive_slot_count,
+              custom_scope_count,
+              on_cleanup,
+            )
             if !writer.is_alive() {
               return @patch.PatchApplyResult::Applied
             }
@@ -934,7 +1146,9 @@ fn[T, U] map_impl(
               eval_scope, writer, new_value, index,
             )
             if !writer.is_alive() {
-              dispose_map_slot(rt, new_slot, reactive_slot_count, on_cleanup)
+              dispose_map_slot(
+                rt, new_slot, reactive_slot_count, custom_scope_count, on_cleanup,
+              )
               return @patch.PatchApplyResult::Applied
             }
             slots[index] = new_slot
@@ -1022,7 +1236,9 @@ fn[T, U] map_impl(
               }
               let (slot, val) = make_slot(eval_scope, writer, new_items[i], i)
               if !writer.is_alive() {
-                dispose_map_slot(rt, slot, reactive_slot_count, on_cleanup)
+                dispose_map_slot(
+                  rt, slot, reactive_slot_count, custom_scope_count, on_cleanup,
+                )
                 return @patch.PatchApplyResult::Applied
               }
               slots.push(slot)
@@ -1055,6 +1271,7 @@ pub fn[T, U] map(
     on_cleanup,
     before_patch,
     scheduler,
+    [],
     fn(item, _idx, _ctx) { map_fn(item) },
   )
 }
@@ -1070,7 +1287,7 @@ pub fn[T, U] map_with_index(
   scheduler? : &@core.Scheduler,
   map_fn : (T, @core.Atom[Int32], MapContext) -> U,
 ) -> @list.RxList[U] {
-  map_impl(source, true, false, on_cleanup, before_patch, scheduler, fn(
+  map_impl(source, true, false, on_cleanup, before_patch, scheduler, [], fn(
     item,
     idx_opt,
     ctx,

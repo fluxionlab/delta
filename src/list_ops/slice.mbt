@@ -104,12 +104,24 @@ pub fn[T] slice(
   end? : Int32,
   scheduler? : &@core.Scheduler,
 ) -> @list.RxList[T] {
+  slice_with_mirror(source, start, end, scheduler, [])
+}
+
+///|
+/// `slice` over a caller-supplied (empty) `mirror` buffer, so white-box tests
+/// can observe what the operator keeps in it.
+fn[T] slice_with_mirror(
+  source : @list.RxList[T],
+  start : Int32,
+  end : Int32?,
+  scheduler : &@core.Scheduler?,
+  mirror : Array[T],
+) -> @list.RxList[T] {
   let rt = source.runtime()
-  let mirror : Array[T] = []
   let win_start : Ref[Int32] = Ref(0)
   let win_end : Ref[Int32] = Ref(0)
   let clear_mirror = fn() -> Unit {
-    mirror.clear()
+    clear_and_release(mirror)
     win_start.val = 0
     win_end.val = 0
   }
@@ -429,6 +441,7 @@ pub fn[T] slice(
             for i = 0; i < new_items.length(); i = i + 1 {
               mirror.push(new_items[i])
             }
+            release_stale_tail(mirror)
             let (new_s, new_e) = normalize_slice_bounds(
               mirror.length(),
               start,

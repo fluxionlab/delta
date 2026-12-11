@@ -33,12 +33,14 @@ pub fn[T, U] reduce_to_atom_with_eq(
       None,
     )
     let deferred_full : Ref[Bool] = Ref(false)
+    let probe_deps : Array[@core.SignalId] = []
     let dispose_watchers = fn() -> Unit {
+      clear_and_release(probe_deps)
       if watchers.is_empty() {
         return
       }
       let snap = watchers.copy()
-      watchers.clear()
+      clear_and_release(watchers)
       for i = 0; i < snap.length(); i = i + 1 {
         snap[i].dispose()
       }
@@ -53,7 +55,6 @@ pub fn[T, U] reduce_to_atom_with_eq(
         None => deferred_full.val = true
       }
     }
-    let probe_deps : Array[@core.SignalId] = []
     let run_tracked_fold = fn(
       eval_scope : @core.OwnerScope,
       start_acc : U,

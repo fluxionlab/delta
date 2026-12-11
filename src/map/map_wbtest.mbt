@@ -14,7 +14,7 @@ test "wb: untracked reads and mutations never allocate key_sigs or lazy views" {
     )
     m
   })
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
   assert_true(map.size_atom.val is None)
   assert_true(map.keys_view.val is None)
   assert_true(map.values_view.val is None)
@@ -31,7 +31,7 @@ test "wb: untracked reads and mutations never allocate key_sigs or lazy views" {
   assert_eq(map.peek_keys(), ["a", "b"])
   assert_eq(map.peek_values(), [1, 2])
   assert_eq(map.peek_entries(), [("a", 1), ("b", 2)])
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
   assert_true(map.size_atom.val is None)
   assert_true(map.keys_view.val is None)
   assert_true(map.values_view.val is None)
@@ -43,7 +43,7 @@ test "wb: untracked reads and mutations never allocate key_sigs or lazy views" {
   map.delete("b")
   map.replace([("a", 10), ("d", 4)])
   map.clear()
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
   assert_true(map.size_atom.val is None)
   assert_true(map.keys_view.val is None)
   assert_true(map.values_view.val is None)
@@ -82,25 +82,25 @@ test "wb: to_array and each inside tracking never allocate key_sigs" {
   assert_eq(arr_runs.val, 1)
   assert_eq(each_runs.val, 1)
   assert_eq(last_sum.val, 60)
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
 
   map.set("d", 40)
   assert_eq(arr_runs.val, 2)
   assert_eq(each_runs.val, 2)
   assert_eq(last_sum.val, 100)
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
 
   map.replace([("a", 1), ("e", 2)])
   assert_eq(arr_runs.val, 3)
   assert_eq(each_runs.val, 3)
   assert_eq(last_sum.val, 3)
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
 
   map.clear()
   assert_eq(arr_runs.val, 4)
   assert_eq(each_runs.val, 4)
   assert_eq(last_sum.val, 0)
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
@@ -132,11 +132,11 @@ test "wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup"
   assert_eq(ca.get(), Some(1))
   assert_eq(cm.get(), None)
   assert_false(chx.get())
-  assert_eq(map.key_sigs.length(), 3)
-  assert_true(map.key_sigs.contains("a"))
-  assert_true(map.key_sigs.contains("missing"))
-  assert_true(map.key_sigs.contains("x"))
-  assert_false(map.key_sigs.contains("b"))
+  assert_eq(map.key_sigs.val.length(), 3)
+  assert_true(map.key_sigs.val.contains("a"))
+  assert_true(map.key_sigs.val.contains("missing"))
+  assert_true(map.key_sigs.val.contains("x"))
+  assert_false(map.key_sigs.val.contains("b"))
 
   // Modifying unrelated key "b" wakes none of the three tracked keys
   map.set("b", 200)
@@ -172,7 +172,7 @@ test "wb: sparse key_sigs allocation, absent-key tracking, and disposal cleanup"
   assert_true(map.entries_view.val is Some(_))
 
   map.dispose()
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
   assert_true(map.size_atom.val is None)
   assert_true(map.keys_view.val is None)
   assert_true(map.values_view.val is None)
@@ -209,7 +209,7 @@ test "wb: teardown reentrancy accessing get/has/size/keys/values/entries leaks z
   assert_eq(seen_keys.val, ["a", "b"])
   assert_eq(seen_vals.val, [1, 2])
   assert_eq(seen_entries.val, [("a", 1), ("b", 2)])
-  assert_eq(map.key_sigs.length(), 0)
+  assert_eq(map.key_sigs.val.length(), 0)
   assert_true(map.size_atom.val is None)
   assert_true(map.keys_view.val is None)
   assert_true(map.values_view.val is None)
@@ -257,12 +257,12 @@ test "wb: derived RxMap clears force_recompute_fn on dispose and preserves lazy 
   })
   assert_true(der.is_readonly())
   assert_true(der.force_recompute_fn.val is Some(_))
-  assert_eq(der.key_sigs.length(), 0)
+  assert_eq(der.key_sigs.val.length(), 0)
   assert_true(der.size_atom.val is None)
 
   src.set("k3", 30)
   assert_eq(der.peek_entries(), [("k1", 20), ("k2", 40), ("k3", 60)])
-  assert_eq(der.key_sigs.length(), 0)
+  assert_eq(der.key_sigs.val.length(), 0)
 
   der.dispose()
   assert_true(der.force_recompute_fn.val is None)
@@ -316,12 +316,12 @@ test "wb: derived RxMap to_array and each never allocate key_sigs, and view forc
   })
   assert_eq(arr_runs.val, 1)
   assert_eq(each_runs.val, 1)
-  assert_eq(der.key_sigs.length(), 0)
+  assert_eq(der.key_sigs.val.length(), 0)
 
   src.set("c", 3)
   assert_eq(arr_runs.val, 2)
   assert_eq(each_runs.val, 2)
-  assert_eq(der.key_sigs.length(), 0)
+  assert_eq(der.key_sigs.val.length(), 0)
   assert_eq(keys.to_array(), ["a", "b", "c"])
   assert_eq(vals.to_array(), [10, 20, 30])
   assert_eq(entries.to_array(), [("a", 10), ("b", 20), ("c", 30)])
@@ -335,8 +335,53 @@ test "wb: derived RxMap to_array and each never allocate key_sigs, and view forc
   assert_eq(keys.to_array(), ["b", "c"])
   assert_eq(vals.to_array(), [220, 30])
   assert_eq(entries.to_array(), [("b", 220), ("c", 30)])
-  assert_eq(der.key_sigs.length(), 0)
+  assert_eq(der.key_sigs.val.length(), 0)
 
   root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: RxMap releases data, key_sigs, and views on clear, delete-to-empty, and dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let (m, keys, vals, entries) = root.with_scope(() => {
+    let m : RxMap[Int32, String] = RxMap::new(rt, [])
+    for i = 0; i < 200; i = i + 1 {
+      m.set(i, "v-" + i.to_string())
+    }
+    let keys = m.keys()
+    let vals = m.values()
+    let entries = m.entries()
+    ignore(
+      @core.autorun(rt, fn() {
+        ignore(m.has(1))
+        ignore(m.get(2))
+      }),
+    )
+    assert_eq(m.key_sigs.val.length(), 2)
+    assert_eq(keys.peek_length(), 200)
+    assert_eq(vals.peek_length(), 200)
+    assert_eq(entries.peek_length(), 200)
+    (m, keys, vals, entries)
+  })
+  m.clear()
+  assert_eq(m.peek_size(), 0)
+  assert_eq(keys.peek_length(), 0)
+  assert_eq(vals.peek_length(), 0)
+  assert_eq(entries.peek_length(), 0)
+
+  // Delete down to empty resets data map
+  m.set(1, "one")
+  m.delete(1)
+  assert_eq(m.peek_size(), 0)
+  assert_eq(keys.peek_length(), 0)
+
+  // Dispose releases key_sigs and views while preserving peek_size contract
+  m.set(7, "seven")
+  root.dispose()
+  assert_false(m.is_alive())
+  assert_eq(m.key_sigs.val.length(), 0)
+  assert_eq(m.peek_size(), 1)
   assert_true(rt.diagnostics().is_clean())
 }

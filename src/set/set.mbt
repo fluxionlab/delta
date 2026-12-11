@@ -17,10 +17,10 @@
 pub struct RxSet[T] {
   priv rt : @core.Runtime
   priv own_scope : @core.OwnerScope
-  priv data : Map[T, Unit]
+  priv mut data : Map[T, Unit]
   priv iterate_sig : @core.SignalId
   priv patch_channel : @patch.PatchChannel[@patch.SetPatch[T]]
-  priv item_atoms : Map[T, @core.Atom[Bool]]
+  priv item_atoms : Ref[Map[T, @core.Atom[Bool]]]
   priv size_atom : Ref[@core.Atom[Int32]?]
   priv list_view : Ref[@list.RxList[T]?]
   priv read_only : Bool
@@ -68,7 +68,7 @@ fn[T : Hash + Eq] RxSet::new_internal(
     )
     (sig, ch)
   })
-  let item_atoms : Map[T, @core.Atom[Bool]] = Map([])
+  let item_atoms : Ref[Map[T, @core.Atom[Bool]]] = Ref(Map([]))
   let size_atom : Ref[@core.Atom[Int32]?] = Ref(None)
   let list_view : Ref[@list.RxList[T]?] = Ref(None)
   let force_recompute_fn : Ref[(() -> Unit)?] = Ref(None)
@@ -77,7 +77,7 @@ fn[T : Hash + Eq] RxSet::new_internal(
   let alive = Ref(true)
   own_scope.on_cleanup(fn() {
     alive.val = false
-    item_atoms.clear()
+    item_atoms.val = Map([])
     size_atom.val = None
     list_view.val = None
     force_recompute_fn.val = None
@@ -184,12 +184,12 @@ fn[T : Hash + Eq] RxSet::sync_item_atom(
   value : T,
   present : Bool,
 ) -> Unit {
-  match self.item_atoms.get(value) {
+  match self.item_atoms.val.get(value) {
     Some(atom) =>
       if atom.is_alive() {
         atom.set(present)
       } else {
-        self.item_atoms.remove(value)
+        self.item_atoms.val.remove(value)
       }
     None => ()
   }
@@ -209,12 +209,12 @@ pub fn[T : Hash + Eq] RxSet::has(
   self : RxSet[T],
   value : T,
 ) -> @core.Atom[Bool] {
-  match self.item_atoms.get(value) {
+  match self.item_atoms.val.get(value) {
     Some(atom) =>
       if atom.is_alive() {
         return atom
       } else {
-        self.item_atoms.remove(value)
+        self.item_atoms.val.remove(value)
       }
     None => ()
   }
@@ -226,7 +226,7 @@ pub fn[T : Hash + Eq] RxSet::has(
       match self.rt.current_scope() {
         Some(_) => {
           let atom = @core.Atom::new(self.rt, self.data.contains(value))
-          self.item_atoms.set(value, atom)
+          self.item_atoms.val.set(value, atom)
           atom
         }
         None => @core.Atom::fixed(self.data.contains(value))
@@ -272,19 +272,21 @@ pub fn[T] RxSet::size(self : RxSet[T]) -> @core.Atom[Int32] {
 ///|
 fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
   let items_order : Array[T] = []
-  let item_to_idx : Map[T, Int32] = Map([])
+  let item_to_idx : Ref[Map[T, Int32]] = Ref(Map([]))
   @list.RxList::derived(
     self.rt,
     compute=fn(ctx, _writer) {
       items_order.clear()
-      item_to_idx.clear()
+      items_order.shrink_to_fit()
+      item_to_idx.val = Map([])
       self.data.each(fn(x, _u) {
-        item_to_idx.set(x, items_order.length())
+        item_to_idx.val.set(x, items_order.length())
         items_order.push(x)
       })
       ctx.on_cleanup(fn() {
         items_order.clear()
-        item_to_idx.clear()
+        items_order.shrink_to_fit()
+        item_to_idx.val = Map([])
       })
       ctx.track_channel_same(self.patch_channel)
       items_order.copy()
@@ -293,18 +295,27 @@ fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
       for i = 0; i < patches.length(); i = i + 1 {
         match patches[i] {
           @patch.SetPatch::Add(item) =>
-            if !item_to_idx.contains(item) {
-              item_to_idx.set(item, items_order.length())
+            if !item_to_idx.val.contains(item) {
+              item_to_idx.val.set(item, items_order.length())
               items_order.push(item)
               writer.push(item)
             }
           @patch.SetPatch::Delete(item) =>
-            match item_to_idx.get(item) {
+            match item_to_idx.val.get(item) {
               Some(idx) => {
-                item_to_idx.remove(item)
+                item_to_idx.val.remove(item)
                 ignore(items_order.remove(idx))
-                for j = idx; j < items_order.length(); j = j + 1 {
-                  item_to_idx.set(items_order[j], j)
+                if items_order.is_empty() {
+                  item_to_idx.val = Map([])
+                  items_order.shrink_to_fit()
+                } else {
+                  for j = idx; j < items_order.length(); j = j + 1 {
+                    item_to_idx.val.set(items_order[j], j)
+                  }
+                  if items_order.capacity() > 64 &&
+                    items_order.length() * 4 <= items_order.capacity() {
+                    items_order.shrink_to_fit()
+                  }
                 }
                 ignore(writer.splice(idx, 1))
               }
@@ -333,15 +344,20 @@ fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
                 }
               }
               items_order.clear()
-              item_to_idx.clear()
+              item_to_idx.val = Map([])
               for j = 0; j < next_items.length(); j = j + 1 {
                 let x = next_items[j]
-                item_to_idx.set(x, j)
+                item_to_idx.val.set(x, j)
                 items_order.push(x)
               }
               if items_order.is_empty() {
+                items_order.shrink_to_fit()
                 writer.clear()
               } else {
+                if items_order.capacity() > 64 &&
+                  items_order.length() * 4 <= items_order.capacity() {
+                  items_order.shrink_to_fit()
+                }
                 writer.replace_data(items_order)
               }
             }
@@ -454,7 +470,7 @@ fn[T : Hash + Eq] RxSet::add_unchecked(self : RxSet[T], value : T) -> Unit {
   }
   self.data.set(value, ())
   let has_size = self.size_atom.val is Some(_)
-  let has_item = !self.item_atoms.is_empty()
+  let has_item = !self.item_atoms.val.is_empty()
   let has_iter = self.rt.has_subscribers(self.iterate_sig)
   let has_patch = self.has_patch_observers()
   if !has_size && !has_item && !has_iter && !has_patch {
@@ -486,8 +502,11 @@ fn[T : Hash + Eq] RxSet::delete_unchecked(self : RxSet[T], value : T) -> Unit {
     return
   }
   self.data.remove(value)
+  if self.data.is_empty() {
+    self.data = Map([])
+  }
   let has_size = self.size_atom.val is Some(_)
-  let has_item = !self.item_atoms.is_empty()
+  let has_item = !self.item_atoms.val.is_empty()
   let has_iter = self.rt.has_subscribers(self.iterate_sig)
   let has_patch = self.has_patch_observers()
   if !has_size && !has_item && !has_iter && !has_patch {
@@ -520,9 +539,9 @@ fn[T : Hash + Eq] RxSet::clear_unchecked(self : RxSet[T]) -> Unit {
   }
   self.rt.batch(fn() {
     let deleted = self.peek_array()
-    self.data.clear()
+    self.data = Map([])
     self.sync_size()
-    if !self.item_atoms.is_empty() {
+    if !self.item_atoms.val.is_empty() {
       for i = 0; i < deleted.length(); i = i + 1 {
         self.sync_item_atom(deleted[i], false)
       }
@@ -561,8 +580,11 @@ fn[T : Hash + Eq] RxSet::replace_unchecked(
     for i = 0; i < added.length(); i = i + 1 {
       self.data.set(added[i], ())
     }
+    if self.data.is_empty() {
+      self.data = Map([])
+    }
     self.sync_size()
-    if !self.item_atoms.is_empty() {
+    if !self.item_atoms.val.is_empty() {
       for i = 0; i < deleted.length(); i = i + 1 {
         self.sync_item_atom(deleted[i], false)
       }
