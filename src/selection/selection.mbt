@@ -39,7 +39,7 @@ priv struct SelectionSpecState[T] {
   mut item_to_indicator : Map[T, @core.Atom[Bool]]
   mut item_to_extra : Map[T, Array[@core.Atom[Bool]]]?
   mut map_capacity_hint : Int32
-  slot_indicators : Array[@core.Atom[Bool]]
+  mut slot_indicators : Array[@core.Atom[Bool]]
   mut applied_single : T?
   mut applied_single_indicator : @core.Atom[Bool]?
   mut applied_single_extra : Array[@core.Atom[Bool]]?
@@ -863,6 +863,306 @@ fn[T : Hash + Eq] SelectionSpecState::apply_set_at(
 }
 
 ///|
+/// Registers indicator atoms for `inserted` while `slots_scope` is already
+/// active on `rt`, appending them to `dst_inds`, `(item, ind)` pairs to
+/// `dst_entries`, and optionally to `patch_ins` when patch observers exist.
+fn[T : Hash + Eq] SelectionSpecState::register_batch_inserted(
+  self : SelectionSpecState[T],
+  rt : @core.Runtime,
+  inserted : Array[T],
+  dst_inds : Array[@core.Atom[Bool]],
+  dst_entries : Array[(T, @core.Atom[Bool])],
+  patch_ins : Array[(T, @core.Atom[Bool])]?,
+) -> Unit {
+  let ins_len = inserted.length()
+  if ins_len == 0 {
+    return
+  }
+  match self.source {
+    Single(_) =>
+      match self.applied_single {
+        None =>
+          for i = 0; i < ins_len; i = i + 1 {
+            let item = inserted[i]
+            let ind = @core.Atom::new_with_eq(rt, false, bool_eq)
+            self.insert_indicator(item, ind, false)
+            dst_inds.push(ind)
+            let pair = (item, ind)
+            dst_entries.push(pair)
+            match patch_ins {
+              Some(p) => p.push(pair)
+              None => ()
+            }
+          }
+        Some(sel_val) =>
+          for i = 0; i < ins_len; i = i + 1 {
+            let item = inserted[i]
+            let is_sel = item == sel_val
+            let ind = @core.Atom::new_with_eq(rt, is_sel, bool_eq)
+            self.insert_indicator(item, ind, is_sel)
+            dst_inds.push(ind)
+            let pair = (item, ind)
+            dst_entries.push(pair)
+            match patch_ins {
+              Some(p) => p.push(pair)
+              None => ()
+            }
+          }
+      }
+    Multi(_) =>
+      if self.applied_multi.is_empty() {
+        for i = 0; i < ins_len; i = i + 1 {
+          let item = inserted[i]
+          let ind = @core.Atom::new_with_eq(rt, false, bool_eq)
+          self.insert_indicator(item, ind, false)
+          dst_inds.push(ind)
+          let pair = (item, ind)
+          dst_entries.push(pair)
+          match patch_ins {
+            Some(p) => p.push(pair)
+            None => ()
+          }
+        }
+      } else {
+        for i = 0; i < ins_len; i = i + 1 {
+          let item = inserted[i]
+          let ind = @core.Atom::new_with_eq(
+            rt,
+            self.applied_multi.contains(item),
+            bool_eq,
+          )
+          self.insert_indicator(item, ind, false)
+          dst_inds.push(ind)
+          let pair = (item, ind)
+          dst_entries.push(pair)
+          match patch_ins {
+            Some(p) => p.push(pair)
+            None => ()
+          }
+        }
+      }
+  }
+}
+
+///|
+/// Scans forward from `p_idx` for a maximal run of strictly non-overlapping
+/// monotone `SelectionPatch::Source(ListPatch::Splice(...))` patches.
+/// Returns `(run_end, total_del, total_ins)` where `run_end - p_idx >= 2`
+/// indicates the single-pass compaction path should be used.
+fn[T] scan_monotone_splice_run(
+  patches : Array[SelectionPatch[T]],
+  p_idx : Int32,
+  origin_len : Int32,
+) -> (Int32, Int32, Int32) {
+  let plen = patches.length()
+  let mut cursor : Int32 = 0
+  let mut old_cursor : Int32 = 0
+  let mut total_del : Int32 = 0
+  let mut total_ins : Int32 = 0
+  let mut end_idx = p_idx
+  while end_idx < plen {
+    match patches[end_idx] {
+      SelectionPatch::Source(
+        @patch.ListPatch::Splice(start~, delete_count=_, deleted~, inserted~),
+      ) => {
+        if start < cursor {
+          break
+        }
+        let keep = start - cursor
+        let del_len = deleted.length()
+        if old_cursor + keep + del_len > origin_len {
+          break
+        }
+        let ins_len = inserted.length()
+        old_cursor += keep + del_len
+        cursor = start + ins_len
+        total_del += del_len
+        total_ins += ins_len
+        end_idx += 1
+      }
+      _ => break
+    }
+  }
+  (end_idx, total_del, total_ins)
+}
+
+///|
+/// Captures a pre-mutation `AutoResetPlan` for a batched splice run in O(1) for
+/// `Single` or O(min(total_del, |set|)) for `Multi`.
+fn[T : Hash + Eq] SelectionSpecState::prepare_auto_reset_splice_run(
+  self : SelectionSpecState[T],
+  patches : Array[SelectionPatch[T]],
+  p_idx : Int32,
+  run_end : Int32,
+  total_del : Int32,
+) -> AutoResetPlan[T] {
+  if !self.auto_reset || total_del == 0 {
+    return NoOp
+  }
+  match self.source {
+    Single(atom) =>
+      match atom.peek() {
+        Some(cur) =>
+          if self.has_item_fast(cur) {
+            SingleCandidate(cur)
+          } else {
+            NoOp
+          }
+        None => NoOp
+      }
+    Multi(set) => {
+      let set_len = set.peek_size()
+      if set_len == 0 {
+        NoOp
+      } else if set_len < total_del {
+        let cur = set.peek_array()
+        let cands : Array[T] = []
+        for i = 0; i < cur.length(); i = i + 1 {
+          let v = cur[i]
+          if self.item_to_indicator.contains(v) {
+            cands.push(v)
+          }
+        }
+        if cands.is_empty() {
+          NoOp
+        } else {
+          MultiCandidates(cands)
+        }
+      } else {
+        let all_del : Array[T] = Array(capacity=total_del)
+        for j = p_idx; j < run_end; j = j + 1 {
+          match patches[j] {
+            SelectionPatch::Source(@patch.ListPatch::Splice(deleted~, ..)) =>
+              for k = 0; k < deleted.length(); k = k + 1 {
+                all_del.push(deleted[k])
+              }
+            _ => ()
+          }
+        }
+        MultiScanDeleted(all_del)
+      }
+    }
+  }
+}
+
+///|
+/// Applies a monotone non-overlapping run of `Splice` patches in a single
+/// $O(N + \sum |\text{ins}|)$ compaction pass with zero per-patch `Array::remove`
+/// / `Array::insert` shifts.
+fn[T : Hash + Eq] SelectionSpecState::apply_monotone_splice_run(
+  self : SelectionSpecState[T],
+  rt : @core.Runtime,
+  writer : @list.RxListWriter[(T, @core.Atom[Bool])],
+  patches : Array[SelectionPatch[T]],
+  p_idx : Int32,
+  run_end : Int32,
+  total_del : Int32,
+  total_ins : Int32,
+) -> Unit {
+  let old_inds = self.slot_indicators
+  let old_len = old_inds.length()
+  let new_len = old_len - total_del + total_ins
+  let plan = self.prepare_auto_reset_splice_run(
+    patches, p_idx, run_end, total_del,
+  )
+  let new_inds : Array[@core.Atom[Bool]] = Array(capacity=new_len)
+  let new_entries : Array[(T, @core.Atom[Bool])] = Array(capacity=new_len)
+  let want_patches = writer.has_patch_observers()
+  let out_patches : Array[@patch.ListPatch[(T, @core.Atom[Bool])]] = if want_patches {
+    Array(capacity=run_end - p_idx)
+  } else {
+    []
+  }
+  if total_ins > 0 {
+    let sc = self.ensure_slots_scope(rt)
+    rt.enter_scope(sc)
+  }
+  let mut old_pos : Int32 = 0
+  let mut new_pos : Int32 = 0
+  let mut first_changed : Int32 = -1
+  for j = p_idx; j < run_end; j = j + 1 {
+    match patches[j] {
+      SelectionPatch::Source(
+        @patch.ListPatch::Splice(start~, delete_count=_, deleted~, inserted~),
+      ) => {
+        if first_changed < 0 {
+          first_changed = start
+        }
+        let keep = start - new_pos
+        if keep > 0 {
+          for k = 0; k < keep; k = k + 1 {
+            new_inds.push(old_inds[old_pos + k])
+          }
+          writer.copy_range_to(old_pos, old_pos + keep, new_entries)
+          old_pos += keep
+          new_pos += keep
+        }
+        let del_len = deleted.length()
+        let del_entries : Array[(T, @core.Atom[Bool])] = if want_patches &&
+          del_len > 0 {
+          let a : Array[(T, @core.Atom[Bool])] = Array(capacity=del_len)
+          writer.copy_range_to(old_pos, old_pos + del_len, a)
+          a
+        } else {
+          []
+        }
+        for k = 0; k < del_len; k = k + 1 {
+          self.unregister_and_dispose(deleted[k], old_inds[old_pos + k])
+        }
+        old_pos += del_len
+        let ins_len = inserted.length()
+        let ins_entries_opt : Array[(T, @core.Atom[Bool])]? = if want_patches &&
+          ins_len > 0 {
+          Some(Array(capacity=ins_len))
+        } else {
+          None
+        }
+        self.register_batch_inserted(
+          rt, inserted, new_inds, new_entries, ins_entries_opt,
+        )
+        new_pos += ins_len
+        if want_patches {
+          let patch_ins = match ins_entries_opt {
+            Some(a) => a
+            None => []
+          }
+          out_patches.push(
+            @patch.ListPatch::Splice(
+              start~,
+              delete_count=del_len,
+              deleted=del_entries,
+              inserted=patch_ins,
+            ),
+          )
+        }
+      }
+      _ => ()
+    }
+  }
+  if total_ins > 0 {
+    rt.exit_scope()
+  }
+  if old_pos < old_len {
+    for k = old_pos; k < old_len; k = k + 1 {
+      new_inds.push(old_inds[k])
+    }
+    writer.copy_range_to(old_pos, old_len, new_entries)
+  }
+  self.slot_indicators = new_inds
+  if new_len == 0 {
+    self.item_to_indicator = Map([])
+    self.item_to_extra = None
+    self.map_capacity_hint = 4
+  }
+  writer.commit_patches(
+    new_entries,
+    out_patches,
+    first_changed_idx=if first_changed < 0 { 0 } else { first_changed },
+  )
+  self.finish_auto_reset(plan, is_clear=new_len == 0)
+}
+
+///|
 fn[T : Hash + Eq] SelectionSpecState::dispose_all_slots(
   self : SelectionSpecState[T],
 ) -> Unit {
@@ -987,9 +1287,29 @@ pub fn[T : Hash + Eq] create_selection(
                 deleted~,
                 inserted~,
               ) => {
+                let origin_len = spec.slot_indicators.length()
+                if p_idx + 1 < patches.length() {
+                  let (run_end, total_del, total_ins) = scan_monotone_splice_run(
+                    patches, p_idx, origin_len,
+                  )
+                  if run_end - p_idx >= 2 {
+                    if use_direct_single {
+                      let dec = run_end - p_idx - 1
+                      source_pending.val = if source_pending.val > dec {
+                        source_pending.val - dec
+                      } else {
+                        0
+                      }
+                    }
+                    spec.apply_monotone_splice_run(
+                      rt, writer, patches, p_idx, run_end, total_del, total_ins,
+                    )
+                    p_idx = run_end
+                    continue
+                  }
+                }
                 let del_len = deleted.length()
                 let ins_len = inserted.length()
-                let origin_len = spec.slot_indicators.length()
                 if del_len == 0 && start == origin_len {
                   if ins_len == 1 {
                     let item = inserted[0]

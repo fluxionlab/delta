@@ -903,6 +903,54 @@ fn[T] RxList::set_unchecked(self : RxList[T], index : Int32, value : T) -> Unit 
 }
 
 ///|
+fn[T] RxList::commit_patches_unchecked(
+  self : RxList[T],
+  new_data : Array[T],
+  patches : Array[@patch.ListPatch[T]],
+  first_changed_idx : Int32,
+) -> Unit {
+  if !self.is_alive() {
+    return
+  }
+  let origin_len = self.data.length()
+  let new_len = new_data.length()
+  self.data = if new_len == 0 { [] } else { new_data }
+  let need_len = self.length_atom.val is Some(_) && new_len != origin_len
+  let has_iter = self.rt.has_subscribers(self.iterate_sig)
+  let has_idx = !self.index_sigs.is_empty()
+  let has_patch = !patches.is_empty() && self.has_patch_observers()
+  if !need_len && !has_iter && !has_idx && !has_patch {
+    return
+  }
+  if !need_len && !has_iter && !has_idx {
+    if patches.length() == 1 {
+      self.patch_channel.emit(patches[0])
+    } else {
+      self.patch_channel.emit_batch(patches)
+    }
+    return
+  }
+  self.rt.enter_batch()
+  if need_len {
+    self.sync_length()
+  }
+  if has_iter {
+    self.rt.notify_signal(self.iterate_sig)
+  }
+  if has_idx {
+    let start_idx = if first_changed_idx < 0 { 0 } else { first_changed_idx }
+    let end_idx = if origin_len > new_len { origin_len } else { new_len }
+    self.notify_index_range(start_idx, end_idx)
+  }
+  if has_patch {
+    for i = 0; i < patches.length(); i = i + 1 {
+      self.patch_channel.emit(patches[i])
+    }
+  }
+  self.rt.exit_batch()
+}
+
+///|
 fn[T] RxList::replace_data_unchecked(
   self : RxList[T],
   items : Array[T],

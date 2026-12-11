@@ -220,6 +220,51 @@ pub fn[T] RxListWriter::peek_array(self : RxListWriter[T]) -> Array[T] {
 }
 
 ///|
+/// Returns `true` if any downstream patch observer is subscribed to this
+/// derived list.
+pub fn[T] RxListWriter::has_patch_observers(self : RxListWriter[T]) -> Bool {
+  self.list.has_patch_observers()
+}
+
+///|
+/// Appends elements `[start, end_exclusive)` from the derived list's backing
+/// array into `dst` without tracking or `Option` wrapping.
+pub fn[T] RxListWriter::copy_range_to(
+  self : RxListWriter[T],
+  start : Int32,
+  end_exclusive : Int32,
+  dst : Array[T],
+) -> Unit {
+  let data = self.list.data
+  let len = data.length()
+  let s = if start < 0 { 0 } else if start > len { len } else { start }
+  let e = if end_exclusive < s {
+    s
+  } else if end_exclusive > len {
+    len
+  } else {
+    end_exclusive
+  }
+  for i = s; i < e; i = i + 1 {
+    dst.push(data[i])
+  }
+}
+
+///|
+/// Atomically replaces the derived list's backing storage with `new_data` and
+/// emits pre-computed `patches` in order, synchronizing `length()`,
+/// `iterate_sig`, and per-index signals starting at `first_changed_idx` in a
+/// single batch without per-patch array shifts.
+pub fn[T] RxListWriter::commit_patches(
+  self : RxListWriter[T],
+  new_data : Array[T],
+  patches : Array[@patch.ListPatch[T]],
+  first_changed_idx~ : Int32 = 0,
+) -> Unit {
+  self.list.commit_patches_unchecked(new_data, patches, first_changed_idx)
+}
+
+///|
 /// Returns `true` if the backing derived list has not been disposed.
 pub fn[T] RxListWriter::is_alive(self : RxListWriter[T]) -> Bool {
   self.list.is_alive()

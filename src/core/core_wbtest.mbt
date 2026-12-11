@@ -23,6 +23,23 @@ fn wb_sub0_kind(slot : SignalSlot) -> Int32 {
 }
 
 ///|
+priv struct SubscriberId {
+  kind : Int32
+  index : Int32
+  gen : Int32
+}
+
+///|
+fn SubscriberId::from_computed(id : SignalId) -> SubscriberId {
+  { kind: SUBSCRIBER_KIND_COMPUTED, index: id.index, gen: id.gen, }
+}
+
+///|
+fn SubscriberId::from_effect(id : EffectId) -> SubscriberId {
+  { kind: SUBSCRIBER_KIND_EFFECT, index: id.index, gen: id.gen, }
+}
+
+///|
 fn wb_signal_subs_snapshot(slot : SignalSlot) -> Array[SubscriberId] {
   if slot.sub_len == 0 {
     []
@@ -390,7 +407,7 @@ fn wb_assert_effect_tombstone_pristine(t : EffectSlot) -> Unit raise {
   assert_eq(t.owner_idx, -1)
   assert_eq(t.dep_len, 0)
   assert_true(t.dep_buf is None)
-  assert_true(t.eval_scope is None)
+  assert_eq(t.eval_scope_idx, -1)
   assert_true(t.on_notify is None)
   assert_true(t.scheduler is None)
 }
@@ -436,7 +453,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           assert_true(rt.is_signal_alive(sig_id))
           let sslot = rt.signals[sig_id.index]
           assert_true(sslot.kind() == KIND_COMPUTED)
-          assert_eq(sslot.comp.unwrap().eval_scope, Some(sid))
+          assert_eq(sslot.comp.unwrap().eval_scope_idx, sid.index)
+          assert_eq(sslot.comp.unwrap().eval_scope_gen, sid.gen)
           if sslot.owner_idx >= 0 {
             let oslot = rt.scopes[sslot.owner_idx]
             if oslot.is_alive() {
@@ -452,7 +470,8 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           }
           assert_true(rt.is_effect_alive(eff_id))
           let eslot = rt.effects[eff_id.index]
-          assert_eq(eslot.eval_scope, Some(sid))
+          assert_eq(eslot.eval_scope_idx, sid.index)
+          assert_eq(eslot.eval_scope_gen, sid.gen)
           if eslot.owner_idx >= 0 {
             let oslot = rt.scopes[eslot.owner_idx]
             if oslot.is_alive() {
@@ -578,24 +597,27 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
           None => fail("live Computed missing ComputedData")
         }
         assert_true(c.eval_fn is Some(_))
-        match c.eval_scope {
-          Some(esid) => {
-            assert_true(rt.is_scope_alive(esid))
-            // Structural single-ownership invariant (DEF-05): a Computed's
-            // internal eval_scope must NEVER be attached as a child of any
-            // OwnerScope (sole owner & disposal path is the Computed itself).
-            let eslot = rt.scopes[esid.index]
-            assert_true(eslot.eval_owner_idx == sig_id.index)
-            assert_true(eslot.eval_owner_gen == sig_id.gen)
-            assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) == 0)
-            assert_eq(eslot.parent_idx, -1)
-            for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-              if rt.scopes[s_idx].is_alive() {
-                assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
-              }
+        if c.eval_scope_idx >= 0 {
+          let esid : ScopeId = {
+            index: c.eval_scope_idx,
+            gen: c.eval_scope_gen,
+          }
+          assert_true(rt.is_scope_alive(esid))
+          // Structural single-ownership invariant (DEF-05): a Computed's
+          // internal eval_scope must NEVER be attached as a child of any
+          // OwnerScope (sole owner & disposal path is the Computed itself).
+          let eslot = rt.scopes[esid.index]
+          assert_true(eslot.eval_owner_idx == sig_id.index)
+          assert_true(eslot.eval_owner_gen == sig_id.gen)
+          assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) == 0)
+          assert_eq(eslot.parent_idx, -1)
+          for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+            if rt.scopes[s_idx].is_alive() {
+              assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
             }
           }
-          None => fail("live Computed missing eval_scope")
+        } else {
+          fail("live Computed missing eval_scope")
         }
         // Outside an active flush, wave state must be completely clean.
         if !rt.flushing {
@@ -770,21 +792,22 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       // Structural single-ownership invariant (symmetric to DEF-05): an
       // Effect's internal eval_scope must NEVER be attached as a child of any
       // OwnerScope (sole owner & disposal path is the Effect itself).
-      match slot.eval_scope {
-        Some(esid) => {
-          assert_true(rt.is_scope_alive(esid))
-          let eslot = rt.scopes[esid.index]
-          assert_true(eslot.eval_owner_idx == sub_id.index)
-          assert_true(eslot.eval_owner_gen == sub_id.gen)
-          assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) != 0)
-          assert_eq(eslot.parent_idx, -1)
-          for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-            if rt.scopes[s_idx].is_alive() {
-              assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
-            }
+      if slot.eval_scope_idx >= 0 {
+        let esid : ScopeId = {
+          index: slot.eval_scope_idx,
+          gen: slot.eval_scope_gen,
+        }
+        assert_true(rt.is_scope_alive(esid))
+        let eslot = rt.scopes[esid.index]
+        assert_true(eslot.eval_owner_idx == sub_id.index)
+        assert_true(eslot.eval_owner_gen == sub_id.gen)
+        assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) != 0)
+        assert_eq(eslot.parent_idx, -1)
+        for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+          if rt.scopes[s_idx].is_alive() {
+            assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
           }
         }
-        None => ()
       }
       if slot.owner_idx >= 0 {
         let oslot = rt.scopes[slot.owner_idx]
@@ -839,7 +862,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         Some(a) => assert_eq(a.length(), 0)
         None => ()
       }
-      assert_eq(slot.eval_scope, None)
+      assert_eq(slot.eval_scope_idx, -1)
       assert_true(slot.on_notify is None)
       assert_true(slot.scheduler is None)
       assert_false(slot.dirty())
@@ -876,7 +899,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   assert_eq(snap.active_edges, signal_edge_sum)
   for i = 0; i < rt.scope_frame_pool.length(); i = i + 1 {
     let f = rt.scope_frame_pool[i]
-    assert_eq(f.scope, None)
+    assert_eq(f.scope_idx, -1)
     assert_eq(f.paused, 0)
   }
   if !rt.flushing {
@@ -4140,8 +4163,8 @@ test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on r
   assert_true(slot_eff.owned_signals is None)
   assert_true(slot_eff.eff0_idx >= 0)
   assert_true(slot_eff.owned_effects is None)
-  let eval_sid = rt.effects[eff.id().index()].eval_scope.unwrap()
-  let slot_eval = rt.scopes[eval_sid.index()]
+  let eval_sidx = rt.effects[eff.id().index()].eval_scope_idx
+  let slot_eval = rt.scopes[eval_sidx]
   assert_true(slot_eval.children is None)
   assert_true(slot_eval.cleanups is None)
   assert_true(slot_eval.owned_signals is None)
@@ -4180,16 +4203,24 @@ test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on r
   // 7. Direct disposal of an empty eval_scope clears eval_owner back-link
   //    through the empty-scope fast path for both Computed and Effect.
   let c_probe = Computed::new(rt, fn() { a.get() + 1 })
-  let c_eval_sid = rt.signals[c_probe.id().index()].comp.unwrap().eval_scope.unwrap()
+  let c_comp = rt.signals[c_probe.id().index()].comp.unwrap()
+  let c_eval_sid : ScopeId = {
+    index: c_comp.eval_scope_idx,
+    gen: c_comp.eval_scope_gen,
+  }
   assert_true(rt.is_scope_empty(c_eval_sid))
   rt.dispose_scope(c_eval_sid)
-  assert_eq(rt.signals[c_probe.id().index()].comp.unwrap().eval_scope, None)
+  assert_eq(rt.signals[c_probe.id().index()].comp.unwrap().eval_scope_idx, -1)
   assert_false(rt.is_scope_alive(c_eval_sid))
   let e_probe = autorun(rt, fn() { ignore(a.get()) })
-  let e_eval_sid = rt.effects[e_probe.id().index()].eval_scope.unwrap()
+  let e_slot = rt.effects[e_probe.id().index()]
+  let e_eval_sid : ScopeId = {
+    index: e_slot.eval_scope_idx,
+    gen: e_slot.eval_scope_gen,
+  }
   assert_true(rt.is_scope_empty(e_eval_sid))
   rt.dispose_scope(e_eval_sid)
-  assert_eq(rt.effects[e_probe.id().index()].eval_scope, None)
+  assert_eq(rt.effects[e_probe.id().index()].eval_scope_idx, -1)
   assert_false(rt.is_scope_alive(e_eval_sid))
   e_probe.dispose()
   c_probe.dispose()
@@ -5052,7 +5083,7 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
       log.push("queried:" + v.to_string())
     }
   })
-  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.effects[h.id().index].eval_scope_idx, -1)
   assert_eq(rt.diagnostics().created_scopes, 0)
   assert_eq(rt.diagnostics().active_scopes, 0)
   assert_diagnostics_consistent(rt)
@@ -5060,7 +5091,7 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
   // Plain rerun -> STILL zero scopes ever created!
   a.set(2)
   assert_eq(log, ["plain:2"])
-  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.effects[h.id().index].eval_scope_idx, -1)
   assert_eq(rt.diagnostics().created_scopes, 0)
   assert_eq(rt.diagnostics().active_scopes, 0)
   assert_diagnostics_consistent(rt)
@@ -5068,7 +5099,7 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
   // Switch to m == 1 -> materializes eval_scope lazily, registers LIFO cleanups & owned child atom
   mode.set(1)
   assert_eq(log, ["plain:2", "scoped:2:10"])
-  assert_true(rt.effects[h.id().index].eval_scope is Some(_))
+  assert_true(rt.effects[h.id().index].eval_scope_idx >= 0)
   assert_eq(rt.diagnostics().created_scopes, 1)
   assert_eq(rt.diagnostics().active_scopes, 1)
   let child1 = child_atom_ref.val.unwrap()
@@ -5080,7 +5111,7 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
   mode.set(0)
   assert_eq(log, ["plain:2", "scoped:2:10", "clean2:2", "clean1:2", "plain:2"])
   assert_false(child1.is_alive())
-  assert_eq(rt.effects[h.id().index].eval_scope, None)
+  assert_eq(rt.effects[h.id().index].eval_scope_idx, -1)
   assert_eq(rt.diagnostics().active_scopes, 0)
   assert_eq(rt.diagnostics().created_scopes, 1)
   assert_diagnostics_consistent(rt)
@@ -5093,11 +5124,13 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
   mode.set(2)
   assert_true(queried_scope_some.val)
   let created_after_q1 = rt.diagnostics().created_scopes
-  let q_scope1 = rt.effects[h.id().index].eval_scope
-  assert_true(q_scope1 is Some(_))
+  let q_scope1_idx = rt.effects[h.id().index].eval_scope_idx
+  let q_scope1_gen = rt.effects[h.id().index].eval_scope_gen
+  assert_true(q_scope1_idx >= 0)
   a.set(3)
   assert_eq(rt.diagnostics().created_scopes, created_after_q1)
-  assert_eq(rt.effects[h.id().index].eval_scope, q_scope1)
+  assert_eq(rt.effects[h.id().index].eval_scope_idx, q_scope1_idx)
+  assert_eq(rt.effects[h.id().index].eval_scope_gen, q_scope1_gen)
   assert_diagnostics_consistent(rt)
 
   h.dispose()
@@ -5113,7 +5146,7 @@ test "wb: zero-scope attach_probed_autorun_plain, lazy eval_scope materializatio
     fn() { ignore(a.get()) },
   )
   assert_false(empty_sc.is_alive())
-  assert_eq(rt.effects[h_empty.id().index].eval_scope, None)
+  assert_eq(rt.effects[h_empty.id().index].eval_scope_idx, -1)
   assert_eq(rt.diagnostics().active_scopes, 0)
   assert_true(array_contains(rt.free_scopes, empty_sc_idx))
   assert_diagnostics_consistent(rt)

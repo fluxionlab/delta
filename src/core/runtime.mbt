@@ -285,7 +285,8 @@ priv struct ComputedData {
   mut dep0_gen : Int32
   mut dep0_sub_pos : Int32
   mut dep_buf : Array[Int32]?
-  mut eval_scope : ScopeId?
+  mut eval_scope_idx : Int32
+  mut eval_scope_gen : Int32
   mut eval_fn : (() -> Bool)?
   mut scheduler : &Scheduler?
   mut cflags : Int32
@@ -518,7 +519,8 @@ priv struct EffectSlot {
   mut dep0_gen : Int32
   mut dep0_sub_pos : Int32
   mut dep_buf : Array[Int32]?
-  mut eval_scope : ScopeId?
+  mut eval_scope_idx : Int32
+  mut eval_scope_gen : Int32
   mut on_notify : (() -> Unit)?
   mut scheduler : &Scheduler?
   mut scheduled_epoch : Int32
@@ -635,7 +637,8 @@ let noop_cleanup : () -> Unit = fn() { () }
 
 ///|
 priv struct ScopeFrame {
-  mut scope : ScopeId?
+  mut scope_idx : Int32
+  mut scope_gen : Int32
   mut paused : Int32
   mut lazy_mode : Int32
   mut lazy_idx : Int32
@@ -723,13 +726,16 @@ pub struct Runtime {
   priv released_scopes : Array[Int32]
   priv scope_tombstone : ScopeSlot
   priv mut scope_gen_floor : Int32
+  priv mut scope_retrim_free : Int32
   priv released_signals : Array[Int32]
   priv signal_tombstone : SignalSlot
   priv mut signal_gen_floor : Int32
+  priv mut signal_retrim_free : Int32
   priv released_effects : Array[Int32]
   priv effect_tombstone : EffectSlot
   priv mut effect_gen_floor : Int32
-  priv mut trim_pending : Bool
+  priv mut effect_retrim_free : Int32
+  priv mut trim_pending_mask : Int32
   priv mut dispose_depth : Int32
 }
 
@@ -742,17 +748,20 @@ pub fn Runtime::new() -> Runtime {
     released_scopes: [],
     scope_tombstone: new_scope_tombstone(),
     scope_gen_floor: 1,
+    scope_retrim_free: 0,
     signals: [],
     free_signals: [],
     released_signals: [],
     signal_tombstone: new_signal_tombstone(),
     signal_gen_floor: 1,
+    signal_retrim_free: 0,
     effects: [],
     free_effects: [],
     released_effects: [],
     effect_tombstone: new_effect_tombstone(),
     effect_gen_floor: 1,
-    trim_pending: false,
+    effect_retrim_free: 0,
+    trim_pending_mask: 0,
     dispose_depth: 0,
     scope_stack: [],
     tracking_stack: [],
@@ -813,54 +822,110 @@ pub fn Runtime::diagnostics(self : Runtime) -> RetainedDiagnostics {
 }
 
 ///|
-/// Returns `true` if `id` refers to a live `ScopeSlot` of matching generation.
-pub fn Runtime::is_scope_alive(self : Runtime, id : ScopeId) -> Bool {
-  if id.index < 0 || id.index >= self.scopes.length() {
+fn Runtime::is_scope_alive_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Bool {
+  if idx < 0 || idx >= self.scopes.length() {
     return false
   }
-  let slot = self.scopes[id.index]
-  slot.is_alive() && slot.gen == id.gen
+  let slot = self.scopes[idx]
+  slot.is_alive() && slot.gen == gen
+}
+
+///|
+/// Returns `true` if `id` refers to a live `ScopeSlot` of matching generation.
+pub fn Runtime::is_scope_alive(self : Runtime, id : ScopeId) -> Bool {
+  self.is_scope_alive_raw(id.index, id.gen)
+}
+
+///|
+fn Runtime::is_signal_alive_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Bool {
+  if idx < 0 || idx >= self.signals.length() {
+    return false
+  }
+  let slot = self.signals[idx]
+  slot.is_alive() && slot.gen == gen
 }
 
 ///|
 /// Returns `true` if `id` refers to a live `SignalSlot` of matching generation.
 pub fn Runtime::is_signal_alive(self : Runtime, id : SignalId) -> Bool {
-  if id.index < 0 || id.index >= self.signals.length() {
+  self.is_signal_alive_raw(id.index, id.gen)
+}
+
+///|
+fn Runtime::is_effect_alive_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Bool {
+  if idx < 0 || idx >= self.effects.length() {
     return false
   }
-  let slot = self.signals[id.index]
-  slot.is_alive() && slot.gen == id.gen
+  let slot = self.effects[idx]
+  slot.is_alive() && slot.gen == gen
 }
 
 ///|
 /// Returns `true` if `id` refers to a live `EffectSlot` of matching generation.
 pub fn Runtime::is_effect_alive(self : Runtime, id : EffectId) -> Bool {
-  if id.index < 0 || id.index >= self.effects.length() {
+  self.is_effect_alive_raw(id.index, id.gen)
+}
+
+///|
+fn Runtime::is_scope_active_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Bool {
+  if idx < 0 || idx >= self.scopes.length() {
     return false
   }
-  let slot = self.effects[id.index]
-  slot.is_alive() && slot.gen == id.gen
+  let slot = self.scopes[idx]
+  (slot.flags & (SCOPE_FLAG_ALIVE | SCOPE_FLAG_DISPOSING)) == SCOPE_FLAG_ALIVE &&
+  slot.gen == gen
 }
 
 ///|
 /// Returns `true` if `id` refers to a live `ScopeSlot` that is not currently
 /// being torn down as part of a disposing scope subtree.
 fn Runtime::is_scope_active(self : Runtime, id : ScopeId) -> Bool {
-  self.is_scope_alive(id) && !self.scopes[id.index].is_disposing()
+  self.is_scope_active_raw(id.index, id.gen)
 }
 
 ///|
 /// Returns `true` if `id` refers to a live `SignalSlot` that is not currently
 /// being torn down as part of a disposing scope subtree.
 fn Runtime::is_signal_active(self : Runtime, id : SignalId) -> Bool {
-  self.is_signal_alive(id) && !self.signals[id.index].is_disposing()
+  self.is_signal_alive_raw(id.index, id.gen) &&
+  !self.signals[id.index].is_disposing()
+}
+
+///|
+fn Runtime::is_effect_active_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Bool {
+  if idx < 0 || idx >= self.effects.length() {
+    return false
+  }
+  let slot = self.effects[idx]
+  (slot.flags & (EFF_FLAG_ALIVE | EFF_FLAG_DISPOSING)) == EFF_FLAG_ALIVE &&
+  slot.gen == gen
 }
 
 ///|
 /// Returns `true` if `id` refers to a live `EffectSlot` that is not currently
 /// being torn down as part of a disposing scope subtree.
 fn Runtime::is_effect_active(self : Runtime, id : EffectId) -> Bool {
-  self.is_effect_alive(id) && !self.effects[id.index].is_disposing()
+  self.is_effect_active_raw(id.index, id.gen)
 }
 
 ///|
@@ -921,7 +986,7 @@ pub fn Runtime::exit_batch(self : Runtime) -> Unit {
     self.pending_dirty_roots.length() > 0 {
     self.flush()
   }
-  if self.trim_pending {
+  if self.trim_pending_mask != 0 {
     self.maybe_trim()
   }
 }
@@ -944,7 +1009,7 @@ pub fn Runtime::enter_scope(self : Runtime, scope : OwnerScope) -> Unit {
   if !physical_equal(self, scope.rt) {
     abort("OwnerScope belongs to a different Runtime")
   }
-  self.push_scope_frame(Some(scope.id))
+  self.push_scope_frame_raw(scope.idx, scope.gen)
 }
 
 ///|
@@ -957,7 +1022,7 @@ pub fn Runtime::exit_scope(self : Runtime) -> Unit {
 /// Low-level zero-closure detached-owner push; must be paired with
 /// `exit_without_owner`.
 pub fn Runtime::enter_without_owner(self : Runtime) -> Unit {
-  self.push_scope_frame(None)
+  self.push_scope_frame_raw(-1, 0)
 }
 
 ///|
@@ -1016,11 +1081,13 @@ pub fn Runtime::enter_lazy_scope(self : Runtime) -> Unit {
 pub fn Runtime::exit_lazy_scope(self : Runtime) -> OwnerScope? {
   match self.scope_stack.pop() {
     Some(f) => {
-      let res : OwnerScope? = match f.scope {
-        Some(sid) => Some({ rt: self, id: sid, })
-        None => None
+      let res : OwnerScope? = if f.scope_idx >= 0 {
+        Some({ rt: self, idx: f.scope_idx, gen: f.scope_gen, })
+      } else {
+        None
       }
-      f.scope = None
+      f.scope_idx = -1
+      f.scope_gen = 0
       f.paused = 0
       f.lazy_mode = LAZY_SCOPE_NONE
       f.lazy_idx = -1
@@ -1033,32 +1100,37 @@ pub fn Runtime::exit_lazy_scope(self : Runtime) -> OwnerScope? {
 }
 
 ///|
-fn Runtime::adopt_initial_eval_scope(
+fn Runtime::adopt_initial_eval_scope_raw(
   self : Runtime,
-  eff_id : EffectId,
-  sc_id : ScopeId,
+  eff_idx : Int32,
+  eff_gen : Int32,
+  sc_idx : Int32,
+  sc_gen : Int32,
 ) -> Unit {
-  if !self.is_scope_active(sc_id) {
+  if !self.is_scope_active_raw(sc_idx, sc_gen) {
     return
   }
-  let sslot = self.scopes[sc_id.index]
+  let sslot = self.scopes[sc_idx]
   if sslot.is_empty() {
-    self.dispose_empty_scope_slot(sc_id, sslot)
+    self.dispose_empty_scope_slot_raw(sc_idx, sslot)
     return
   }
   self.detach_scope_from_parent(sslot)
   sslot.flags = sslot.flags | SCOPE_FLAG_EVAL_OWNER_EFFECT
-  sslot.eval_owner_idx = eff_id.index
-  sslot.eval_owner_gen = eff_id.gen
-  let owner_depth = self.effects[eff_id.index].owner_depth
+  sslot.eval_owner_idx = eff_idx
+  sslot.eval_owner_gen = eff_gen
+  let eff_slot = self.effects[eff_idx]
+  let owner_depth = eff_slot.owner_depth
   sslot.depth = if owner_depth >= 0 { owner_depth + 1 } else { 0 }
-  self.effects[eff_id.index].eval_scope = Some(sc_id)
+  eff_slot.eval_scope_idx = sc_idx
+  eff_slot.eval_scope_gen = sc_gen
 }
 
 ///|
-fn Runtime::attach_initial_effect_deps(
+fn Runtime::attach_initial_effect_deps_raw(
   self : Runtime,
-  id : EffectId,
+  eff_idx : Int32,
+  eff_gen : Int32,
   eff_slot : EffectSlot,
   initial_deps : Array[SignalId],
 ) -> Unit {
@@ -1074,13 +1146,13 @@ fn Runtime::attach_initial_effect_deps(
       if sig_slot.is_alive() && sig_slot.gen == sig_id.gen {
         let sub_pos = if sig_slot.sub_len == 0 {
           sig_slot.flags = sig_slot.flags | SIG_FLAG_SUB0_EFFECT
-          sig_slot.sub0_index = id.index
-          sig_slot.sub0_gen = id.gen
+          sig_slot.sub0_index = eff_idx
+          sig_slot.sub0_gen = eff_gen
           sig_slot.sub0_dep_pos = 0
           sig_slot.sub_len = 1
           0
         } else {
-          sig_slot.push_sub_raw(SUBSCRIBER_KIND_EFFECT, id.index, id.gen, 0)
+          sig_slot.push_sub_raw(SUBSCRIBER_KIND_EFFECT, eff_idx, eff_gen, 0)
         }
         eff_slot.dep0_index = sidx
         eff_slot.dep0_gen = sig_id.gen
@@ -1107,8 +1179,8 @@ fn Runtime::attach_initial_effect_deps(
           sidx,
           sig_id.gen,
           eff_slot,
-          id.index,
-          id.gen,
+          eff_idx,
+          eff_gen,
         )
       }
     }
@@ -1128,15 +1200,16 @@ pub fn Runtime::attach_probed_autorun_plain(
   initial_deps : Array[SignalId],
   on_rerun : () -> Unit,
 ) -> EffectHandle {
-  let id = self.alloc_effect(scheduler, Some(on_rerun))
-  let eff_slot = self.effects[id.index]
+  let idx = self.alloc_effect_idx(scheduler, Some(on_rerun))
+  let eff_slot = self.effects[idx]
+  let gen = eff_slot.gen
   eff_slot.set_notify_kind(EFFECT_NOTIFY_AUTORUN_LAZY)
   match initial_eval_scope {
-    Some(sc) => self.adopt_initial_eval_scope(id, sc.id)
+    Some(sc) => self.adopt_initial_eval_scope_raw(idx, gen, sc.idx, sc.gen)
     None => ()
   }
-  self.attach_initial_effect_deps(id, eff_slot, initial_deps)
-  { rt: self, id, }
+  self.attach_initial_effect_deps_raw(idx, gen, eff_slot, initial_deps)
+  { rt: self, idx, gen, }
 }
 
 ///|
@@ -1154,26 +1227,32 @@ pub fn Runtime::attach_probed_autorun(
   initial_deps : Array[SignalId],
   on_rerun : (TrackContext) -> Unit,
 ) -> EffectHandle {
-  let id = self.alloc_effect(scheduler, None)
-  let eff_slot = self.effects[id.index]
+  let idx = self.alloc_effect_idx(scheduler, None)
+  let eff_slot = self.effects[idx]
+  let gen = eff_slot.gen
   let body = fn(ctx : TrackContext) -> Bool {
     on_rerun(ctx)
     false
   }
-  eff_slot.on_notify = Some(fn() { self.run_tracked_effect(id, body) })
+  eff_slot.on_notify = Some(fn() { self.run_tracked_effect_raw(idx, gen, body) })
   match initial_eval_scope {
-    Some(sc) => self.adopt_initial_eval_scope(id, sc.id)
+    Some(sc) => self.adopt_initial_eval_scope_raw(idx, gen, sc.idx, sc.gen)
     None => ()
   }
-  self.attach_initial_effect_deps(id, eff_slot, initial_deps)
-  { rt: self, id, }
+  self.attach_initial_effect_deps_raw(idx, gen, eff_slot, initial_deps)
+  { rt: self, idx, gen, }
 }
 
 ///|
-fn Runtime::push_scope_frame(self : Runtime, scope : ScopeId?) -> Unit {
+fn Runtime::push_scope_frame_raw(
+  self : Runtime,
+  scope_idx : Int32,
+  scope_gen : Int32,
+) -> Unit {
   match self.scope_frame_pool.pop() {
     Some(f) => {
-      f.scope = scope
+      f.scope_idx = scope_idx
+      f.scope_gen = scope_gen
       f.paused = 0
       f.lazy_mode = LAZY_SCOPE_NONE
       f.lazy_idx = -1
@@ -1182,7 +1261,8 @@ fn Runtime::push_scope_frame(self : Runtime, scope : ScopeId?) -> Unit {
     }
     None =>
       self.scope_stack.push({
-        scope,
+        scope_idx,
+        scope_gen,
         paused: 0,
         lazy_mode: LAZY_SCOPE_NONE,
         lazy_idx: -1,
@@ -1200,7 +1280,8 @@ fn Runtime::push_lazy_scope_frame(
 ) -> Unit {
   match self.scope_frame_pool.pop() {
     Some(f) => {
-      f.scope = None
+      f.scope_idx = -1
+      f.scope_gen = 0
       f.paused = 0
       f.lazy_mode = lazy_mode
       f.lazy_idx = lazy_idx
@@ -1209,7 +1290,8 @@ fn Runtime::push_lazy_scope_frame(
     }
     None =>
       self.scope_stack.push({
-        scope: None,
+        scope_idx: -1,
+        scope_gen: 0,
         paused: 0,
         lazy_mode,
         lazy_idx,
@@ -1222,7 +1304,8 @@ fn Runtime::push_lazy_scope_frame(
 fn Runtime::pop_scope_frame(self : Runtime) -> Unit {
   match self.scope_stack.pop() {
     Some(f) => {
-      f.scope = None
+      f.scope_idx = -1
+      f.scope_gen = 0
       f.paused = 0
       f.lazy_mode = LAZY_SCOPE_NONE
       f.lazy_idx = -1
@@ -1428,12 +1511,12 @@ fn Runtime::needs_scope_isolation(self : Runtime) -> Bool {
     return false
   }
   let top = self.scope_stack[slen - 1]
-  top.scope is Some(_) || top.lazy_mode != LAZY_SCOPE_NONE
+  top.scope_idx >= 0 || top.lazy_mode != LAZY_SCOPE_NONE
 }
 
 ///|
 /// Unified cross-context isolation boundary (DEF-07): decouples both
-/// `tracking_stack` (via `Untracked`) and `scope_stack` (via `scope: None`)
+/// `tracking_stack` (via `Untracked`) and `scope_stack` (via `scope_idx: -1`)
 /// from any enclosing caller context while executing propagation waves,
 /// deferred scheduler callbacks, teardown cleanups, or on-demand upstream
 /// pulls. Restores both stacks deterministically via `defer` even on error.
@@ -1448,7 +1531,7 @@ fn[T] Runtime::with_isolated_context(
     self.tracking_stack.push(Untracked)
   }
   if need_scope_iso {
-    self.push_scope_frame(None)
+    self.push_scope_frame_raw(-1, 0)
   }
   defer {
     if need_scope_iso {
@@ -1474,7 +1557,7 @@ pub fn[T] Runtime::batch(self : Runtime, f : () -> T raise?) -> T raise? {
       self.pending_dirty_roots.length() > 0 {
       self.flush()
     }
-    if self.trim_pending {
+    if self.trim_pending_mask != 0 {
       self.maybe_trim()
     }
   }
@@ -1482,42 +1565,63 @@ pub fn[T] Runtime::batch(self : Runtime, f : () -> T raise?) -> T raise? {
 }
 
 ///|
-fn Runtime::materialize_lazy_scope_frame(
+fn Runtime::materialize_lazy_scope_frame_idx(
   self : Runtime,
   frame : ScopeFrame,
-) -> ScopeId? {
+) -> Int32 {
   let mode = frame.lazy_mode
   frame.lazy_mode = LAZY_SCOPE_NONE
   if mode == LAZY_SCOPE_EFFECT {
-    let eff_id : EffectId = { index: frame.lazy_idx, gen: frame.lazy_gen, }
-    if !self.is_effect_active(eff_id) {
-      return None
+    let eidx = frame.lazy_idx
+    let egen = frame.lazy_gen
+    if !self.is_effect_active_raw(eidx, egen) {
+      return -1
     }
-    let eslot = self.effects[eff_id.index]
-    match eslot.eval_scope {
-      Some(existing) =>
-        if self.is_scope_active(existing) {
-          frame.scope = Some(existing)
-          Some(existing)
-        } else {
-          None
-        }
-      None => {
-        let sid = self.alloc_eval_scope(
-          SubscriberId::from_effect(eff_id),
-          eslot.owner_idx,
-        )
-        eslot.eval_scope = Some(sid)
-        frame.scope = Some(sid)
-        Some(sid)
+    let eslot = self.effects[eidx]
+    if eslot.eval_scope_idx >= 0 {
+      if self.is_scope_active_raw(eslot.eval_scope_idx, eslot.eval_scope_gen) {
+        frame.scope_idx = eslot.eval_scope_idx
+        frame.scope_gen = eslot.eval_scope_gen
+        eslot.eval_scope_idx
+      } else {
+        -1
       }
+    } else {
+      let sidx = self.alloc_eval_scope_idx(true, eidx, egen, eslot.owner_idx)
+      let sgen = self.scopes[sidx].gen
+      eslot.eval_scope_idx = sidx
+      eslot.eval_scope_gen = sgen
+      frame.scope_idx = sidx
+      frame.scope_gen = sgen
+      sidx
     }
   } else if mode == LAZY_SCOPE_DETACHED {
-    let sid = self.alloc_scope(None)
-    frame.scope = Some(sid)
-    Some(sid)
+    let sidx = self.alloc_scope_idx(-1, 0)
+    frame.scope_idx = sidx
+    frame.scope_gen = self.scopes[sidx].gen
+    sidx
   } else {
-    None
+    -1
+  }
+}
+
+///|
+fn Runtime::current_scope_idx(self : Runtime) -> Int32 {
+  let len = self.scope_stack.length()
+  if len == 0 {
+    return -1
+  }
+  let frame = self.scope_stack[len - 1]
+  if frame.scope_idx >= 0 {
+    if self.is_scope_active_raw(frame.scope_idx, frame.scope_gen) {
+      frame.scope_idx
+    } else {
+      -1
+    }
+  } else if frame.lazy_mode != LAZY_SCOPE_NONE {
+    self.materialize_lazy_scope_frame_idx(frame)
+  } else {
+    -1
   }
 }
 
@@ -1525,44 +1629,11 @@ fn Runtime::materialize_lazy_scope_frame(
 /// Returns the currently active live (non-disposing) `ScopeId` on the scope
 /// stack, if any. Materializes a lazy scope frame on demand when present.
 pub fn Runtime::current_scope(self : Runtime) -> ScopeId? {
-  let len = self.scope_stack.length()
-  if len == 0 {
-    return None
-  }
-  let frame = self.scope_stack[len - 1]
-  match frame.scope {
-    Some(id) => if self.is_scope_active(id) { Some(id) } else { None }
-    None =>
-      if frame.lazy_mode != LAZY_SCOPE_NONE {
-        self.materialize_lazy_scope_frame(frame)
-      } else {
-        None
-      }
-  }
-}
-
-///|
-/// Returns the active (live, non-disposing) scope that should collect newly
-/// created children, or `None` if there is no active scope or child collection
-/// is currently paused. Materializes a lazy scope frame on demand only when
-/// collection is not paused.
-fn Runtime::active_owner_scope(self : Runtime) -> ScopeId? {
-  let len = self.scope_stack.length()
-  if len == 0 {
-    return None
-  }
-  let frame = self.scope_stack[len - 1]
-  if frame.paused > 0 {
-    return None
-  }
-  match frame.scope {
-    Some(id) => if self.is_scope_active(id) { Some(id) } else { None }
-    None =>
-      if frame.lazy_mode != LAZY_SCOPE_NONE {
-        self.materialize_lazy_scope_frame(frame)
-      } else {
-        None
-      }
+  let idx = self.current_scope_idx()
+  if idx >= 0 {
+    Some({ index: idx, gen: self.scopes[idx].gen, })
+  } else {
+    None
   }
 }
 
@@ -1578,56 +1649,41 @@ fn Runtime::active_owner_scope_idx(self : Runtime) -> Int32 {
   if frame.paused > 0 {
     return -1
   }
-  match frame.scope {
-    Some(id) =>
-      if id.index >= 0 && id.index < self.scopes.length() {
-        let s = self.scopes[id.index]
-        if (s.flags & (SCOPE_FLAG_ALIVE | SCOPE_FLAG_DISPOSING)) ==
-          SCOPE_FLAG_ALIVE &&
-          s.gen == id.gen {
-          id.index
-        } else {
-          -1
-        }
-      } else {
-        -1
-      }
-    None =>
-      if frame.lazy_mode != LAZY_SCOPE_NONE {
-        match self.materialize_lazy_scope_frame(frame) {
-          Some(id) => id.index
-          None => -1
-        }
-      } else {
-        -1
-      }
+  if frame.scope_idx >= 0 {
+    if self.is_scope_active_raw(frame.scope_idx, frame.scope_gen) {
+      frame.scope_idx
+    } else {
+      -1
+    }
+  } else if frame.lazy_mode != LAZY_SCOPE_NONE {
+    self.materialize_lazy_scope_frame_idx(frame)
+  } else {
+    -1
   }
 }
 
 ///|
-fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
+fn Runtime::alloc_scope_idx(
+  self : Runtime,
+  parent_idx_in : Int32,
+  parent_gen_in : Int32,
+) -> Int32 {
   let mut parent_idx : Int32 = -1
   let mut parent_gen : Int32 = 0
   let mut parent_slot : ScopeSlot? = None
   let mut depth : Int32 = 0
-  match parent {
-    Some(pid) => {
-      let pidx = pid.index
-      if pidx >= 0 && pidx < self.scopes.length() {
-        let pslot = self.scopes[pidx]
-        if (pslot.flags & (SCOPE_FLAG_ALIVE | SCOPE_FLAG_DISPOSING)) ==
-          SCOPE_FLAG_ALIVE &&
-          pslot.gen == pid.gen {
-          parent_idx = pidx
-          parent_gen = pid.gen
-          parent_slot = Some(pslot)
-          depth = pslot.depth + 1
-        }
-      }
+  if parent_idx_in >= 0 && parent_idx_in < self.scopes.length() {
+    let pslot = self.scopes[parent_idx_in]
+    if (pslot.flags & (SCOPE_FLAG_ALIVE | SCOPE_FLAG_DISPOSING)) ==
+      SCOPE_FLAG_ALIVE &&
+      pslot.gen == parent_gen_in {
+      parent_idx = parent_idx_in
+      parent_gen = parent_gen_in
+      parent_slot = Some(pslot)
+      depth = pslot.depth + 1
     }
-    None => ()
   }
-  let (id, slot) : (ScopeId, ScopeSlot) = match self.free_scopes.pop() {
+  let (idx, slot) : (Int32, ScopeSlot) = match self.free_scopes.pop() {
     Some(idx) => {
       let s = self.scopes[idx]
       s.flags = SCOPE_FLAG_ALIVE
@@ -1642,7 +1698,7 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
       s.sig0_gen = 0
       s.eff0_idx = -1
       s.eff0_gen = 0
-      ({ index: idx, gen: s.gen, }, s)
+      (idx, s)
     }
     None => {
       let gen = self.scope_gen_floor
@@ -1666,16 +1722,16 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
         owned_effects: None,
       }
       let idx = self.place_new_scope_slot(s)
-      ({ index: idx, gen, }, s)
+      (idx, s)
     }
   }
   self.active_scopes += 1
   self.created_scopes += 1
   match parent_slot {
-    Some(pslot) => slot.parent_pos = pslot.push_child_raw(id.index, id.gen)
+    Some(pslot) => slot.parent_pos = pslot.push_child_raw(idx, slot.gen)
     None => ()
   }
-  id
+  idx
 }
 
 ///|
@@ -1683,11 +1739,13 @@ fn Runtime::alloc_scope(self : Runtime, parent : ScopeId?) -> ScopeId {
 /// signal or an `Effect` (`eval_owner`). Never attached to any
 /// `OwnerScope::children` list so ownership and disposal have a single
 /// structural writer.
-fn Runtime::alloc_eval_scope(
+fn Runtime::alloc_eval_scope_idx(
   self : Runtime,
-  eval_owner : SubscriberId,
+  is_effect : Bool,
+  eval_owner_idx : Int32,
+  eval_owner_gen : Int32,
   owner_idx : Int32,
-) -> ScopeId {
+) -> Int32 {
   let depth = if owner_idx >= 0 && owner_idx < self.scopes.length() {
     let oslot = self.scopes[owner_idx]
     if (oslot.flags & (SCOPE_FLAG_ALIVE | SCOPE_FLAG_DISPOSING)) ==
@@ -1699,38 +1757,38 @@ fn Runtime::alloc_eval_scope(
   } else {
     0
   }
-  let eo_flag = if eval_owner.kind == SUBSCRIBER_KIND_EFFECT {
+  let eo_flag = if is_effect {
     SCOPE_FLAG_ALIVE | SCOPE_FLAG_EVAL_OWNER_EFFECT
   } else {
     SCOPE_FLAG_ALIVE
   }
-  let id : ScopeId = match self.free_scopes.pop() {
+  let idx = match self.free_scopes.pop() {
     Some(idx) => {
       let slot = self.scopes[idx]
       slot.flags = eo_flag
       slot.parent_idx = -1
       slot.parent_gen = 0
       slot.parent_pos = -1
-      slot.eval_owner_idx = eval_owner.index
-      slot.eval_owner_gen = eval_owner.gen
+      slot.eval_owner_idx = eval_owner_idx
+      slot.eval_owner_gen = eval_owner_gen
       slot.depth = depth
       slot.item_count = 0
       slot.sig0_idx = -1
       slot.sig0_gen = 0
       slot.eff0_idx = -1
       slot.eff0_gen = 0
-      { index: idx, gen: slot.gen, }
+      idx
     }
     None => {
       let gen = self.scope_gen_floor
-      let idx = self.place_new_scope_slot({
+      self.place_new_scope_slot({
         flags: eo_flag,
         gen,
         parent_idx: -1,
         parent_gen: 0,
         parent_pos: -1,
-        eval_owner_idx: eval_owner.index,
-        eval_owner_gen: eval_owner.gen,
+        eval_owner_idx,
+        eval_owner_gen,
         depth,
         item_count: 0,
         sig0_idx: -1,
@@ -1742,12 +1800,54 @@ fn Runtime::alloc_eval_scope(
         owned_signals: None,
         owned_effects: None,
       })
-      { index: idx, gen, }
     }
   }
   self.active_scopes += 1
   self.created_scopes += 1
-  id
+  idx
+}
+
+///|
+fn Runtime::mark_effect_disposing_raw(
+  self : Runtime,
+  eidx : Int32,
+  egen : Int32,
+) -> Unit {
+  if eidx >= 0 && eidx < self.effects.length() {
+    let eff_slot = self.effects[eidx]
+    if eff_slot.is_alive() && eff_slot.gen == egen {
+      eff_slot.flags = eff_slot.flags | EFF_FLAG_DISPOSING
+      if eff_slot.eval_scope_idx >= 0 {
+        self.mark_subtree_disposing_raw(
+          eff_slot.eval_scope_idx,
+          eff_slot.eval_scope_gen,
+        )
+      }
+    }
+  }
+}
+
+///|
+fn Runtime::mark_computed_disposing_raw(
+  self : Runtime,
+  sidx : Int32,
+  sgen : Int32,
+) -> Unit {
+  if sidx >= 0 && sidx < self.signals.length() {
+    let sig_slot = self.signals[sidx]
+    if sig_slot.is_alive() &&
+      sig_slot.gen == sgen &&
+      (sig_slot.flags & SIG_KIND_MASK) == SIG_KIND_COMPUTED_BITS {
+      sig_slot.flags = sig_slot.flags | SIG_FLAG_DISPOSING
+      match sig_slot.comp {
+        Some(c) =>
+          if c.eval_scope_idx >= 0 {
+            self.mark_subtree_disposing_raw(c.eval_scope_idx, c.eval_scope_gen)
+          }
+        None => ()
+      }
+    }
+  }
 }
 
 ///|
@@ -1781,90 +1881,25 @@ fn Runtime::mark_subtree_disposing_raw(
     None => ()
   }
   if slot.eff0_idx >= 0 {
-    let eidx = slot.eff0_idx
-    let egen = slot.eff0_gen
-    if eidx >= 0 && eidx < self.effects.length() {
-      let eff_slot = self.effects[eidx]
-      if eff_slot.is_alive() && eff_slot.gen == egen {
-        eff_slot.flags = eff_slot.flags | EFF_FLAG_DISPOSING
-        match eff_slot.eval_scope {
-          Some(esid) => self.mark_subtree_disposing_raw(esid.index, esid.gen)
-          None => ()
-        }
-      }
-    }
+    self.mark_effect_disposing_raw(slot.eff0_idx, slot.eff0_gen)
   } else if slot.eff0_idx == -2 {
     match slot.owned_effects {
-      Some(oeffs) => {
-        let effects = self.effects
-        let eff_len = effects.length()
+      Some(oeffs) =>
         for i = 0; i < oeffs.length(); i = i + 2 {
-          let eidx = oeffs[i]
-          let egen = oeffs[i + 1]
-          if eidx >= 0 && eidx < eff_len {
-            let eff_slot = effects[eidx]
-            if eff_slot.is_alive() && eff_slot.gen == egen {
-              eff_slot.flags = eff_slot.flags | EFF_FLAG_DISPOSING
-              match eff_slot.eval_scope {
-                Some(esid) =>
-                  self.mark_subtree_disposing_raw(esid.index, esid.gen)
-                None => ()
-              }
-            }
-          }
+          self.mark_effect_disposing_raw(oeffs[i], oeffs[i + 1])
         }
-      }
       None => ()
     }
   }
   if (orig_flags & SCOPE_FLAG_HAS_COMPUTED) != 0 {
     if slot.sig0_idx >= 0 {
-      let sidx = slot.sig0_idx
-      let sgen = slot.sig0_gen
-      if sidx >= 0 && sidx < self.signals.length() {
-        let sig_slot = self.signals[sidx]
-        if sig_slot.is_alive() &&
-          sig_slot.gen == sgen &&
-          (sig_slot.flags & SIG_KIND_MASK) == SIG_KIND_COMPUTED_BITS {
-          sig_slot.flags = sig_slot.flags | SIG_FLAG_DISPOSING
-          match sig_slot.comp {
-            Some(c) =>
-              match c.eval_scope {
-                Some(esid) =>
-                  self.mark_subtree_disposing_raw(esid.index, esid.gen)
-                None => ()
-              }
-            None => ()
-          }
-        }
-      }
+      self.mark_computed_disposing_raw(slot.sig0_idx, slot.sig0_gen)
     } else if slot.sig0_idx == -2 {
       match slot.owned_signals {
-        Some(osigs) => {
-          let signals = self.signals
-          let sig_len = signals.length()
+        Some(osigs) =>
           for i = 0; i < osigs.length(); i = i + 2 {
-            let sidx = osigs[i]
-            let sgen = osigs[i + 1]
-            if sidx >= 0 && sidx < sig_len {
-              let sig_slot = signals[sidx]
-              if sig_slot.is_alive() &&
-                sig_slot.gen == sgen &&
-                (sig_slot.flags & SIG_KIND_MASK) == SIG_KIND_COMPUTED_BITS {
-                sig_slot.flags = sig_slot.flags | SIG_FLAG_DISPOSING
-                match sig_slot.comp {
-                  Some(c) =>
-                    match c.eval_scope {
-                      Some(esid) =>
-                        self.mark_subtree_disposing_raw(esid.index, esid.gen)
-                      None => ()
-                    }
-                  None => ()
-                }
-              }
-            }
+            self.mark_computed_disposing_raw(osigs[i], osigs[i + 1])
           }
-        }
         None => ()
       }
     }
@@ -1889,11 +1924,9 @@ fn Runtime::clear_eval_owner_link(
   if is_eff {
     if eo_idx < self.effects.length() {
       let es = self.effects[eo_idx]
-      if es.is_alive() && es.gen == eo_gen {
-        match es.eval_scope {
-          Some(sid) => if sid.index == scope_idx { es.eval_scope = None }
-          None => ()
-        }
+      if es.is_alive() && es.gen == eo_gen && es.eval_scope_idx == scope_idx {
+        es.eval_scope_idx = -1
+        es.eval_scope_gen = 0
       }
     }
   } else if eo_idx < self.signals.length() {
@@ -1901,9 +1934,9 @@ fn Runtime::clear_eval_owner_link(
     if ss.is_alive() && ss.gen == eo_gen {
       match ss.comp {
         Some(c) =>
-          match c.eval_scope {
-            Some(sid) => if sid.index == scope_idx { c.eval_scope = None }
-            None => ()
+          if c.eval_scope_idx == scope_idx {
+            c.eval_scope_idx = -1
+            c.eval_scope_gen = 0
           }
         None => ()
       }
@@ -1951,13 +1984,13 @@ fn Runtime::detach_scope_from_parent(self : Runtime, slot : ScopeSlot) -> Unit {
 /// Fast-path disposal for a live scope with zero children, cleanups, owned
 /// signals, and owned effects. Runs zero user callbacks and therefore requires
 /// no tracking/scope stack isolation frame.
-fn Runtime::dispose_empty_scope_slot(
+fn Runtime::dispose_empty_scope_slot_raw(
   self : Runtime,
-  id : ScopeId,
+  idx : Int32,
   slot : ScopeSlot,
 ) -> Unit {
   if slot.eval_owner_idx >= 0 {
-    self.clear_eval_owner_link(id.index, slot)
+    self.clear_eval_owner_link(idx, slot)
   }
   slot.flags = 0
   slot.gen += 1
@@ -1971,7 +2004,17 @@ fn Runtime::dispose_empty_scope_slot(
   slot.item_count = 0
   slot.sig0_idx = -1
   slot.eff0_idx = -1
-  self.recycle_scope_slot(id.index, slot)
+  self.recycle_scope_slot(idx, slot)
+}
+
+///|
+fn Runtime::dispose_scope_raw(self : Runtime, idx : Int32, gen : Int32) -> Unit {
+  self.dispose_depth += 1
+  self.dispose_scope_entry_raw(idx, gen)
+  self.dispose_depth -= 1
+  if self.trim_pending_mask != 0 && self.dispose_depth == 0 {
+    self.maybe_trim()
+  }
 }
 
 ///|
@@ -1981,33 +2024,31 @@ fn Runtime::dispose_empty_scope_slot(
 /// disposing subtree before executing any user cleanup callback so mutations
 /// to external signals can never resurrect disposing nodes.
 pub fn Runtime::dispose_scope(self : Runtime, id : ScopeId) -> Unit {
-  self.dispose_depth += 1
-  self.dispose_scope_entry(id)
-  self.dispose_depth -= 1
-  if self.trim_pending && self.dispose_depth == 0 {
-    self.maybe_trim()
-  }
+  self.dispose_scope_raw(id.index, id.gen)
 }
 
 ///|
-fn Runtime::dispose_scope_entry(self : Runtime, id : ScopeId) -> Unit {
-  let idx = id.index
+fn Runtime::dispose_scope_entry_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Unit {
   if idx < 0 || idx >= self.scopes.length() {
     return
   }
   let slot = self.scopes[idx]
-  if !slot.is_alive() || slot.gen != id.gen {
+  if !slot.is_alive() || slot.gen != gen {
     return
   }
   if slot.is_empty() {
-    self.dispose_empty_scope_slot(id, slot)
+    self.dispose_empty_scope_slot_raw(idx, slot)
     return
   }
   if !slot.has_children() &&
     !slot.has_owned_effects() &&
     !slot.has_cleanups() &&
     (slot.flags & SCOPE_FLAG_HAS_COMPUTED) == 0 {
-    self.dispose_scope_isolated_raw(idx, id.gen)
+    self.dispose_scope_isolated_raw(idx, gen)
     return
   }
   let tlen = self.tracking_stack.length()
@@ -2017,14 +2058,60 @@ fn Runtime::dispose_scope_entry(self : Runtime, id : ScopeId) -> Unit {
     self.tracking_stack.push(Untracked)
   }
   if need_scope_iso {
-    self.push_scope_frame(None)
+    self.push_scope_frame_raw(-1, 0)
   }
-  self.dispose_scope_isolated_raw(idx, id.gen)
+  self.dispose_scope_isolated_raw(idx, gen)
   if need_scope_iso {
     self.pop_scope_frame()
   }
   if need_track_iso {
     ignore(self.tracking_stack.pop())
+  }
+}
+
+///|
+fn Runtime::dispose_owned_effect_in_scope_raw(
+  self : Runtime,
+  eidx : Int32,
+  egen : Int32,
+) -> Unit {
+  if eidx >= 0 && eidx < self.effects.length() {
+    let es = self.effects[eidx]
+    if es.is_alive() && es.gen == egen {
+      es.owner_pos = -1
+      self.dispose_effect_entry_raw(eidx, egen)
+    }
+  }
+}
+
+///|
+fn Runtime::dispose_owned_signal_in_scope_raw(
+  self : Runtime,
+  sidx : Int32,
+  sgen : Int32,
+) -> Unit {
+  if sidx >= 0 && sidx < self.signals.length() {
+    let s = self.signals[sidx]
+    if s.is_alive() && s.gen == sgen {
+      s.owner_pos = -1
+      if (s.flags & SIG_KIND_MASK) == SIG_KIND_ATOM_BITS && s.sub_len == 0 {
+        s.flags = 0
+        s.gen += 1
+        s.owner_idx = -1
+        s.sub0_index = -1
+        s.sub0_gen = 0
+        s.sub0_dep_pos = 0
+        s.last_notify_seq = 0
+        s.comp_sub_count = 0
+        if s.sub_buf is Some(_) {
+          s.sub_buf = None
+        }
+        self.active_atoms -= 1
+        self.recycle_signal_slot(sidx, s)
+      } else {
+        self.dispose_signal_entry_raw(sidx, sgen)
+      }
+    }
   }
 }
 
@@ -2042,7 +2129,7 @@ fn Runtime::dispose_scope_isolated_raw(
     return
   }
   if slot.is_empty() {
-    self.dispose_empty_scope_slot({ index: idx, gen, }, slot)
+    self.dispose_empty_scope_slot_raw(idx, slot)
     return
   }
   let orig_flags = slot.flags
@@ -2082,16 +2169,7 @@ fn Runtime::dispose_scope_isolated_raw(
             cslot.parent_gen = 0
             cslot.parent_pos = -1
             if cslot.is_empty() {
-              if cslot.eval_owner_idx >= 0 {
-                self.clear_eval_owner_link(cidx, cslot)
-              }
-              cslot.flags = 0
-              cslot.gen += 1
-              cslot.depth = 0
-              cslot.sig0_idx = -1
-              cslot.eff0_idx = -1
-              self.active_scopes -= 1
-              self.recycle_scope_slot(cidx, cslot)
+              self.dispose_empty_scope_slot_raw(cidx, cslot)
             } else {
               self.dispose_scope_isolated_raw(cidx, cgen)
             }
@@ -2109,13 +2187,7 @@ fn Runtime::dispose_scope_isolated_raw(
     let egen = slot.eff0_gen
     slot.eff0_idx = -1
     slot.eff0_gen = 0
-    if eidx < self.effects.length() {
-      let es = self.effects[eidx]
-      if es.is_alive() && es.gen == egen {
-        es.owner_pos = -1
-        self.dispose_effect_entry_raw(eidx, egen)
-      }
-    }
+    self.dispose_owned_effect_in_scope_raw(eidx, egen)
   } else if slot.eff0_idx == -2 {
     slot.eff0_idx = -1
     slot.eff0_gen = 0
@@ -2126,13 +2198,7 @@ fn Runtime::dispose_scope_isolated_raw(
           let eidx = oeffs[l2]
           let egen = oeffs[l2 + 1]
           oeffs.truncate(l2)
-          if eidx >= 0 && eidx < self.effects.length() {
-            let es = self.effects[eidx]
-            if es.is_alive() && es.gen == egen {
-              es.owner_pos = -1
-              self.dispose_effect_entry_raw(eidx, egen)
-            }
-          }
+          self.dispose_owned_effect_in_scope_raw(eidx, egen)
         }
       None => ()
     }
@@ -2205,42 +2271,22 @@ fn Runtime::dispose_scope_isolated_raw(
     let sgen = slot.sig0_gen
     slot.sig0_idx = -1
     slot.sig0_gen = 0
-    if sidx < self.signals.length() {
-      let s = self.signals[sidx]
-      if s.is_alive() && s.gen == sgen {
-        s.owner_pos = -1
-        if (s.flags & SIG_KIND_MASK) == SIG_KIND_ATOM_BITS && s.sub_len == 0 {
-          s.flags = 0
-          s.gen += 1
-          s.owner_idx = -1
-          s.sub0_index = -1
-          s.sub0_gen = 0
-          s.sub0_dep_pos = 0
-          s.last_notify_seq = 0
-          s.comp_sub_count = 0
-          if s.sub_buf is Some(_) {
-            s.sub_buf = None
-          }
-          self.active_atoms -= 1
-          self.recycle_signal_slot(sidx, s)
-        } else {
-          self.dispose_signal_entry_raw(sidx, sgen)
-        }
-      }
-    }
+    self.dispose_owned_signal_in_scope_raw(sidx, sgen)
   } else if slot.sig0_idx == -2 {
     slot.sig0_idx = -1
     slot.sig0_gen = 0
     match slot.owned_signals {
       Some(osigs) => {
         let signals = self.signals
+        let sig_len = signals.length()
+        let free_signals = self.free_signals
         let mut batch_recycled = false
         while osigs.length() >= 2 {
           let l2 = osigs.length() - 2
           let sidx = osigs[l2]
           let sgen = osigs[l2 + 1]
           osigs.truncate(l2)
-          if sidx >= 0 && sidx < signals.length() {
+          if sidx >= 0 && sidx < sig_len {
             let s = signals[sidx]
             if s.is_alive() && s.gen == sgen {
               s.owner_pos = -1
@@ -2258,7 +2304,7 @@ fn Runtime::dispose_scope_isolated_raw(
                   s.sub_buf = None
                 }
                 self.active_atoms -= 1
-                self.free_signals.push(sidx)
+                free_signals.push(sidx)
                 batch_recycled = true
               } else {
                 self.dispose_signal_entry_raw(sidx, sgen)
@@ -2267,12 +2313,7 @@ fn Runtime::dispose_scope_isolated_raw(
           }
         }
         if batch_recycled {
-          let free_len = self.free_signals.length()
-          let live = self.live_signal_count()
-          if (free_len > 2 * POOL_MIN_SLOTS && free_len > live) ||
-            (live == 0 && !self.released_signals.is_empty()) {
-            self.trim_pending = true
-          }
+          self.check_signal_pool_trim()
         }
       }
       None => ()
@@ -2291,7 +2332,7 @@ fn Runtime::alloc_atom_idx(self : Runtime) -> Int32 {
     -1
   } else {
     let f = self.scope_stack[slen - 1]
-    if f.paused > 0 || (f.scope is None && f.lazy_mode == LAZY_SCOPE_NONE) {
+    if f.paused > 0 || (f.scope_idx < 0 && f.lazy_mode == LAZY_SCOPE_NONE) {
       -1
     } else {
       self.active_owner_scope_idx()
@@ -2309,6 +2350,7 @@ fn Runtime::alloc_atom_idx(self : Runtime) -> Int32 {
       s
     }
     None => {
+      self.signal_retrim_free = 0
       let s : SignalSlot = {
         flags: SIG_FLAG_ALIVE,
         gen: self.signal_gen_floor,
@@ -2347,7 +2389,7 @@ fn Runtime::alloc_atom_idx(self : Runtime) -> Int32 {
 }
 
 ///|
-fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
+fn Runtime::alloc_signal_idx(self : Runtime, kind : Int32) -> Int32 {
   let owner_idx = self.active_owner_scope_idx()
   let kind_flags = SIG_FLAG_ALIVE | ((kind << SIG_KIND_SHIFT) & SIG_KIND_MASK)
   let comp_opt : ComputedData? = if kind == KIND_COMPUTED {
@@ -2357,7 +2399,8 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       dep0_gen: 0,
       dep0_sub_pos: 0,
       dep_buf: None,
-      eval_scope: None,
+      eval_scope_idx: -1,
+      eval_scope_gen: 0,
       eval_fn: None,
       scheduler: None,
       cflags: STATE_CLEAN,
@@ -2403,7 +2446,6 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       s
     }
   }
-  let id : SignalId = { index: idx, gen: slot.gen, }
   if kind == KIND_ATOM {
     self.active_atoms += 1
     self.created_atoms += 1
@@ -2421,7 +2463,7 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
       oslot.flags = oslot.flags | SCOPE_FLAG_HAS_COMPUTED
     }
   }
-  id
+  idx
 }
 
 ///|
@@ -2429,7 +2471,8 @@ fn Runtime::alloc_signal(self : Runtime, kind : Int32) -> SignalId {
 /// `OwnerScope` (unless detached/paused). Counted under `active_custom_signals`
 /// in `RetainedDiagnostics`.
 pub fn Runtime::create_custom_signal(self : Runtime) -> SignalId {
-  self.alloc_signal(KIND_CUSTOM)
+  let idx = self.alloc_signal_idx(KIND_CUSTOM)
+  { index: idx, gen: self.signals[idx].gen, }
 }
 
 ///|
@@ -2724,7 +2767,7 @@ fn Runtime::dispose_signal_raw(
       slot.last_notify_seq = 0
       self.active_atoms -= 1
       self.recycle_signal_slot(idx, slot)
-      if self.trim_pending && self.dispose_depth == 0 {
+      if self.trim_pending_mask != 0 && self.dispose_depth == 0 {
         self.maybe_trim()
       }
       return
@@ -2733,8 +2776,69 @@ fn Runtime::dispose_signal_raw(
   self.dispose_depth += 1
   self.dispose_signal_entry_raw(idx, gen)
   self.dispose_depth -= 1
-  if self.trim_pending && self.dispose_depth == 0 {
+  if self.trim_pending_mask != 0 && self.dispose_depth == 0 {
     self.maybe_trim()
+  }
+}
+
+///|
+fn Runtime::unlink_sub_from_signal_raw(
+  self : Runtime,
+  is_eff : Bool,
+  sub_idx : Int32,
+  sub_gen : Int32,
+  dep_pos : Int32,
+) -> Unit {
+  if is_eff {
+    let mslot = self.effects[sub_idx]
+    if mslot.is_alive() && mslot.gen == sub_gen {
+      if mslot.dep_len == 1 {
+        if dep_pos == 0 {
+          mslot.dep_len = 0
+          mslot.dep0_index = -1
+        }
+      } else {
+        self.unlink_eff_dep_at(mslot, dep_pos)
+      }
+    }
+  } else {
+    let mslot = self.signals[sub_idx]
+    if mslot.is_alive() && mslot.gen == sub_gen {
+      match mslot.comp {
+        Some(c) =>
+          if c.dep_len == 1 {
+            if dep_pos == 0 {
+              c.dep_len = 0
+              c.dep0_index = -1
+            }
+          } else {
+            self.unlink_comp_dep_at(c, dep_pos)
+          }
+        None => ()
+      }
+    }
+  }
+}
+
+///|
+fn Runtime::unlink_dep_from_signal_raw(
+  self : Runtime,
+  sig_idx : Int32,
+  sig_gen : Int32,
+  sub_pos : Int32,
+) -> Unit {
+  let sslot = self.signals[sig_idx]
+  if sslot.is_alive() && sslot.gen == sig_gen {
+    if sslot.sub_len == 1 && sub_pos == 0 {
+      if (sslot.flags & SIG_FLAG_SUB0_EFFECT) == 0 {
+        sslot.comp_sub_count -= 1
+      }
+      sslot.flags = sslot.flags & SIG_FLAG_SUB0_EFFECT.lnot()
+      sslot.sub_len = 0
+      sslot.sub0_index = -1
+    } else {
+      self.unlink_sig_sub_at(sslot, sub_pos)
+    }
   }
 }
 
@@ -2754,12 +2858,12 @@ fn Runtime::dispose_signal_entry_raw(
   let old_kind = slot.kind()
   let sub0_is_eff = (slot.flags & SIG_FLAG_SUB0_EFFECT) != 0
   let old_comp = slot.comp
-  let old_eval_scope : ScopeId? = match old_comp {
-    Some(c) => c.eval_scope
-    None => None
-  }
+  let mut old_eval_idx : Int32 = -1
+  let mut old_eval_gen : Int32 = 0
   let pending_wave_children : Array[Int32]? = match old_comp {
-    Some(c) =>
+    Some(c) => {
+      old_eval_idx = c.eval_scope_idx
+      old_eval_gen = c.eval_scope_gen
       match c.wave_children {
         Some(wc) =>
           if c.in_wave() && !c.wave_done() && wc.length() > 0 {
@@ -2772,6 +2876,7 @@ fn Runtime::dispose_signal_entry_raw(
           }
         None => None
       }
+    }
     None => None
   }
   slot.flags = SIG_KIND_CUSTOM_BITS
@@ -2814,11 +2919,6 @@ fn Runtime::dispose_signal_entry_raw(
                 if pos == 0 {
                   self.signals[k_idx].owner_pos = 0
                 }
-                oslot.item_count -= 1
-                oslot.owned_signals = release_owner_list_i32(
-                  osigs,
-                  oslot.owned_signals,
-                )
               } else {
                 let p2 = pos * 2
                 let l2 = last_pos * 2
@@ -2830,12 +2930,12 @@ fn Runtime::dispose_signal_entry_raw(
                   self.signals[m_idx].owner_pos = pos
                 }
                 osigs.truncate(l2)
-                oslot.item_count -= 1
-                oslot.owned_signals = release_owner_list_i32(
-                  osigs,
-                  oslot.owned_signals,
-                )
               }
+              oslot.item_count -= 1
+              oslot.owned_signals = release_owner_list_i32(
+                osigs,
+                oslot.owned_signals,
+              )
             }
           }
           None => ()
@@ -2852,35 +2952,7 @@ fn Runtime::dispose_signal_entry_raw(
     slot.sub_len = 0
     slot.sub0_index = -1
     self.active_edges -= 1
-    if sub0_is_eff {
-      let mslot = self.effects[sub_idx]
-      if mslot.is_alive() && mslot.gen == sub_gen {
-        if mslot.dep_len == 1 {
-          if dep_pos == 0 {
-            mslot.dep_len = 0
-            mslot.dep0_index = -1
-          }
-        } else {
-          self.unlink_eff_dep_at(mslot, dep_pos)
-        }
-      }
-    } else {
-      let mslot = self.signals[sub_idx]
-      if mslot.is_alive() && mslot.gen == sub_gen {
-        match mslot.comp {
-          Some(c) =>
-            if c.dep_len == 1 {
-              if dep_pos == 0 {
-                c.dep_len = 0
-                c.dep0_index = -1
-              }
-            } else {
-              self.unlink_comp_dep_at(c, dep_pos)
-            }
-          None => ()
-        }
-      }
-    }
+    self.unlink_sub_from_signal_raw(sub0_is_eff, sub_idx, sub_gen, dep_pos)
   } else if slen > 1 {
     match slot.sub_buf {
       Some(subs) => {
@@ -2893,37 +2965,9 @@ fn Runtime::dispose_signal_entry_raw(
           subs.truncate(l3)
           slot.sub_len = l
           self.active_edges -= 1
-          if enc < 0 {
-            let sidx = -1 - enc
-            let mslot = self.effects[sidx]
-            if mslot.is_alive() && mslot.gen == sgen {
-              if mslot.dep_len == 1 {
-                if dep_pos == 0 {
-                  mslot.dep_len = 0
-                  mslot.dep0_index = -1
-                }
-              } else {
-                self.unlink_eff_dep_at(mslot, dep_pos)
-              }
-            }
-          } else {
-            let sidx = enc
-            let mslot = self.signals[sidx]
-            if mslot.is_alive() && mslot.gen == sgen {
-              match mslot.comp {
-                Some(c) =>
-                  if c.dep_len == 1 {
-                    if dep_pos == 0 {
-                      c.dep_len = 0
-                      c.dep0_index = -1
-                    }
-                  } else {
-                    self.unlink_comp_dep_at(c, dep_pos)
-                  }
-                None => ()
-              }
-            }
-          }
+          let is_eff = enc < 0
+          let sidx = if is_eff { -1 - enc } else { enc }
+          self.unlink_sub_from_signal_raw(is_eff, sidx, sgen, dep_pos)
         }
         subs.clear()
         slot.sub_buf = None
@@ -2941,10 +2985,7 @@ fn Runtime::dispose_signal_entry_raw(
         c.dep_len = 0
         c.dep0_index = -1
         self.active_edges -= 1
-        let dslot = self.signals[d_idx]
-        if dslot.is_alive() && dslot.gen == d_gen {
-          self.unlink_sig_sub_at(dslot, sub_pos)
-        }
+        self.unlink_dep_from_signal_raw(d_idx, d_gen, sub_pos)
       } else if c.dep_len > 1 {
         match c.dep_buf {
           Some(deps) => {
@@ -2957,10 +2998,7 @@ fn Runtime::dispose_signal_entry_raw(
               deps.truncate(l3)
               c.dep_len = l
               self.active_edges -= 1
-              let dslot = self.signals[d_idx]
-              if dslot.is_alive() && dslot.gen == d_gen {
-                self.unlink_sig_sub_at(dslot, sub_pos)
-              }
+              self.unlink_dep_from_signal_raw(d_idx, d_gen, sub_pos)
             }
             deps.clear()
             c.dep_buf = None
@@ -2971,9 +3009,8 @@ fn Runtime::dispose_signal_entry_raw(
     None => ()
   }
   slot.comp = None
-  match old_eval_scope {
-    Some(esc) => self.dispose_scope_entry(esc)
-    None => ()
+  if old_eval_idx >= 0 {
+    self.dispose_scope_entry_raw(old_eval_idx, old_eval_gen)
   }
   match pending_wave_children {
     Some(children) => self.release_wave_children_raw(children, false)
@@ -3538,7 +3575,7 @@ fn Runtime::notify_signal_slot(
             self.tracking_stack.push(Untracked)
           }
           if need_scope_iso {
-            self.push_scope_frame(None)
+            self.push_scope_frame_raw(-1, 0)
           }
           self.flushing = true
           match eslot.on_notify {
@@ -3574,7 +3611,7 @@ fn Runtime::notify_signal_slot(
           if need_track_iso {
             ignore(self.tracking_stack.pop())
           }
-          if self.trim_pending {
+          if self.trim_pending_mask != 0 {
             self.maybe_trim()
           }
           return
@@ -3675,7 +3712,7 @@ fn Runtime::notify_signal_slot(
                   self.tracking_stack.push(Untracked)
                 }
                 if need_scope_iso {
-                  self.push_scope_frame(None)
+                  self.push_scope_frame_raw(-1, 0)
                 }
                 self.flushing = true
                 let mut propagated = true
@@ -3751,7 +3788,7 @@ fn Runtime::notify_signal_slot(
                 if need_track_iso {
                   ignore(self.tracking_stack.pop())
                 }
-                if self.trim_pending {
+                if self.trim_pending_mask != 0 {
                   self.maybe_trim()
                 }
                 return
@@ -3817,7 +3854,7 @@ fn Runtime::notify_signal_slot(
           self.tracking_stack.push(Untracked)
         }
         if need_scope_iso {
-          self.push_scope_frame(None)
+          self.push_scope_frame_raw(-1, 0)
         }
         self.flushing = true
         for k = 0; k < elen; k = k + 1 {
@@ -3865,7 +3902,7 @@ fn Runtime::notify_signal_slot(
         if need_track_iso {
           ignore(self.tracking_stack.pop())
         }
-        if self.trim_pending {
+        if self.trim_pending_mask != 0 {
           self.maybe_trim()
         }
         return
@@ -4042,62 +4079,113 @@ fn Runtime::add_eff_edge_raw(
 }
 
 ///|
-/// Runs the initial evaluation for a newly allocated `Computed` signal slot
-/// inside a dedicated child evaluation scope and dependency tracking frame.
-fn[T] Runtime::eval_computed_initial_plain(
+fn Runtime::prepare_computed_read_raw(
   self : Runtime,
-  id : SignalId,
-  getter : () -> T,
-) -> T {
-  let sub_id = SubscriberId::from_computed(id)
-  let slot = self.signals[id.index]
+  idx : Int32,
+  gen : Int32,
+) -> Unit raise CoreError {
+  if idx >= 0 && idx < self.signals.length() {
+    let slot = self.signals[idx]
+    if slot.is_alive() && slot.gen == gen {
+      match slot.comp {
+        Some(c) => {
+          if c.in_eval_stack > 0 {
+            raise CoreError::CyclicDependency({ index: idx, gen, })
+          }
+          if c.state() != STATE_CLEAN && c.scheduler is None {
+            self.ensure_computed_fresh({ index: idx, gen, })
+          }
+        }
+        None => ()
+      }
+      if self.tracking_stack.length() > 0 {
+        self.track_signal_slot(idx, gen, slot)
+      }
+    }
+  }
+}
+
+///|
+fn Runtime::prepare_computed_read_abort_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Unit {
+  self.prepare_computed_read_raw(idx, gen) catch {
+    CoreError::CyclicDependency(_) =>
+      abort("Cyclic dependency detected in Computed")
+  }
+}
+
+///|
+fn Runtime::begin_computed_initial_eval_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> FastTrackState {
+  let slot = self.signals[idx]
   let c = slot.comp.unwrap()
-  let eval_scope = self.alloc_eval_scope(sub_id, slot.owner_idx)
-  c.eval_scope = Some(eval_scope)
+  let es_idx = self.alloc_eval_scope_idx(false, idx, gen, slot.owner_idx)
+  let es_gen = self.scopes[es_idx].gen
+  c.eval_scope_idx = es_idx
+  c.eval_scope_gen = es_gen
   c.cflags = c.cflags | COMP_FLAG_EVALUATING
   c.in_eval_stack += 1
   c.last_eval_seq = self.tx_seq
-  self.eval_stack.push(id.index)
-  self.eval_stack.push(id.gen)
-  self.push_scope_frame(Some(eval_scope))
-  let st = self.push_fast_track_signal(id.index, id.gen, c)
-  let result = getter()
+  self.eval_stack.push(idx)
+  self.eval_stack.push(gen)
+  self.push_scope_frame_raw(es_idx, es_gen)
+  self.push_fast_track_signal(idx, gen, c)
+}
+
+///|
+fn Runtime::end_computed_initial_eval_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+  st : FastTrackState,
+) -> Unit {
   self.pop_and_finish_fast_track(st, true)
   self.pop_scope_frame()
   self.eval_stack.truncate(self.eval_stack.length() - 2)
-  if self.is_signal_alive(id) {
-    c.cflags = c.cflags & COMP_FLAG_EVALUATING.lnot()
-    c.in_eval_stack -= 1
+  if self.is_signal_alive_raw(idx, gen) {
+    match self.signals[idx].comp {
+      Some(c) => {
+        c.cflags = c.cflags & COMP_FLAG_EVALUATING.lnot()
+        c.in_eval_stack -= 1
+      }
+      None => ()
+    }
   }
+}
+
+///|
+/// Runs the initial evaluation for a newly allocated `Computed` signal slot
+/// inside a dedicated child evaluation scope and dependency tracking frame.
+fn[T] Runtime::eval_computed_initial_plain_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+  getter : () -> T,
+) -> T {
+  let st = self.begin_computed_initial_eval_raw(idx, gen)
+  let result = getter()
+  self.end_computed_initial_eval_raw(idx, gen, st)
   result
 }
 
 ///|
-fn[T] Runtime::eval_computed_initial(
+fn[T] Runtime::eval_computed_initial_raw(
   self : Runtime,
-  id : SignalId,
+  idx : Int32,
+  gen : Int32,
   getter : (TrackContext) -> T,
 ) -> T {
-  let sub_id = SubscriberId::from_computed(id)
-  let slot = self.signals[id.index]
-  let c = slot.comp.unwrap()
-  let eval_scope = self.alloc_eval_scope(sub_id, slot.owner_idx)
-  c.eval_scope = Some(eval_scope)
-  c.cflags = c.cflags | COMP_FLAG_EVALUATING
-  c.in_eval_stack += 1
-  c.last_eval_seq = self.tx_seq
-  self.eval_stack.push(id.index)
-  self.eval_stack.push(id.gen)
-  self.push_scope_frame(Some(eval_scope))
-  let st = self.push_fast_track_signal(id.index, id.gen, c)
+  let st = self.begin_computed_initial_eval_raw(idx, gen)
+  let c = self.signals[idx].comp.unwrap()
+  let eval_scope : ScopeId = { index: c.eval_scope_idx, gen: c.eval_scope_gen, }
   let result = getter({ rt: self, eval_scope, })
-  self.pop_and_finish_fast_track(st, true)
-  self.pop_scope_frame()
-  self.eval_stack.truncate(self.eval_stack.length() - 2)
-  if self.is_signal_alive(id) {
-    c.cflags = c.cflags & COMP_FLAG_EVALUATING.lnot()
-    c.in_eval_stack -= 1
-  }
+  self.end_computed_initial_eval_raw(idx, gen, st)
   result
 }
 
@@ -4114,21 +4202,20 @@ fn Runtime::eval_computed_slot(
   }
   c.cflags = c.cflags | COMP_FLAG_EVALUATING
   c.in_eval_stack += 1
-  let mut reused_scope : ScopeId? = None
-  match c.eval_scope {
-    Some(sid) =>
-      if self.is_scope_active(sid) {
-        if self.scopes[sid.index].is_empty() {
-          reused_scope = Some(sid)
-        } else {
-          c.eval_scope = None
-          self.dispose_scope(sid)
-        }
-      } else {
-        c.eval_scope = None
-        self.dispose_scope(sid)
-      }
-    None => ()
+  let mut reused_idx : Int32 = -1
+  let mut reused_gen : Int32 = 0
+  if c.eval_scope_idx >= 0 {
+    let es_idx = c.eval_scope_idx
+    let es_gen = c.eval_scope_gen
+    if self.is_scope_active_raw(es_idx, es_gen) &&
+      self.scopes[es_idx].is_empty() {
+      reused_idx = es_idx
+      reused_gen = es_gen
+    } else {
+      c.eval_scope_idx = -1
+      c.eval_scope_gen = 0
+      self.dispose_scope_raw(es_idx, es_gen)
+    }
   }
   if (slot.flags & (SIG_FLAG_ALIVE | SIG_FLAG_DISPOSING)) != SIG_FLAG_ALIVE ||
     slot.gen != gen {
@@ -4150,21 +4237,17 @@ fn Runtime::eval_computed_slot(
       return false
     }
   }
-  let new_eval_scope = match reused_scope {
-    Some(sid) => sid
-    None => {
-      let sub_id : SubscriberId = {
-        kind: SUBSCRIBER_KIND_COMPUTED,
-        index: idx,
-        gen,
-      }
-      let sid = self.alloc_eval_scope(sub_id, slot.owner_idx)
-      c.eval_scope = Some(sid)
-      sid
-    }
+  let (es_idx, es_gen) = if reused_idx >= 0 {
+    (reused_idx, reused_gen)
+  } else {
+    let sidx = self.alloc_eval_scope_idx(false, idx, gen, slot.owner_idx)
+    let sgen = self.scopes[sidx].gen
+    c.eval_scope_idx = sidx
+    c.eval_scope_gen = sgen
+    (sidx, sgen)
   }
   c.last_eval_seq = self.tx_seq
-  self.push_scope_frame(Some(new_eval_scope))
+  self.push_scope_frame_raw(es_idx, es_gen)
   let st = self.push_fast_track_signal(idx, gen, c)
   let result = eval_fn()
   self.pop_and_finish_fast_track(st, true)
@@ -4576,7 +4659,7 @@ fn Runtime::run_scheduled_computed_raw(
       self.notify_signal_raw(idx, gen)
     }
   })
-  if self.trim_pending {
+  if self.trim_pending_mask != 0 {
     self.maybe_trim()
   }
 }
@@ -4607,10 +4690,13 @@ fn Runtime::run_effect_reruns(
     let nm = f & EFF_NOTIFY_MASK
     if nm == 0 {
       cb()
-    } else if nm == EFFECT_NOTIFY_AUTORUN_LAZY << EFF_NOTIFY_SHIFT {
-      self.run_tracked_autorun_lazy({ index: idx, gen, }, cb)
     } else {
-      self.run_tracked_autorun({ index: idx, gen, }, cb)
+      self.run_tracked_autorun_raw(
+        idx,
+        gen,
+        cb,
+        nm == EFFECT_NOTIFY_AUTORUN_LAZY << EFF_NOTIFY_SHIFT,
+      )
     }
   }
   let f_end = slot.flags
@@ -4642,10 +4728,13 @@ fn Runtime::run_effect_guarded_active(
   let nm = f0 & EFF_NOTIFY_MASK
   if nm == 0 {
     cb()
-  } else if nm == EFFECT_NOTIFY_AUTORUN_LAZY << EFF_NOTIFY_SHIFT {
-    self.run_tracked_autorun_lazy({ index: idx, gen, }, cb)
   } else {
-    self.run_tracked_autorun({ index: idx, gen, }, cb)
+    self.run_tracked_autorun_raw(
+      idx,
+      gen,
+      cb,
+      nm == EFFECT_NOTIFY_AUTORUN_LAZY << EFF_NOTIFY_SHIFT,
+    )
   }
   let f1 = slot.flags
   if (f1 & EFF_FLAG_ALIVE) == 0 || slot.gen != gen {
@@ -4674,34 +4763,20 @@ fn Runtime::run_effect_guarded_slot(
 }
 
 ///|
-/// Executes an effect callback under single-frame re-entry protection so no
-/// `Effect` can concurrently/nestedly enter two active execution frames or
-/// overwrite its single-owner `eval_scope`.
-fn Runtime::run_effect_guarded(
-  self : Runtime,
-  id : EffectId,
-  cb : () -> Unit,
-) -> Unit {
-  let idx = id.index
-  if idx < 0 || idx >= self.effects.length() {
-    return
-  }
-  self.run_effect_guarded_slot(idx, id.gen, self.effects[idx], cb)
-}
-
-///|
 /// Executes a custom-scheduled `Effect` when its `Scheduler` flushes.
 /// Safely skips if disposed or already clean; guards against same-node
 /// re-entry (even from an unguarded external `Scheduler`) by recording
 /// `pending_rerun` and converging sequentially once the outer frame exits.
-fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
+fn Runtime::run_scheduled_effect_raw(
+  self : Runtime,
+  idx : Int32,
+  gen : Int32,
+) -> Unit {
   self.with_isolated_context(fn() {
-    let idx = id.index
     if idx < 0 || idx >= self.effects.length() {
       return
     }
     let slot = self.effects[idx]
-    let gen = id.gen
     if !slot.is_alive() || slot.is_disposing() || slot.gen != gen {
       return
     }
@@ -4737,7 +4812,7 @@ fn Runtime::run_scheduled_effect(self : Runtime, id : EffectId) -> Unit {
       }
     }
   })
-  if self.trim_pending {
+  if self.trim_pending_mask != 0 {
     self.maybe_trim()
   }
 }
@@ -4888,7 +4963,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
     self.tracking_stack.push(Untracked)
   }
   if need_scope_iso {
-    self.push_scope_frame(None)
+    self.push_scope_frame_raw(-1, 0)
   }
   self.flushing = true
   self.flush_isolated_loop()
@@ -4899,7 +4974,7 @@ fn Runtime::flush(self : Runtime) -> Unit {
   if need_track_iso {
     ignore(self.tracking_stack.pop())
   }
-  if self.trim_pending {
+  if self.trim_pending_mask != 0 {
     self.maybe_trim()
   }
 }
@@ -5282,8 +5357,9 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
               if !slot.is_currently_scheduled() {
                 slot.flags = slot.flags | EFF_FLAG_SCHEDULED
                 slot.scheduled_epoch = sched.epoch()
-                let eid : EffectId = { index: eidx, gen: egen, }
-                sched.schedule(fn() { self.run_scheduled_effect(eid) })
+                sched.schedule(fn() {
+                  self.run_scheduled_effect_raw(eidx, egen)
+                })
               }
             None =>
               match slot.on_notify {
@@ -5325,8 +5401,7 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
             if !slot.is_currently_scheduled() {
               slot.flags = slot.flags | EFF_FLAG_SCHEDULED
               slot.scheduled_epoch = sched.epoch()
-              let eid : EffectId = { index: eidx, gen: egen, }
-              sched.schedule(fn() { self.run_scheduled_effect(eid) })
+              sched.schedule(fn() { self.run_scheduled_effect_raw(eidx, egen) })
             }
           None =>
             match slot.on_notify {
@@ -5344,11 +5419,11 @@ fn Runtime::flush_isolated_loop(self : Runtime) -> Unit {
 ///|
 /// Allocates a new `EffectSlot` attached to the currently active owner scope
 /// (unless detached/paused).
-fn Runtime::alloc_effect(
+fn Runtime::alloc_effect_idx(
   self : Runtime,
   scheduler : &Scheduler?,
   on_notify : (() -> Unit)?,
-) -> EffectId {
+) -> Int32 {
   let owner_idx = self.active_owner_scope_idx()
   let owner_depth = if owner_idx >= 0 {
     self.scopes[owner_idx].depth
@@ -5358,7 +5433,7 @@ fn Runtime::alloc_effect(
   self.next_effect_seq += 1
   let seq = self.next_effect_seq
   let eval_seq = self.tx_seq
-  let id : EffectId = match self.free_effects.pop() {
+  let idx = match self.free_effects.pop() {
     Some(idx) => {
       let slot = self.effects[idx]
       slot.flags = EFF_FLAG_ALIVE
@@ -5373,17 +5448,18 @@ fn Runtime::alloc_effect(
         Some(a) => a.clear()
         None => ()
       }
-      slot.eval_scope = None
+      slot.eval_scope_idx = -1
+      slot.eval_scope_gen = 0
       slot.on_notify = on_notify
       slot.scheduler = scheduler
       slot.scheduled_epoch = 0
       slot.creation_seq = seq
       slot.last_eval_seq = eval_seq
-      { index: idx, gen: slot.gen, }
+      idx
     }
     None => {
       let gen = self.effect_gen_floor
-      let idx = self.place_new_effect_slot({
+      self.place_new_effect_slot({
         flags: EFF_FLAG_ALIVE,
         gen,
         owner_idx,
@@ -5394,130 +5470,76 @@ fn Runtime::alloc_effect(
         dep0_gen: 0,
         dep0_sub_pos: 0,
         dep_buf: None,
-        eval_scope: None,
+        eval_scope_idx: -1,
+        eval_scope_gen: 0,
         on_notify,
         scheduler,
         scheduled_epoch: 0,
         creation_seq: seq,
         last_eval_seq: eval_seq,
       })
-      { index: idx, gen, }
     }
   }
   self.active_effects += 1
   self.created_effects += 1
   if owner_idx >= 0 {
-    self.effects[id.index].owner_pos = self.scopes[owner_idx].push_owned_effect_raw(
-      id.index,
-      id.gen,
-    )
+    let slot = self.effects[idx]
+    slot.owner_pos = self.scopes[owner_idx].push_owned_effect_raw(idx, slot.gen)
   }
-  id
+  idx
 }
 
 ///|
-fn Runtime::run_tracked_autorun(
+/// Unified tracked autorun executor for both eager (`autorun`) and lazy
+/// (`attach_probed_autorun_plain`) evaluation scope materialization.
+fn Runtime::run_tracked_autorun_raw(
   self : Runtime,
-  id : EffectId,
+  idx : Int32,
+  gen : Int32,
   body : () -> Unit,
+  lazy_scope : Bool,
 ) -> Unit {
-  let idx = id.index
   if idx < 0 || idx >= self.effects.length() {
     return
   }
   let slot = self.effects[idx]
-  if !slot.is_alive() || slot.is_disposing() || slot.gen != id.gen {
+  if !slot.is_alive() || slot.is_disposing() || slot.gen != gen {
     return
   }
-  let mut reused_scope : ScopeId? = None
-  match slot.eval_scope {
-    Some(sid) =>
-      if self.is_scope_active(sid) {
-        if self.scopes[sid.index].is_empty() {
-          reused_scope = Some(sid)
-        } else {
-          slot.eval_scope = None
-          self.dispose_scope(sid)
-        }
-      } else {
-        slot.eval_scope = None
-        self.dispose_scope(sid)
-      }
-    None => ()
-  }
-  if !slot.is_alive() || slot.is_disposing() || slot.gen != id.gen {
-    return
-  }
-  slot.flags = slot.flags & (EFF_FLAG_DIRTY | EFF_FLAG_PENDING_RERUN).lnot()
-  let new_eval_scope = match reused_scope {
-    Some(sid) => sid
-    None => {
-      let sub_id = SubscriberId::from_effect(id)
-      let sid = self.alloc_eval_scope(sub_id, slot.owner_idx)
-      slot.eval_scope = Some(sid)
-      sid
+  let mut reused_idx : Int32 = -1
+  let mut reused_gen : Int32 = 0
+  if slot.eval_scope_idx >= 0 {
+    let es_idx = slot.eval_scope_idx
+    let es_gen = slot.eval_scope_gen
+    if self.is_scope_active_raw(es_idx, es_gen) &&
+      self.scopes[es_idx].is_empty() {
+      reused_idx = es_idx
+      reused_gen = es_gen
+    } else {
+      slot.eval_scope_idx = -1
+      slot.eval_scope_gen = 0
+      self.dispose_scope_raw(es_idx, es_gen)
     }
   }
-  slot.last_eval_seq = self.tx_seq
-  self.push_scope_frame(Some(new_eval_scope))
-  let st = self.push_fast_track_effect(idx, id.gen, slot)
-  body()
-  let do_commit = slot.is_alive() &&
-    slot.gen == id.gen &&
-    !slot.pending_dispose()
-  self.pop_and_finish_fast_track(st, do_commit)
-  self.pop_scope_frame()
-}
-
-///|
-/// Executes one tracked run of a probed plain `autorun` with lazy `eval_scope`
-/// materialization: reuses an existing empty `eval_scope`, disposes any
-/// non-empty previous `eval_scope`, and avoids allocating a `ScopeSlot` on
-/// reruns unless `body()` actually registers cleanups, queries `current_scope`,
-/// or creates owned children.
-fn Runtime::run_tracked_autorun_lazy(
-  self : Runtime,
-  id : EffectId,
-  body : () -> Unit,
-) -> Unit {
-  let idx = id.index
-  if idx < 0 || idx >= self.effects.length() {
-    return
-  }
-  let slot = self.effects[idx]
-  if !slot.is_alive() || slot.is_disposing() || slot.gen != id.gen {
-    return
-  }
-  let mut reused_scope : ScopeId? = None
-  match slot.eval_scope {
-    Some(sid) =>
-      if self.is_scope_active(sid) {
-        if self.scopes[sid.index].is_empty() {
-          reused_scope = Some(sid)
-        } else {
-          slot.eval_scope = None
-          self.dispose_scope(sid)
-        }
-      } else {
-        slot.eval_scope = None
-        self.dispose_scope(sid)
-      }
-    None => ()
-  }
-  if !slot.is_alive() || slot.is_disposing() || slot.gen != id.gen {
+  if !slot.is_alive() || slot.is_disposing() || slot.gen != gen {
     return
   }
   slot.flags = slot.flags & (EFF_FLAG_DIRTY | EFF_FLAG_PENDING_RERUN).lnot()
   slot.last_eval_seq = self.tx_seq
-  match reused_scope {
-    Some(sid) => self.push_scope_frame(Some(sid))
-    None => self.push_lazy_scope_frame(LAZY_SCOPE_EFFECT, idx, id.gen)
+  if reused_idx >= 0 {
+    self.push_scope_frame_raw(reused_idx, reused_gen)
+  } else if lazy_scope {
+    self.push_lazy_scope_frame(LAZY_SCOPE_EFFECT, idx, gen)
+  } else {
+    let sidx = self.alloc_eval_scope_idx(true, idx, gen, slot.owner_idx)
+    let sgen = self.scopes[sidx].gen
+    slot.eval_scope_idx = sidx
+    slot.eval_scope_gen = sgen
+    self.push_scope_frame_raw(sidx, sgen)
   }
-  let st = self.push_fast_track_effect(idx, id.gen, slot)
+  let st = self.push_fast_track_effect(idx, gen, slot)
   body()
-  let do_commit = slot.is_alive() &&
-    slot.gen == id.gen &&
-    !slot.pending_dispose()
+  let do_commit = slot.is_alive() && slot.gen == gen && !slot.pending_dispose()
   self.pop_and_finish_fast_track(st, do_commit)
   self.pop_scope_frame()
 }
@@ -5526,58 +5548,60 @@ fn Runtime::run_tracked_autorun_lazy(
 /// Executes one tracked run of an auto-tracking effect (`autorun` or `once`),
 /// reusing an empty `eval_scope` when possible and using zero-alloc fast-path
 /// dependency tracking.
-fn Runtime::run_tracked_effect(
+fn Runtime::run_tracked_effect_raw(
   self : Runtime,
-  id : EffectId,
+  idx : Int32,
+  gen : Int32,
   body : (TrackContext) -> Bool,
 ) -> Unit {
-  if !self.is_effect_active(id) {
+  if !self.is_effect_active_raw(idx, gen) {
     return
   }
-  let slot = self.effects[id.index]
-  let mut reused_scope : ScopeId? = None
-  match slot.eval_scope {
-    Some(sid) =>
-      if self.is_scope_active(sid) {
-        if self.scopes[sid.index].is_empty() {
-          reused_scope = Some(sid)
-        } else {
-          slot.eval_scope = None
-          self.dispose_scope(sid)
-        }
-      } else {
-        slot.eval_scope = None
-        self.dispose_scope(sid)
-      }
-    None => ()
+  let slot = self.effects[idx]
+  let mut reused_idx : Int32 = -1
+  let mut reused_gen : Int32 = 0
+  if slot.eval_scope_idx >= 0 {
+    let es_idx = slot.eval_scope_idx
+    let es_gen = slot.eval_scope_gen
+    if self.is_scope_active_raw(es_idx, es_gen) &&
+      self.scopes[es_idx].is_empty() {
+      reused_idx = es_idx
+      reused_gen = es_gen
+    } else {
+      slot.eval_scope_idx = -1
+      slot.eval_scope_gen = 0
+      self.dispose_scope_raw(es_idx, es_gen)
+    }
   }
-  if !self.is_effect_active(id) {
+  if !self.is_effect_active_raw(idx, gen) {
     return
   }
   slot.flags = slot.flags & (EFF_FLAG_DIRTY | EFF_FLAG_PENDING_RERUN).lnot()
-  let new_eval_scope = match reused_scope {
-    Some(sid) => sid
-    None => {
-      let sub_id = SubscriberId::from_effect(id)
-      let sid = self.alloc_eval_scope(sub_id, slot.owner_idx)
-      slot.eval_scope = Some(sid)
-      sid
-    }
+  let (es_idx, es_gen) = if reused_idx >= 0 {
+    (reused_idx, reused_gen)
+  } else {
+    let sidx = self.alloc_eval_scope_idx(true, idx, gen, slot.owner_idx)
+    let sgen = self.scopes[sidx].gen
+    slot.eval_scope_idx = sidx
+    slot.eval_scope_gen = sgen
+    (sidx, sgen)
   }
   slot.last_eval_seq = self.tx_seq
-  self.push_scope_frame(Some(new_eval_scope))
-  let st = self.push_fast_track_effect(id.index, id.gen, slot)
-  let should_dispose = body({ rt: self, eval_scope: new_eval_scope, })
-  if should_dispose && self.is_effect_alive(id) {
-    self.effects[id.index].flags = self.effects[id.index].flags |
-      EFF_FLAG_PENDING_DISPOSE
+  self.push_scope_frame_raw(es_idx, es_gen)
+  let st = self.push_fast_track_effect(idx, gen, slot)
+  let should_dispose = body({
+    rt: self,
+    eval_scope: { index: es_idx, gen: es_gen, },
+  })
+  if should_dispose && self.is_effect_alive_raw(idx, gen) {
+    self.effects[idx].flags = self.effects[idx].flags | EFF_FLAG_PENDING_DISPOSE
   }
-  let do_commit = self.is_effect_alive(id) &&
-    !self.effects[id.index].pending_dispose()
+  let do_commit = self.is_effect_alive_raw(idx, gen) &&
+    !self.effects[idx].pending_dispose()
   self.pop_and_finish_fast_track(st, do_commit)
   self.pop_scope_frame()
-  if self.is_effect_alive(id) && self.effects[id.index].pending_dispose() {
-    self.dispose_effect_raw(id.index, id.gen)
+  if self.is_effect_alive_raw(idx, gen) && self.effects[idx].pending_dispose() {
+    self.dispose_effect_raw(idx, gen)
   }
 }
 
@@ -5591,7 +5615,43 @@ pub fn Runtime::create_manual_effect(
   scheduler? : &Scheduler,
   on_notify : () -> Unit,
 ) -> EffectId {
-  self.alloc_effect(scheduler, Some(on_notify))
+  let idx = self.alloc_effect_idx(scheduler, Some(on_notify))
+  { index: idx, gen: self.effects[idx].gen, }
+}
+
+///|
+fn Runtime::create_manual_effect_for_signal_raw(
+  self : Runtime,
+  scheduler : &Scheduler?,
+  sidx : Int32,
+  sgen : Int32,
+  on_notify : () -> Unit,
+) -> Int32 {
+  let eff_idx = self.alloc_effect_idx(scheduler, Some(on_notify))
+  let eff_slot = self.effects[eff_idx]
+  let eff_gen = eff_slot.gen
+  if sidx >= 0 && sidx < self.signals.length() {
+    let sig_slot = self.signals[sidx]
+    if sig_slot.is_alive() && sig_slot.gen == sgen {
+      let sub_pos = if sig_slot.sub_len == 0 {
+        sig_slot.flags = sig_slot.flags | SIG_FLAG_SUB0_EFFECT
+        sig_slot.sub0_index = eff_idx
+        sig_slot.sub0_gen = eff_gen
+        sig_slot.sub0_dep_pos = 0
+        sig_slot.sub_len = 1
+        0
+      } else {
+        sig_slot.push_sub_raw(SUBSCRIBER_KIND_EFFECT, eff_idx, eff_gen, 0)
+      }
+      eff_slot.dep0_index = sidx
+      eff_slot.dep0_gen = sgen
+      eff_slot.dep0_sub_pos = sub_pos
+      eff_slot.dep_len = 1
+      self.active_edges += 1
+      self.created_edges += 1
+    }
+  }
+  eff_idx
 }
 
 ///|
@@ -5606,36 +5666,13 @@ pub fn Runtime::create_manual_effect_for_signal(
   sig_id : SignalId,
   on_notify : () -> Unit,
 ) -> EffectId {
-  let eff_id = self.alloc_effect(scheduler, Some(on_notify))
-  let sidx = sig_id.index
-  if sidx >= 0 && sidx < self.signals.length() {
-    let sig_slot = self.signals[sidx]
-    if sig_slot.is_alive() && sig_slot.gen == sig_id.gen {
-      let eff_slot = self.effects[eff_id.index]
-      let sub_pos = if sig_slot.sub_len == 0 {
-        sig_slot.flags = sig_slot.flags | SIG_FLAG_SUB0_EFFECT
-        sig_slot.sub0_index = eff_id.index
-        sig_slot.sub0_gen = eff_id.gen
-        sig_slot.sub0_dep_pos = 0
-        sig_slot.sub_len = 1
-        0
-      } else {
-        sig_slot.push_sub_raw(
-          SUBSCRIBER_KIND_EFFECT,
-          eff_id.index,
-          eff_id.gen,
-          0,
-        )
-      }
-      eff_slot.dep0_index = sidx
-      eff_slot.dep0_gen = sig_id.gen
-      eff_slot.dep0_sub_pos = sub_pos
-      eff_slot.dep_len = 1
-      self.active_edges += 1
-      self.created_edges += 1
-    }
-  }
-  eff_id
+  let idx = self.create_manual_effect_for_signal_raw(
+    scheduler,
+    sig_id.index,
+    sig_id.gen,
+    on_notify,
+  )
+  { index: idx, gen: self.effects[idx].gen, }
 }
 
 ///|
@@ -5733,7 +5770,7 @@ fn Runtime::dispose_effect_raw(
   self.dispose_depth += 1
   self.dispose_effect_entry_raw(idx, gen)
   self.dispose_depth -= 1
-  if self.trim_pending && self.dispose_depth == 0 {
+  if self.trim_pending_mask != 0 && self.dispose_depth == 0 {
     self.maybe_trim()
   }
 }
@@ -5751,12 +5788,14 @@ fn Runtime::dispose_effect_entry_raw(
   if !slot.is_alive() || slot.gen != gen {
     return
   }
-  let old_eval_scope = slot.eval_scope
+  let old_eval_idx = slot.eval_scope_idx
+  let old_eval_gen = slot.eval_scope_gen
   let owner_idx = slot.owner_idx
   let pos = slot.owner_pos
   slot.flags = 0
   slot.gen += 1
-  slot.eval_scope = None
+  slot.eval_scope_idx = -1
+  slot.eval_scope_gen = 0
   slot.on_notify = None
   slot.scheduler = None
   slot.scheduled_epoch = 0
@@ -5791,11 +5830,6 @@ fn Runtime::dispose_effect_entry_raw(
                 if pos == 0 {
                   self.effects[k_idx].owner_pos = 0
                 }
-                oslot.item_count -= 1
-                oslot.owned_effects = release_owner_list_i32(
-                  oeffs,
-                  oslot.owned_effects,
-                )
               } else {
                 let p2 = pos * 2
                 let l2 = last_pos * 2
@@ -5807,12 +5841,12 @@ fn Runtime::dispose_effect_entry_raw(
                   self.effects[m_idx].owner_pos = pos
                 }
                 oeffs.truncate(l2)
-                oslot.item_count -= 1
-                oslot.owned_effects = release_owner_list_i32(
-                  oeffs,
-                  oslot.owned_effects,
-                )
               }
+              oslot.item_count -= 1
+              oslot.owned_effects = release_owner_list_i32(
+                oeffs,
+                oslot.owned_effects,
+              )
             }
           }
           None => ()
@@ -5828,16 +5862,7 @@ fn Runtime::dispose_effect_entry_raw(
     slot.dep_len = 0
     slot.dep0_index = -1
     self.active_edges -= 1
-    let sslot = self.signals[sig_idx]
-    if sslot.is_alive() && sslot.gen == sig_gen {
-      if sslot.sub_len == 1 && sub_pos == 0 {
-        sslot.flags = sslot.flags & SIG_FLAG_SUB0_EFFECT.lnot()
-        sslot.sub_len = 0
-        sslot.sub0_index = -1
-      } else {
-        self.unlink_sig_sub_at(sslot, sub_pos)
-      }
-    }
+    self.unlink_dep_from_signal_raw(sig_idx, sig_gen, sub_pos)
   } else if dlen > 1 {
     slot.dep0_index = -1
     match slot.dep_buf {
@@ -5851,10 +5876,7 @@ fn Runtime::dispose_effect_entry_raw(
           deps.truncate(l3)
           slot.dep_len = l
           self.active_edges -= 1
-          let sslot = self.signals[sig_idx]
-          if sslot.is_alive() && sslot.gen == sig_gen {
-            self.unlink_sig_sub_at(sslot, sub_pos)
-          }
+          self.unlink_dep_from_signal_raw(sig_idx, sig_gen, sub_pos)
         }
         deps.clear()
         slot.dep_buf = None
@@ -5864,9 +5886,8 @@ fn Runtime::dispose_effect_entry_raw(
   }
   // Dispose evaluation scope BEFORE recycling slot index so re-entrant
   // allocations inside cleanups can never alias this slot.
-  match old_eval_scope {
-    Some(scope_id) => self.dispose_scope_entry(scope_id)
-    None => ()
+  if old_eval_idx >= 0 {
+    self.dispose_scope_entry_raw(old_eval_idx, old_eval_gen)
   }
   self.recycle_effect_slot(idx, slot)
 }

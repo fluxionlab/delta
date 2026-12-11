@@ -83,6 +83,7 @@ pub using @relational {
 ///|
 pub using @selection {
   type SelectionSource,
+  type Selector,
   create_selection,
   create_single_selection,
   create_multi_selection,
@@ -90,6 +91,9 @@ pub using @selection {
   create_index_key_selection,
   create_single_index_key_selection,
   create_multi_index_key_selection,
+  create_selector,
+  create_value_selector,
+  create_multi_selector,
 }
 
 ///|

@@ -3,19 +3,20 @@
 /// generational `EffectId` slot in `Runtime`.
 pub struct EffectHandle {
   priv rt : Runtime
-  priv id : EffectId
+  priv idx : Int32
+  priv gen : Int32
 }
 
 ///|
 /// Returns the underlying generational `EffectId`.
 pub fn EffectHandle::id(self : EffectHandle) -> EffectId {
-  self.id
+  { index: self.idx, gen: self.gen, }
 }
 
 ///|
 /// Returns `true` if this effect is still alive in its `Runtime`.
 pub fn EffectHandle::is_alive(self : EffectHandle) -> Bool {
-  self.rt.is_effect_alive(self.id)
+  self.rt.is_effect_alive_raw(self.idx, self.gen)
 }
 
 ///|
@@ -23,7 +24,7 @@ pub fn EffectHandle::is_alive(self : EffectHandle) -> Bool {
 /// disposing its internal evaluation scope (if any), clearing closures, and
 /// detaching all dependency edges.
 pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
-  self.rt.dispose_effect_raw(self.id.index, self.id.gen)
+  self.rt.dispose_effect_raw(self.idx, self.gen)
 }
 
 ///|
@@ -36,10 +37,12 @@ pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
 /// disposed before the next re-run or upon disposal. Attached to the currently
 /// active `OwnerScope`, if any.
 pub fn autorun(rt : Runtime, f : () -> Unit) -> EffectHandle {
-  let id = rt.alloc_effect(None, Some(f))
-  rt.effects[id.index].set_notify_kind(EFFECT_NOTIFY_AUTORUN)
-  rt.run_effect_guarded(id, f)
-  { rt, id, }
+  let idx = rt.alloc_effect_idx(None, Some(f))
+  let slot = rt.effects[idx]
+  let gen = slot.gen
+  slot.set_notify_kind(EFFECT_NOTIFY_AUTORUN)
+  rt.run_effect_guarded_slot(idx, gen, slot, f)
+  { rt, idx, gen, }
 }
 
 ///|
@@ -51,15 +54,17 @@ pub fn autorun_with_options(
   scheduler? : &Scheduler,
   f : (TrackContext) -> Unit,
 ) -> EffectHandle {
-  let id = rt.alloc_effect(scheduler, None)
+  let idx = rt.alloc_effect_idx(scheduler, None)
+  let slot = rt.effects[idx]
+  let gen = slot.gen
   let body = fn(ctx : TrackContext) -> Bool {
     f(ctx)
     false
   }
-  let run_cb = fn() { rt.run_tracked_effect(id, body) }
-  rt.effects[id.index].on_notify = Some(run_cb)
-  rt.run_effect_guarded(id, run_cb)
-  { rt, id, }
+  let run_cb = fn() { rt.run_tracked_effect_raw(idx, gen, body) }
+  slot.on_notify = Some(run_cb)
+  rt.run_effect_guarded_slot(idx, gen, slot, run_cb)
+  { rt, idx, gen, }
 }
 
 ///|
@@ -82,11 +87,13 @@ pub fn once_with_options(
   scheduler? : &Scheduler,
   f : (TrackContext) -> Bool,
 ) -> EffectHandle {
-  let id = rt.alloc_effect(scheduler, None)
-  let run_cb = fn() { rt.run_tracked_effect(id, f) }
-  rt.effects[id.index].on_notify = Some(run_cb)
-  rt.run_effect_guarded(id, run_cb)
-  { rt, id, }
+  let idx = rt.alloc_effect_idx(scheduler, None)
+  let slot = rt.effects[idx]
+  let gen = slot.gen
+  let run_cb = fn() { rt.run_tracked_effect_raw(idx, gen, f) }
+  slot.on_notify = Some(run_cb)
+  rt.run_effect_guarded_slot(idx, gen, slot, run_cb)
+  { rt, idx, gen, }
 }
 
 ///|
@@ -108,26 +115,30 @@ pub fn[T] on_change(
       if !physical_equal(rt, atom_rt) {
         abort("Atom belongs to a different Runtime")
       }
-      let sig_id : SignalId = { index: sig_idx, gen: sig_gen, }
-      if !rt.is_signal_alive(sig_id) {
-        return { rt, id: { index: -1, gen: 0, }, }
+      if !rt.is_signal_alive_raw(sig_idx, sig_gen) {
+        return { rt, idx: -1, gen: 0, }
       }
       let prev = Ref(initial)
-      let id = rt.create_manual_effect_for_signal(sig_id, fn() {
-        if !rt.is_signal_alive(sig_id) {
-          return
-        }
-        let next = m.val
-        let old = prev.val
-        if eq(old, next) {
-          return
-        }
-        prev.val = next
-        handler(old, next)
-      })
-      { rt, id, }
+      let eff_idx = rt.create_manual_effect_for_signal_raw(
+        None,
+        sig_idx,
+        sig_gen,
+        fn() {
+          if !rt.is_signal_alive_raw(sig_idx, sig_gen) {
+            return
+          }
+          let next = m.val
+          let old = prev.val
+          if eq(old, next) {
+            return
+          }
+          prev.val = next
+          handler(old, next)
+        },
+      )
+      { rt, idx: eff_idx, gen: rt.effects[eff_idx].gen, }
     }
-    Fixed(_) | Lazy(_) => { rt, id: { index: -1, gen: 0, }, }
+    Fixed(_) | Lazy(_) => { rt, idx: -1, gen: 0, }
   }
 }
 

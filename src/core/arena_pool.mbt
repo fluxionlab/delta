@@ -13,6 +13,12 @@
 ///   dropping each object and its adjacency buffers;
 /// - trailing tombstones are then truncated off the Arena.
 ///
+/// To avoid repeated O(|free|) trims while `live` is falling during sequential
+/// disposal (e.g. `items.each(x => x.dispose())` outside a `batch`), each pool
+/// records a monotonic `*_retrim_free` hysteresis floor after trimming (`4 *
+/// keep`, minimum `4 * POOL_MIN_SLOTS`), resetting it to `0` once allocations
+/// exhaust the recycled pool.
+///
 /// Trimming only runs at quiescent points (see `Runtime::is_quiescent`), never
 /// inside a flush, batch, disposal, or tracking frame.
 ///
@@ -22,6 +28,15 @@
 /// stale `{ index, gen }` handle therefore keeps failing the generation check
 /// after its index is released, truncated, or allocated again.
 const POOL_MIN_SLOTS : Int32 = 64
+
+///|
+const TRIM_FLAG_SCOPES : Int32 = 1
+
+///|
+const TRIM_FLAG_SIGNALS : Int32 = 2
+
+///|
+const TRIM_FLAG_EFFECTS : Int32 = 4
 
 ///|
 /// Spilled adjacency buffers of a live slot whose edges collapse back to the
@@ -139,7 +154,8 @@ fn new_effect_tombstone() -> EffectSlot {
     dep0_gen: 0,
     dep0_sub_pos: 0,
     dep_buf: None,
-    eval_scope: None,
+    eval_scope_idx: -1,
+    eval_scope_gen: 0,
     on_notify: None,
     scheduler: None,
     scheduled_epoch: 0,
@@ -189,29 +205,20 @@ fn pool_limit(live : Int32) -> Int32 {
 
 ///|
 /// Returns `true` once `free_len` recycled slots exceed twice the pool limit
-/// for `live` live slots (`2 * max(POOL_MIN_SLOTS, live / 4)`).
-fn pool_over_limit(free_len : Int32, live : Int32) -> Bool {
-  free_len > 2 * POOL_MIN_SLOTS && free_len > live
+/// for `live` live slots (`2 * max(POOL_MIN_SLOTS, live / 4)`) and also meet
+/// the monotonic `retrim_free` hysteresis floor from the previous trim.
+fn pool_over_limit(free_len : Int32, live : Int32, retrim_free : Int32) -> Bool {
+  free_len > 2 * POOL_MIN_SLOTS && free_len > live && free_len >= retrim_free
 }
 
 ///|
-priv trait HasGen {
-  fn slot_gen(Self) -> Int32
-}
-
-///|
-impl HasGen for ScopeSlot with fn slot_gen(self) {
-  self.gen
-}
-
-///|
-impl HasGen for SignalSlot with fn slot_gen(self) {
-  self.gen
-}
-
-///|
-impl HasGen for EffectSlot with fn slot_gen(self) {
-  self.gen
+fn next_retrim_floor(keep : Int32) -> Int32 {
+  let f = keep << 2
+  if f > 256 {
+    f
+  } else {
+    256
+  }
 }
 
 ///|
@@ -236,12 +243,22 @@ fn Runtime::recycle_scope_slot(
   slot.owned_effects = keep_small_list_i32(slot.owned_effects)
   self.free_scopes.push(idx)
   let free_len = self.free_scopes.length()
-  if pool_over_limit(free_len, self.active_scopes) ||
+  if pool_over_limit(free_len, self.active_scopes, self.scope_retrim_free) ||
     (
       !self.released_scopes.is_empty() &&
       (self.active_scopes == 0 || idx == self.scopes.length() - 1)
     ) {
-    self.trim_pending = true
+    self.trim_pending_mask = self.trim_pending_mask | TRIM_FLAG_SCOPES
+  }
+}
+
+///|
+fn Runtime::check_signal_pool_trim(self : Runtime) -> Unit {
+  let free_len = self.free_signals.length()
+  let live = self.live_signal_count()
+  if pool_over_limit(free_len, live, self.signal_retrim_free) ||
+    (live == 0 && !self.released_signals.is_empty()) {
+    self.trim_pending_mask = self.trim_pending_mask | TRIM_FLAG_SIGNALS
   }
 }
 
@@ -262,12 +279,12 @@ fn Runtime::recycle_signal_slot(
   self.free_signals.push(idx)
   let free_len = self.free_signals.length()
   let live = self.live_signal_count()
-  if pool_over_limit(free_len, live) ||
+  if pool_over_limit(free_len, live, self.signal_retrim_free) ||
     (
       !self.released_signals.is_empty() &&
       (live == 0 || idx == self.signals.length() - 1)
     ) {
-    self.trim_pending = true
+    self.trim_pending_mask = self.trim_pending_mask | TRIM_FLAG_SIGNALS
   }
 }
 
@@ -284,12 +301,12 @@ fn Runtime::recycle_effect_slot(
   }
   self.free_effects.push(idx)
   let free_len = self.free_effects.length()
-  if pool_over_limit(free_len, self.active_effects) ||
+  if pool_over_limit(free_len, self.active_effects, self.effect_retrim_free) ||
     (
       !self.released_effects.is_empty() &&
       (self.active_effects == 0 || idx == self.effects.length() - 1)
     ) {
-    self.trim_pending = true
+    self.trim_pending_mask = self.trim_pending_mask | TRIM_FLAG_EFFECTS
   }
 }
 
@@ -307,26 +324,28 @@ fn Runtime::is_quiescent(self : Runtime) -> Bool {
 }
 
 ///|
+fn shrink_queue_i32(arr : Array[Int32]) -> Unit {
+  if arr.is_empty() && arr.capacity() > 256 {
+    arr.shrink_to_fit()
+  }
+}
+
+///|
 /// Shrinks empty Runtime scratch queues and caps frame/tracking pools so a past
 /// large propagation wave does not pin oversized buffers forever.
 fn Runtime::trim_scratch_buffers(self : Runtime) -> Unit {
-  let shrink_q = fn(arr : Array[Int32]) -> Unit {
-    if arr.is_empty() && arr.capacity() > 256 {
-      arr.shrink_to_fit()
-    }
-  }
-  shrink_q(self.pending_dirty_roots)
-  shrink_q(self.wave_roots)
-  shrink_q(self.active_ready_queue)
-  shrink_q(self.active_scheduled_queue)
-  shrink_q(self.active_wave_effects)
-  shrink_q(self.active_wave_effect_gens)
-  shrink_q(self.wave_computeds)
-  shrink_q(self.mark_queue)
-  shrink_q(self.dirty_effects_buf)
-  shrink_q(self.dirty_effect_gens_buf)
-  shrink_q(self.chain_idx_buf)
-  shrink_q(self.chain_gen_buf)
+  shrink_queue_i32(self.pending_dirty_roots)
+  shrink_queue_i32(self.wave_roots)
+  shrink_queue_i32(self.active_ready_queue)
+  shrink_queue_i32(self.active_scheduled_queue)
+  shrink_queue_i32(self.active_wave_effects)
+  shrink_queue_i32(self.active_wave_effect_gens)
+  shrink_queue_i32(self.wave_computeds)
+  shrink_queue_i32(self.mark_queue)
+  shrink_queue_i32(self.dirty_effects_buf)
+  shrink_queue_i32(self.dirty_effect_gens_buf)
+  shrink_queue_i32(self.chain_idx_buf)
+  shrink_queue_i32(self.chain_gen_buf)
   if self.eval_stack.is_empty() && self.eval_stack.capacity() > 64 {
     self.eval_stack.shrink_to_fit()
   }
@@ -351,18 +370,28 @@ fn Runtime::trim_scratch_buffers(self : Runtime) -> Unit {
 }
 
 ///|
-/// Trims every over-limit free list if a trim is pending and the runtime is
-/// quiescent. Otherwise the request stays pending for the next quiescent
-/// point (end of an outermost dispose, batch, flush or scheduled run).
+/// Trims every pending over-limit free list if the runtime is quiescent.
+/// Otherwise the pending bitmask stays set for the next quiescent point (end
+/// of an outermost dispose, batch, flush or scheduled run).
 fn Runtime::maybe_trim(self : Runtime) -> Unit {
-  if !self.trim_pending || !self.is_quiescent() {
+  let mask = self.trim_pending_mask
+  if mask == 0 || !self.is_quiescent() {
     return
   }
-  self.trim_pending = false
-  self.trim_scope_pool()
-  self.trim_signal_pool()
-  self.trim_effect_pool()
-  self.trim_scratch_buffers()
+  self.trim_pending_mask = 0
+  let mut trimmed = false
+  if (mask & TRIM_FLAG_SCOPES) != 0 && self.trim_pool_kind(POOL_KIND_SCOPE) {
+    trimmed = true
+  }
+  if (mask & TRIM_FLAG_SIGNALS) != 0 && self.trim_pool_kind(POOL_KIND_SIGNAL) {
+    trimmed = true
+  }
+  if (mask & TRIM_FLAG_EFFECTS) != 0 && self.trim_pool_kind(POOL_KIND_EFFECT) {
+    trimmed = true
+  }
+  if trimmed {
+    self.trim_scratch_buffers()
+  }
 }
 
 ///|
@@ -371,6 +400,40 @@ fn[T] shrink_sparse(arr : Array[T]) -> Unit {
   if arr.capacity() > 64 && arr.length() * 4 <= arr.capacity() {
     arr.shrink_to_fit()
   }
+}
+
+///|
+fn shrink_sparse_i32(arr : Array[Int32]) -> Unit {
+  if arr.capacity() > 64 && arr.length() * 4 <= arr.capacity() {
+    arr.shrink_to_fit()
+  }
+}
+
+///|
+fn compact_released_below(released : Array[Int32], limit : Int32) -> Unit {
+  if released.is_empty() {
+    return
+  }
+  let mut w = 0
+  for i = 0; i < released.length(); i = i + 1 {
+    let r = released[i]
+    if r < limit {
+      released[w] = r
+      w += 1
+    }
+  }
+  if w < released.length() {
+    released.truncate(w)
+  }
+}
+
+///|
+fn reset_free_desc(free : Array[Int32], keep : Int32) -> Unit {
+  free.clear()
+  for idx = keep - 1; idx >= 0; idx = idx - 1 {
+    free.push(idx)
+  }
+  shrink_sparse_i32(free)
 }
 
 ///|
@@ -398,167 +461,58 @@ fn partition_keep_lowest(arr : Array[Int32], k : Int32) -> Unit {
       return
     }
     let mid = lo + ((hi - lo) >> 1)
-    if arr[lo] > arr[mid] {
-      let t = arr[lo]
-      arr[lo] = arr[mid]
-      arr[mid] = t
+    let a = arr[lo]
+    let b = arr[mid]
+    let c = arr[hi]
+    let pivot = if a <= b {
+      if b <= c {
+        b
+      } else if a <= c {
+        c
+      } else {
+        a
+      }
+    } else if a <= c {
+      a
+    } else if b <= c {
+      c
+    } else {
+      b
     }
-    if arr[lo] > arr[hi] {
-      let t = arr[lo]
-      arr[lo] = arr[hi]
-      arr[hi] = t
-    }
-    if arr[mid] > arr[hi] {
-      let t = arr[mid]
-      arr[mid] = arr[hi]
-      arr[hi] = t
-    }
-    let pivot = arr[mid]
-    arr[mid] = arr[hi - 1]
-    arr[hi - 1] = pivot
     let mut i = lo
-    let mut j = hi - 1
-    while true {
-      i += 1
+    let mut j = hi
+    while i <= j {
       while arr[i] < pivot {
         i += 1
       }
-      j -= 1
       while arr[j] > pivot {
         j -= 1
       }
-      if i >= j {
-        break
+      if i <= j {
+        let t = arr[i]
+        arr[i] = arr[j]
+        arr[j] = t
+        i += 1
+        j -= 1
       }
-      let t = arr[i]
-      arr[i] = arr[j]
-      arr[j] = t
     }
-    arr[hi - 1] = arr[i]
-    arr[i] = pivot
-    if i == k {
-      return
-    } else if i < k {
-      lo = i + 1
+    if k <= j {
+      hi = j
+    } else if k >= i {
+      lo = i
     } else {
-      hi = i - 1
+      return
     }
   }
 }
 
 ///|
-/// Cuts the pooled free list `free` of `arena` back to its `keep` lowest
-/// indices in $O(|free|)$ time with zero bitmap allocations, independent of
-/// `arena.length()`.
-///
-/// - When `live == 0 && released.is_empty() && free.length() == arena.length()`:
-///   directly folds generations above `keep`, tombstones and truncates `[keep ..< n)`,
-///   and rebuilds `free` as `[keep - 1 .. 0]`.
-/// - General path: partitions `free` in place to keep the `keep` lowest indices,
-///   tombstones the remaining highest free indices, truncates trailing tombstones
-///   off `arena`, updates `released` in place, and shrinks sparse buffers.
-fn[S : HasGen] trim_slot_pool(
-  arena : Array[S],
-  free : Array[Int32],
-  released : Array[Int32],
-  keep : Int32,
-  live : Int32,
-  tomb : S,
-  gen_floor : Int32,
-) -> Int32 {
-  let n = arena.length()
+/// Non-generic partition step shared by all three slot pools: ensures
+/// `free[0 ..< keep]` holds the `keep` lowest indices and `free[keep ..< n]`
+/// holds the surplus highest indices, with O(|free|) fast paths for monotonic
+/// ascending or descending free lists.
+fn prepare_free_partition(free : Array[Int32], keep : Int32) -> Unit {
   let free_len = free.length()
-  let mut floor = gen_floor
-  if live == 0 && !released.is_empty() {
-    for i = 0; i < free_len; i = i + 1 {
-      let idx = free[i]
-      let gen = arena[idx].slot_gen()
-      if gen > floor {
-        floor = gen
-      }
-      arena[idx] = tomb
-    }
-    arena.clear()
-    arena.shrink_to_fit()
-    free.clear()
-    shrink_sparse(free)
-    released.clear()
-    shrink_sparse(released)
-    return floor
-  }
-  if free_len <= keep {
-    if !released.is_empty() && free_len > 0 {
-      let mut len = n
-      while len > 0 {
-        if physical_equal(arena[len - 1], tomb) {
-          len -= 1
-        } else if len > keep {
-          let target = len - 1
-          let mut found = -1
-          let mut i = free.length() - 1
-          while i >= 0 {
-            if free[i] == target {
-              found = i
-              break
-            }
-            i -= 1
-          }
-          if found < 0 {
-            break
-          }
-          let gen = arena[target].slot_gen()
-          if gen > floor {
-            floor = gen
-          }
-          arena[target] = tomb
-          let last_f = free.length() - 1
-          if found != last_f {
-            free[found] = free[last_f]
-          }
-          ignore(free.pop())
-          len -= 1
-        } else {
-          break
-        }
-      }
-      if len < n {
-        arena.truncate(len)
-        let mut w = 0
-        for i = 0; i < released.length(); i = i + 1 {
-          let r = released[i]
-          if r < len {
-            released[w] = r
-            w += 1
-          }
-        }
-        if w < released.length() {
-          released.truncate(w)
-        }
-        shrink_sparse(arena)
-        shrink_sparse(free)
-        shrink_sparse(released)
-        return floor
-      }
-    }
-    return gen_floor
-  }
-  if live == 0 && released.is_empty() && free_len == n {
-    for idx = keep; idx < n; idx = idx + 1 {
-      let gen = arena[idx].slot_gen()
-      if gen > floor {
-        floor = gen
-      }
-      arena[idx] = tomb
-    }
-    arena.truncate(keep)
-    shrink_sparse(arena)
-    free.clear()
-    for idx = keep - 1; idx >= 0; idx = idx - 1 {
-      free.push(idx)
-    }
-    shrink_sparse(free)
-    return floor
-  }
   let mut mono_asc = true
   let mut mono_desc = true
   let mut prev = free[0]
@@ -566,202 +520,342 @@ fn[S : HasGen] trim_slot_pool(
     let cur = free[i]
     if cur <= prev {
       mono_asc = false
-      if !mono_desc {
-        break
-      }
     }
     if cur >= prev {
       mono_desc = false
-      if !mono_asc {
-        break
-      }
+    }
+    if !mono_asc && !mono_desc {
+      break
     }
     prev = cur
   }
-  if mono_desc {
-    let drop_n = free_len - keep
-    for i = 0; i < drop_n; i = i + 1 {
-      let idx = free[i]
-      let gen = arena[idx].slot_gen()
-      if gen > floor {
-        floor = gen
-      }
-      arena[idx] = tomb
-    }
-    let mut len = n
-    while len > 0 && physical_equal(arena[len - 1], tomb) {
-      len -= 1
-    }
-    if len < n {
-      arena.truncate(len)
-      if !released.is_empty() {
-        let mut w = 0
-        for i = 0; i < released.length(); i = i + 1 {
-          let r = released[i]
-          if r < len {
-            released[w] = r
-            w += 1
-          }
-        }
-        if w < released.length() {
-          released.truncate(w)
-        }
-      }
-    }
-    for i = 0; i < drop_n; i = i + 1 {
-      let idx = free[i]
-      if idx < len {
-        released.push(idx)
-      }
-    }
-    for i = 0; i < keep; i = i + 1 {
-      free[i] = free[drop_n + i]
-    }
-    free.truncate(keep)
-    shrink_sparse(arena)
-    shrink_sparse(free)
-    shrink_sparse(released)
-    return floor
-  }
   if mono_asc {
-    let first_drop = free[keep]
-    if free[free_len - 1] == n - 1 && n - 1 - first_drop == free_len - keep - 1 {
-      for idx = first_drop; idx < n; idx = idx + 1 {
-        let gen = arena[idx].slot_gen()
-        if gen > floor {
-          floor = gen
-        }
-        arena[idx] = tomb
-      }
-      arena.truncate(first_drop)
-      if !released.is_empty() {
-        let mut w = 0
-        for i = 0; i < released.length(); i = i + 1 {
-          let r = released[i]
-          if r < first_drop {
-            released[w] = r
-            w += 1
-          }
-        }
-        if w < released.length() {
-          released.truncate(w)
-        }
-      }
-      free.truncate(keep)
-      shrink_sparse(arena)
-      shrink_sparse(free)
-      shrink_sparse(released)
-      return floor
-    }
-  } else {
-    partition_keep_lowest(free, keep)
+    return
   }
+  if mono_desc {
+    let mut l = 0
+    let mut r = free_len - 1
+    while l < r {
+      let t = free[l]
+      free[l] = free[r]
+      free[r] = t
+      l += 1
+      r -= 1
+    }
+    return
+  }
+  partition_keep_lowest(free, keep)
+}
+
+///|
+/// Non-generic post-truncation bookkeeping shared by all three slot pools:
+/// compacts `released` below `new_len`, appends any remaining tombstoned
+/// indices `< new_len` from `free[keep ..< free_len]`, truncates `free` to
+/// `keep`, and shrinks sparse bookkeeping buffers.
+fn finish_free_and_released(
+  free : Array[Int32],
+  released : Array[Int32],
+  keep : Int32,
+  new_len : Int32,
+  truncated : Bool,
+) -> Unit {
+  if truncated {
+    compact_released_below(released, new_len)
+  }
+  let free_len = free.length()
   for i = keep; i < free_len; i = i + 1 {
     let idx = free[i]
-    let gen = arena[idx].slot_gen()
-    if gen > floor {
-      floor = gen
-    }
-    arena[idx] = tomb
-  }
-  let mut len = n
-  while len > 0 && physical_equal(arena[len - 1], tomb) {
-    len -= 1
-  }
-  if len < n {
-    arena.truncate(len)
-    if !released.is_empty() {
-      let mut w = 0
-      for i = 0; i < released.length(); i = i + 1 {
-        let r = released[i]
-        if r < len {
-          released[w] = r
-          w += 1
-        }
-      }
-      if w < released.length() {
-        released.truncate(w)
-      }
-    }
-  }
-  for i = keep; i < free_len; i = i + 1 {
-    let idx = free[i]
-    if idx < len {
+    if idx < new_len {
       released.push(idx)
     }
   }
   free.truncate(keep)
-  shrink_sparse(arena)
-  shrink_sparse(free)
-  shrink_sparse(released)
-  floor
+  shrink_sparse_i32(free)
+  shrink_sparse_i32(released)
 }
 
 ///|
-fn Runtime::trim_scope_pool(self : Runtime) -> Unit {
-  let live = self.active_scopes
-  if pool_over_limit(self.free_scopes.length(), live) ||
+/// Searches `free` from the back for `target` and swap-removes it if found,
+/// returning `true`.
+fn pop_free_index(free : Array[Int32], target : Int32) -> Bool {
+  let mut i = free.length() - 1
+  while i >= 0 {
+    if free[i] == target {
+      let last_f = free.length() - 1
+      if i != last_f {
+        free[i] = free[last_f]
+      }
+      ignore(free.pop())
+      return true
+    }
+    i -= 1
+  }
+  false
+}
+
+///|
+const POOL_KIND_SCOPE : Int32 = 0
+
+///|
+const POOL_KIND_SIGNAL : Int32 = 1
+
+///|
+const POOL_KIND_EFFECT : Int32 = 2
+
+///|
+fn Runtime::tombstone_slot_at(
+  self : Runtime,
+  kind : Int32,
+  idx : Int32,
+) -> Int32 {
+  if kind == POOL_KIND_SCOPE {
+    let g = self.scopes[idx].gen
+    self.scopes[idx] = self.scope_tombstone
+    g
+  } else if kind == POOL_KIND_SIGNAL {
+    let g = self.signals[idx].gen
+    self.signals[idx] = self.signal_tombstone
+    g
+  } else {
+    let g = self.effects[idx].gen
+    self.effects[idx] = self.effect_tombstone
+    g
+  }
+}
+
+///|
+fn Runtime::is_slot_tombstone(
+  self : Runtime,
+  kind : Int32,
+  idx : Int32,
+) -> Bool {
+  if kind == POOL_KIND_SCOPE {
+    physical_equal(self.scopes[idx], self.scope_tombstone)
+  } else if kind == POOL_KIND_SIGNAL {
+    physical_equal(self.signals[idx], self.signal_tombstone)
+  } else {
+    physical_equal(self.effects[idx], self.effect_tombstone)
+  }
+}
+
+///|
+fn Runtime::truncate_and_shrink_arena(
+  self : Runtime,
+  kind : Int32,
+  len : Int32,
+  clear_all : Bool,
+) -> Unit {
+  if kind == POOL_KIND_SCOPE {
+    if clear_all {
+      self.scopes.clear()
+      self.scopes.shrink_to_fit()
+    } else {
+      if len < self.scopes.length() {
+        self.scopes.truncate(len)
+      }
+      shrink_sparse(self.scopes)
+    }
+  } else if kind == POOL_KIND_SIGNAL {
+    if clear_all {
+      self.signals.clear()
+      self.signals.shrink_to_fit()
+    } else {
+      if len < self.signals.length() {
+        self.signals.truncate(len)
+      }
+      shrink_sparse(self.signals)
+    }
+  } else if clear_all {
+    self.effects.clear()
+    self.effects.shrink_to_fit()
+  } else {
+    if len < self.effects.length() {
+      self.effects.truncate(len)
+    }
+    shrink_sparse(self.effects)
+  }
+}
+
+///|
+/// Non-generic pool trimmer shared by `scopes`, `signals`, and `effects`:
+/// cuts `free` back to its `keep` lowest indices in $O(|free|)$ time,
+/// tombstones surplus slots while folding their generations into `gen_floor`,
+/// and truncates trailing tombstones off the Arena.
+fn Runtime::trim_pool_kind(self : Runtime, kind : Int32) -> Bool {
+  let (arena_len, free, released, live, retrim_free, gen_floor) = if kind ==
+    POOL_KIND_SCOPE {
     (
-      !self.released_scopes.is_empty() &&
-      (live == 0 || self.free_scopes.length() > 0)
-    ) {
-    self.scope_gen_floor = trim_slot_pool(
-      self.scopes,
+      self.scopes.length(),
       self.free_scopes,
       self.released_scopes,
-      pool_limit(live),
-      live,
-      self.scope_tombstone,
+      self.active_scopes,
+      self.scope_retrim_free,
       self.scope_gen_floor,
     )
-  }
-}
-
-///|
-fn Runtime::trim_signal_pool(self : Runtime) -> Unit {
-  let live = self.live_signal_count()
-  if pool_over_limit(self.free_signals.length(), live) ||
+  } else if kind == POOL_KIND_SIGNAL {
     (
-      !self.released_signals.is_empty() &&
-      (live == 0 || self.free_signals.length() > 0)
-    ) {
-    self.signal_gen_floor = trim_slot_pool(
-      self.signals,
+      self.signals.length(),
       self.free_signals,
       self.released_signals,
-      pool_limit(live),
-      live,
-      self.signal_tombstone,
+      self.live_signal_count(),
+      self.signal_retrim_free,
       self.signal_gen_floor,
     )
-  }
-}
-
-///|
-fn Runtime::trim_effect_pool(self : Runtime) -> Unit {
-  let live = self.active_effects
-  if pool_over_limit(self.free_effects.length(), live) ||
+  } else {
     (
-      !self.released_effects.is_empty() &&
-      (live == 0 || self.free_effects.length() > 0)
-    ) {
-    self.effect_gen_floor = trim_slot_pool(
-      self.effects,
+      self.effects.length(),
       self.free_effects,
       self.released_effects,
-      pool_limit(live),
-      live,
-      self.effect_tombstone,
+      self.active_effects,
+      self.effect_retrim_free,
       self.effect_gen_floor,
     )
   }
+  let free_len = free.length()
+  let over = pool_over_limit(free_len, live, retrim_free)
+  let tail_collapse = !released.is_empty() && (live == 0 || free_len > 0)
+  if !over && !tail_collapse {
+    return false
+  }
+  let keep = pool_limit(live)
+  let mut floor = gen_floor
+  let mut did_trim = false
+  if live == 0 && !released.is_empty() {
+    for i = 0; i < free_len; i = i + 1 {
+      let g = self.tombstone_slot_at(kind, free[i])
+      if g > floor {
+        floor = g
+      }
+    }
+    self.truncate_and_shrink_arena(kind, 0, true)
+    free.clear()
+    shrink_sparse_i32(free)
+    released.clear()
+    shrink_sparse_i32(released)
+    did_trim = true
+  } else if free_len <= keep {
+    if !released.is_empty() && free_len > 0 {
+      let mut len = arena_len
+      while len > 0 {
+        if self.is_slot_tombstone(kind, len - 1) {
+          len -= 1
+        } else if len > keep && pop_free_index(free, len - 1) {
+          let g = self.tombstone_slot_at(kind, len - 1)
+          if g > floor {
+            floor = g
+          }
+          len -= 1
+        } else {
+          break
+        }
+      }
+      if len < arena_len {
+        self.truncate_and_shrink_arena(kind, len, false)
+        compact_released_below(released, len)
+        shrink_sparse_i32(free)
+        shrink_sparse_i32(released)
+        did_trim = true
+      }
+    }
+  } else if live == 0 && released.is_empty() && free_len == arena_len {
+    for idx = keep; idx < arena_len; idx = idx + 1 {
+      let g = self.tombstone_slot_at(kind, idx)
+      if g > floor {
+        floor = g
+      }
+    }
+    self.truncate_and_shrink_arena(kind, keep, false)
+    reset_free_desc(free, keep)
+    did_trim = true
+  } else {
+    prepare_free_partition(free, keep)
+    if kind == POOL_KIND_SCOPE {
+      let arena = self.scopes
+      let tomb = self.scope_tombstone
+      for i = keep; i < free_len; i = i + 1 {
+        let idx = free[i]
+        let g = arena[idx].gen
+        if g > floor {
+          floor = g
+        }
+        arena[idx] = tomb
+      }
+    } else if kind == POOL_KIND_SIGNAL {
+      let arena = self.signals
+      let tomb = self.signal_tombstone
+      for i = keep; i < free_len; i = i + 1 {
+        let idx = free[i]
+        let g = arena[idx].gen
+        if g > floor {
+          floor = g
+        }
+        arena[idx] = tomb
+      }
+    } else {
+      let arena = self.effects
+      let tomb = self.effect_tombstone
+      for i = keep; i < free_len; i = i + 1 {
+        let idx = free[i]
+        let g = arena[idx].gen
+        if g > floor {
+          floor = g
+        }
+        arena[idx] = tomb
+      }
+    }
+    let mut len = arena_len
+    if kind == POOL_KIND_SCOPE {
+      let arena = self.scopes
+      let tomb = self.scope_tombstone
+      while len > 0 && physical_equal(arena[len - 1], tomb) {
+        len -= 1
+      }
+    } else if kind == POOL_KIND_SIGNAL {
+      let arena = self.signals
+      let tomb = self.signal_tombstone
+      while len > 0 && physical_equal(arena[len - 1], tomb) {
+        len -= 1
+      }
+    } else {
+      let arena = self.effects
+      let tomb = self.effect_tombstone
+      while len > 0 && physical_equal(arena[len - 1], tomb) {
+        len -= 1
+      }
+    }
+    let truncated = len < arena_len
+    self.truncate_and_shrink_arena(kind, len, false)
+    finish_free_and_released(free, released, keep, len, truncated)
+    did_trim = true
+  }
+  if did_trim {
+    let next_retrim = if live == 0 {
+      0
+    } else if over {
+      next_retrim_floor(keep)
+    } else {
+      retrim_free
+    }
+    if kind == POOL_KIND_SCOPE {
+      self.scope_gen_floor = floor
+      self.scope_retrim_free = next_retrim
+    } else if kind == POOL_KIND_SIGNAL {
+      self.signal_gen_floor = floor
+      self.signal_retrim_free = next_retrim
+    } else {
+      self.effect_gen_floor = floor
+      self.effect_retrim_free = next_retrim
+    }
+  }
+  did_trim
 }
 
 ///|
 /// Stores a freshly created scope slot at a released index if one exists,
-/// otherwise appends it, returning its index. The caller created `slot` with
-/// `gen == scope_gen_floor`.
+/// otherwise appends it, returning its index. Resets `scope_retrim_free`
+/// because the recycled pool was just drained.
 fn Runtime::place_new_scope_slot(self : Runtime, slot : ScopeSlot) -> Int32 {
+  self.scope_retrim_free = 0
   match self.released_scopes.pop() {
     Some(idx) => {
       self.scopes[idx] = slot
@@ -778,6 +872,7 @@ fn Runtime::place_new_scope_slot(self : Runtime, slot : ScopeSlot) -> Int32 {
 ///|
 /// Signal counterpart of `place_new_scope_slot`.
 fn Runtime::place_new_signal_slot(self : Runtime, slot : SignalSlot) -> Int32 {
+  self.signal_retrim_free = 0
   match self.released_signals.pop() {
     Some(idx) => {
       self.signals[idx] = slot
@@ -794,6 +889,7 @@ fn Runtime::place_new_signal_slot(self : Runtime, slot : SignalSlot) -> Int32 {
 ///|
 /// Effect counterpart of `place_new_scope_slot`.
 fn Runtime::place_new_effect_slot(self : Runtime, slot : EffectSlot) -> Int32 {
+  self.effect_retrim_free = 0
   match self.released_effects.pop() {
     Some(idx) => {
       self.effects[idx] = slot
