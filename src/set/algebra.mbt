@@ -215,7 +215,7 @@ fn[T : Hash + Eq] RxSet::derive_overlap_predicate(
   assert_same_runtime(self, other)
   let rt = self.rt
   let same_source = physical_equal(self, other)
-  let overlap : Map[T, Unit] = Map([])
+  let overlap : Ref[Map[T, Unit]] = Ref(Map([]))
   let last_val : Ref[Bool] = Ref(false)
   let wrapper_scope = rt.create_scope()
   let inner_pc : @patch.PatchableComputed[Bool, DualSetPatch[T]] = rt.untrack(fn() {
@@ -225,13 +225,13 @@ fn[T : Hash + Eq] RxSet::derive_overlap_predicate(
         @patch.PatchableComputed::new(
           rt,
           compute=fn(ctx) {
-            overlap.clear()
+            overlap.val = Map([])
             self.data.each(fn(x, _u) {
               if other.data.contains(x) {
-                overlap.set(x, ())
+                overlap.val.set(x, ())
               }
             })
-            ctx.on_cleanup(fn() { overlap.clear() })
+            ctx.on_cleanup(fn() { overlap.val = Map([]) })
             ctx.track_channel(self.patch_channel, fn(p) {
               DualSetPatch::Left(p)
             })
@@ -240,7 +240,7 @@ fn[T : Hash + Eq] RxSet::derive_overlap_predicate(
                 DualSetPatch::Right(p)
               })
             }
-            let res = evaluate(overlap.length(), self.data.length())
+            let res = evaluate(overlap.val.length(), self.data.length())
             last_val.val = res
             res
           },
@@ -249,12 +249,15 @@ fn[T : Hash + Eq] RxSet::derive_overlap_predicate(
             for i = 0; i < touched.length(); i = i + 1 {
               let x = touched[i]
               if self.peek_has(x) && other.peek_has(x) {
-                overlap.set(x, ())
+                overlap.val.set(x, ())
               } else {
-                overlap.remove(x)
+                overlap.val.remove(x)
               }
             }
-            let next = evaluate(overlap.length(), self.data.length())
+            if overlap.val.is_empty() {
+              overlap.val = Map([])
+            }
+            let next = evaluate(overlap.val.length(), self.data.length())
             last_val.val = next
             if next == current {
               @patch.PatchOutcome::Unchanged

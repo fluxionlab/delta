@@ -20,7 +20,7 @@ pub fn[T] concat_all(
 ) -> @list.RxList[T] {
   let sources = lists.copy()
   let lengths : Array[Int32] = []
-  let clear_lengths = fn() -> Unit { lengths.clear() }
+  let clear_lengths = fn() -> Unit { clear_and_release(lengths) }
   @list.RxList::derived(
     rt,
     scheduler?,

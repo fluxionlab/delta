@@ -44,6 +44,7 @@ test "wb: find_bucket_insert_pos binary search and O(1) fast paths" {
       key: Some("k"),
       bucket_pos: 0,
       alive: true,
+      effect: None,
       item_scope: Some(item_scope),
     }
   }

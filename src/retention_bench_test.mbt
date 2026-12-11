@@ -67,3 +67,28 @@ test "issue10_03_filter_reactive_1k_fill_clear" (b : @bench.T) {
   })
   scope.dispose()
 }
+
+///|
+test "issue10_04_pinned_tail_trim_burst" (b : @bench.T) {
+  let rt = @delta.Runtime::new()
+  let root = rt.create_scope()
+  let scope_burst = rt.create_scope()
+  scope_burst.with_scope(fn() {
+    for k = 0; k < 50000; k = k + 1 {
+      ignore(@delta.atom(rt, k))
+    }
+  })
+  let pinned = root.with_scope(fn() { @delta.atom(rt, 1) })
+  scope_burst.dispose()
+  b.bench(fn() {
+    let sc = root.with_scope(fn() { rt.create_scope() })
+    sc.with_scope(fn() {
+      for k = 0; k < 200; k = k + 1 {
+        ignore(@delta.atom(rt, k))
+      }
+    })
+    sc.dispose()
+    b.keep(pinned.peek())
+  })
+  root.dispose()
+}

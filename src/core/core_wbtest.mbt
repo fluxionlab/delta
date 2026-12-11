@@ -14,14 +14,35 @@ fn[T : Eq] array_contains(arr : Array[T], target : T) -> Bool {
 }
 
 ///|
+fn wb_sub0_kind(slot : SignalSlot) -> Int32 {
+  if (slot.flags & SIG_FLAG_SUB0_EFFECT) != 0 {
+    SUBSCRIBER_KIND_EFFECT
+  } else {
+    SUBSCRIBER_KIND_COMPUTED
+  }
+}
+
+///|
 fn wb_signal_subs_snapshot(slot : SignalSlot) -> Array[SubscriberId] {
   if slot.sub_len == 0 {
     []
   } else if slot.sub_len == 1 {
-    [{ kind: slot.sub0_kind, index: slot.sub0_index, gen: slot.sub0_gen, }]
+    [{ kind: wb_sub0_kind(slot), index: slot.sub0_index, gen: slot.sub0_gen, }]
   } else {
-    match slot.subscribers {
-      Some(a) => a.copy()
+    match slot.sub_buf {
+      Some(a) => {
+        let res : Array[SubscriberId] = []
+        for i = 0; i < a.length(); i = i + 3 {
+          let enc = a[i]
+          let gen = a[i + 1]
+          if enc < 0 {
+            res.push({ kind: SUBSCRIBER_KIND_EFFECT, index: -1 - enc, gen, })
+          } else {
+            res.push({ kind: SUBSCRIBER_KIND_COMPUTED, index: enc, gen, })
+          }
+        }
+        res
+      }
       None => []
     }
   }
@@ -29,15 +50,25 @@ fn wb_signal_subs_snapshot(slot : SignalSlot) -> Array[SubscriberId] {
 
 ///|
 fn wb_signal_deps_snapshot(slot : SignalSlot) -> Array[SignalId] {
-  if slot.dep_len == 0 {
-    []
-  } else if slot.dep_len == 1 {
-    [{ index: slot.dep0_index, gen: slot.dep0_gen, }]
-  } else {
-    match slot.deps {
-      Some(a) => a.copy()
-      None => []
-    }
+  match slot.comp {
+    None => []
+    Some(c) =>
+      if c.dep_len == 0 {
+        []
+      } else if c.dep_len == 1 {
+        [{ index: c.dep0_index, gen: c.dep0_gen, }]
+      } else {
+        match c.dep_buf {
+          Some(a) => {
+            let res : Array[SignalId] = []
+            for i = 0; i < a.length(); i = i + 3 {
+              res.push({ index: a[i], gen: a[i + 1], })
+            }
+            res
+          }
+          None => []
+        }
+      }
   }
 }
 
@@ -48,8 +79,14 @@ fn wb_effect_deps_snapshot(slot : EffectSlot) -> Array[SignalId] {
   } else if slot.dep_len == 1 {
     [{ index: slot.dep0_index, gen: slot.dep0_gen, }]
   } else {
-    match slot.deps {
-      Some(a) => a.copy()
+    match slot.dep_buf {
+      Some(a) => {
+        let res : Array[SignalId] = []
+        for i = 0; i < a.length(); i = i + 3 {
+          res.push({ index: a[i], gen: a[i + 1], })
+        }
+        res
+      }
       None => []
     }
   }
@@ -57,9 +94,98 @@ fn wb_effect_deps_snapshot(slot : EffectSlot) -> Array[SignalId] {
 
 ///|
 fn wb_wave_children_len(slot : SignalSlot) -> Int32 {
-  match slot.wave_children {
-    Some(wc) => wc.length()
+  match slot.comp {
+    Some(c) =>
+      match c.wave_children {
+        Some(wc) => wc.length() >> 1
+        None => 0
+      }
     None => 0
+  }
+}
+
+///|
+fn wb_scope_children_contains(slot : ScopeSlot, target : ScopeId) -> Bool {
+  match slot.children {
+    Some(a) => {
+      for i = 0; i < a.length(); i = i + 2 {
+        if a[i] == target.index && a[i + 1] == target.gen {
+          return true
+        }
+      }
+      false
+    }
+    None => false
+  }
+}
+
+///|
+fn wb_scope_owns_signal(slot : ScopeSlot, target : SignalId) -> Bool {
+  if slot.sig0_idx >= 0 {
+    slot.sig0_idx == target.index && slot.sig0_gen == target.gen
+  } else if slot.sig0_idx == -2 {
+    match slot.owned_signals {
+      Some(a) => {
+        for i = 0; i < a.length(); i = i + 2 {
+          if a[i] == target.index && a[i + 1] == target.gen {
+            return true
+          }
+        }
+        false
+      }
+      None => false
+    }
+  } else {
+    false
+  }
+}
+
+///|
+fn wb_scope_owns_effect(slot : ScopeSlot, target : EffectId) -> Bool {
+  if slot.eff0_idx >= 0 {
+    slot.eff0_idx == target.index && slot.eff0_gen == target.gen
+  } else if slot.eff0_idx == -2 {
+    match slot.owned_effects {
+      Some(a) => {
+        for i = 0; i < a.length(); i = i + 2 {
+          if a[i] == target.index && a[i + 1] == target.gen {
+            return true
+          }
+        }
+        false
+      }
+      None => false
+    }
+  } else {
+    false
+  }
+}
+
+///|
+fn wb_scope_owned_sig_count(slot : ScopeSlot) -> Int32 {
+  if slot.sig0_idx >= 0 {
+    1
+  } else if slot.sig0_idx == -2 {
+    match slot.owned_signals {
+      Some(a) => a.length() >> 1
+      None => 0
+    }
+  } else {
+    0
+  }
+}
+
+///|
+fn wb_scope_owned_eff_count(slot : ScopeSlot) -> Int32 {
+  if slot.eff0_idx >= 0 {
+    1
+  } else if slot.eff0_idx == -2 {
+    match slot.owned_effects {
+      Some(a) => a.length() >> 1
+      None => 0
+    }
+  } else {
+    0
   }
 }
 
@@ -79,30 +205,32 @@ fn wb_remove_edge(
       return false
     }
     let comp_slot = rt.signals[comp_id.index]
-    if comp_slot.dep_len == 1 {
-      if comp_slot.dep0_index == sig_id.index &&
-        comp_slot.dep0_gen == sig_id.gen {
-        let sub_pos = comp_slot.dep0_sub_pos
-        rt.unlink_comp_dep_at(comp_slot, 0)
+    let comp = match comp_slot.comp {
+      Some(c) => c
+      None => return false
+    }
+    if comp.dep_len == 1 {
+      if comp.dep0_index == sig_id.index && comp.dep0_gen == sig_id.gen {
+        let sub_pos = comp.dep0_sub_pos
+        rt.unlink_comp_dep_at(comp, 0)
         rt.unlink_sig_sub_at(sig_slot, sub_pos)
         rt.active_edges -= 1
         return true
       }
       return false
     }
-    match (comp_slot.deps, comp_slot.dep_sub_pos) {
-      (Some(deps), Some(dep_sp)) =>
-        for i = 0; i < deps.length(); i = i + 1 {
-          let d = deps[i]
-          if d.index == sig_id.index && d.gen == sig_id.gen {
-            let sub_pos = dep_sp[i]
-            rt.unlink_comp_dep_at(comp_slot, i)
+    match comp.dep_buf {
+      Some(deps) =>
+        for i = 0; i < deps.length(); i = i + 3 {
+          if deps[i] == sig_id.index && deps[i + 1] == sig_id.gen {
+            let sub_pos = deps[i + 2]
+            rt.unlink_comp_dep_at(comp, i / 3)
             rt.unlink_sig_sub_at(sig_slot, sub_pos)
             rt.active_edges -= 1
             return true
           }
         }
-      _ => ()
+      None => ()
     }
     false
   } else {
@@ -121,19 +249,18 @@ fn wb_remove_edge(
       }
       return false
     }
-    match (eff_slot.deps, eff_slot.dep_sub_pos) {
-      (Some(deps), Some(dep_sp)) =>
-        for i = 0; i < deps.length(); i = i + 1 {
-          let d = deps[i]
-          if d.index == sig_id.index && d.gen == sig_id.gen {
-            let sub_pos = dep_sp[i]
-            rt.unlink_eff_dep_at(eff_slot, i)
+    match eff_slot.dep_buf {
+      Some(deps) =>
+        for i = 0; i < deps.length(); i = i + 3 {
+          if deps[i] == sig_id.index && deps[i + 1] == sig_id.gen {
+            let sub_pos = deps[i + 2]
+            rt.unlink_eff_dep_at(eff_slot, i / 3)
             rt.unlink_sig_sub_at(sig_slot, sub_pos)
             rt.active_edges -= 1
             return true
           }
         }
-      _ => ()
+      None => ()
     }
     false
   }
@@ -142,15 +269,6 @@ fn wb_remove_edge(
 ///|
 fn wb_alloc_effect(rt : Runtime, on_notify : () -> Unit) -> EffectId {
   rt.create_manual_effect(on_notify)
-}
-
-///|
-fn wb_sub_opt_eq(a : SubscriberId?, b : SubscriberId?) -> Bool {
-  match (a, b) {
-    (Some(x), Some(y)) => wb_sub_eq(x, y)
-    (None, None) => true
-    _ => false
-  }
 }
 
 ///|
@@ -199,21 +317,13 @@ fn[T] wb_with_tracking_effect(
     0,
     -1,
     0,
-    empty_signal_ids,
+    empty_i32_arr,
   )
   st.has_new_deps = true
   st.new_deps_buf.clear()
   st.dep_epoch = rt.next_dep_epoch()
   defer rt.pop_and_finish_fast_track(st, false)
   f()
-}
-
-///|
-fn[T : Eq] wb_opt_array_contains(arr : Array[T]?, target : T) -> Bool {
-  match arr {
-    Some(a) => array_contains(a, target)
-    None => false
-  }
 }
 
 ///|
@@ -250,11 +360,13 @@ fn wb_assert_released_pool(
 
 ///|
 fn wb_assert_scope_tombstone_pristine(t : ScopeSlot) -> Unit raise {
-  assert_false(t.alive)
+  assert_false(t.is_alive())
   assert_eq(t.gen, TOMBSTONE_GEN)
-  assert_eq(t.parent, None)
-  assert_true(t.eval_owner is None)
+  assert_eq(t.parent_idx, -1)
+  assert_eq(t.eval_owner_idx, -1)
   assert_eq(t.item_count, 0)
+  assert_eq(t.sig0_idx, -1)
+  assert_eq(t.eff0_idx, -1)
   assert_true(t.children is None)
   assert_true(t.cleanups is None)
   assert_true(t.owned_signals is None)
@@ -263,29 +375,21 @@ fn wb_assert_scope_tombstone_pristine(t : ScopeSlot) -> Unit raise {
 
 ///|
 fn wb_assert_signal_tombstone_pristine(t : SignalSlot) -> Unit raise {
-  assert_false(t.alive)
+  assert_false(t.is_alive())
   assert_eq(t.gen, TOMBSTONE_GEN)
-  assert_eq(t.owner, None)
+  assert_eq(t.owner_idx, -1)
   assert_eq(t.sub_len, 0)
-  assert_eq(t.dep_len, 0)
-  assert_true(t.subscribers is None)
-  assert_true(t.sub_dep_pos is None)
-  assert_true(t.deps is None)
-  assert_true(t.dep_sub_pos is None)
-  assert_true(t.wave_children is None)
-  assert_true(t.eval_scope is None)
-  assert_true(t.eval_fn is None)
-  assert_true(t.scheduler is None)
+  assert_true(t.sub_buf is None)
+  assert_true(t.comp is None)
 }
 
 ///|
 fn wb_assert_effect_tombstone_pristine(t : EffectSlot) -> Unit raise {
-  assert_false(t.alive)
+  assert_false(t.is_alive())
   assert_eq(t.gen, TOMBSTONE_GEN)
-  assert_eq(t.owner, None)
+  assert_eq(t.owner_idx, -1)
   assert_eq(t.dep_len, 0)
-  assert_true(t.deps is None)
-  assert_true(t.dep_sub_pos is None)
+  assert_true(t.dep_buf is None)
   assert_true(t.eval_scope is None)
   assert_true(t.on_notify is None)
   assert_true(t.scheduler is None)
@@ -304,116 +408,131 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.scopes.length(); i = i + 1 {
     let slot = rt.scopes[i]
     let sid : ScopeId = { index: i, gen: slot.gen, }
+    let child_count = wb_opt_array_len(slot.children) >> 1
     assert_eq(
       slot.item_count,
-      wb_opt_array_len(slot.children) +
+      child_count +
       wb_opt_array_len(slot.cleanups) +
-      wb_opt_array_len(slot.owned_signals) +
-      wb_opt_array_len(slot.owned_effects),
+      wb_scope_owned_sig_count(slot) +
+      wb_scope_owned_eff_count(slot),
     )
-    if slot.alive {
+    if slot.is_alive() {
       live_scopes += 1
-      assert_false(slot.disposing)
+      assert_false(slot.is_disposing())
       // Structural single-ownership check: distinguish Computed/Effect internal
-      // eval_scopes (`eval_owner is Some`) from user OwnerScopes (`None`).
-      match slot.eval_owner {
-        Some(owner_sub) => {
-          assert_eq(slot.parent, None)
-          for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-            if rt.scopes[s_idx].alive {
-              assert_false(
-                wb_opt_array_contains(rt.scopes[s_idx].children, sid),
+      // eval_scopes (`eval_owner_idx >= 0`) from user OwnerScopes (`-1`).
+      if slot.eval_owner_idx >= 0 {
+        assert_eq(slot.parent_idx, -1)
+        for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
+          if rt.scopes[s_idx].is_alive() {
+            assert_false(wb_scope_children_contains(rt.scopes[s_idx], sid))
+          }
+        }
+        if (slot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) == 0 {
+          let sig_id : SignalId = {
+            index: slot.eval_owner_idx,
+            gen: slot.eval_owner_gen,
+          }
+          assert_true(rt.is_signal_alive(sig_id))
+          let sslot = rt.signals[sig_id.index]
+          assert_true(sslot.kind() == KIND_COMPUTED)
+          assert_eq(sslot.comp.unwrap().eval_scope, Some(sid))
+          if sslot.owner_idx >= 0 {
+            let oslot = rt.scopes[sslot.owner_idx]
+            if oslot.is_alive() {
+              assert_eq(slot.depth, oslot.depth + 1)
+            }
+          } else {
+            assert_eq(slot.depth, 0)
+          }
+        } else {
+          let eff_id : EffectId = {
+            index: slot.eval_owner_idx,
+            gen: slot.eval_owner_gen,
+          }
+          assert_true(rt.is_effect_alive(eff_id))
+          let eslot = rt.effects[eff_id.index]
+          assert_eq(eslot.eval_scope, Some(sid))
+          if eslot.owner_idx >= 0 {
+            let oslot = rt.scopes[eslot.owner_idx]
+            if oslot.is_alive() {
+              assert_eq(slot.depth, oslot.depth + 1)
+            }
+          } else {
+            assert_eq(slot.depth, 0)
+          }
+        }
+      } else if slot.parent_idx >= 0 {
+        let pid : ScopeId = { index: slot.parent_idx, gen: slot.parent_gen, }
+        assert_true(rt.is_scope_alive(pid))
+        let pslot = rt.scopes[pid.index]
+        assert_true(wb_scope_children_contains(pslot, sid))
+        assert_eq(slot.depth, pslot.depth + 1)
+      } else {
+        assert_eq(slot.depth, 0)
+      }
+      // Children symmetry & uniqueness (stride 2)
+      match slot.children {
+        Some(children) =>
+          for j = 0; j < children.length(); j = j + 2 {
+            let cid : ScopeId = { index: children[j], gen: children[j + 1], }
+            assert_true(rt.is_scope_alive(cid))
+            assert_eq(rt.scopes[cid.index].parent_idx, sid.index)
+            assert_eq(rt.scopes[cid.index].parent_gen, sid.gen)
+            assert_eq(rt.scopes[cid.index].parent_pos, j >> 1)
+            for k = j + 2; k < children.length(); k = k + 2 {
+              assert_true(
+                children[k] != cid.index || children[k + 1] != cid.gen,
               )
             }
           }
-          match wb_to_computed_id(owner_sub) {
-            Some(sig_id) => {
+        None => ()
+      }
+      // Owned signals symmetry (inline sig0 or stride 2)
+      if slot.sig0_idx >= 0 {
+        let sig_id : SignalId = { index: slot.sig0_idx, gen: slot.sig0_gen, }
+        assert_true(rt.is_signal_alive(sig_id))
+        assert_eq(rt.signals[sig_id.index].owner_idx, sid.index)
+        assert_eq(rt.signals[sig_id.index].owner_pos, 0)
+      } else if slot.sig0_idx == -2 {
+        match slot.owned_signals {
+          Some(osigs) =>
+            for j = 0; j < osigs.length(); j = j + 2 {
+              let sig_id : SignalId = { index: osigs[j], gen: osigs[j + 1], }
               assert_true(rt.is_signal_alive(sig_id))
-              assert_true(rt.signals[sig_id.index].kind == KIND_COMPUTED)
-              assert_eq(rt.signals[sig_id.index].eval_scope, Some(sid))
-              match rt.signals[sig_id.index].owner {
-                Some(owner_sid) =>
-                  if rt.is_scope_alive(owner_sid) {
-                    assert_eq(slot.depth, rt.scopes[owner_sid.index].depth + 1)
-                  }
-                None => assert_eq(slot.depth, 0)
-              }
+              assert_eq(rt.signals[sig_id.index].owner_idx, sid.index)
+              assert_eq(rt.signals[sig_id.index].owner_pos, j >> 1)
             }
-            None =>
-              match wb_to_effect_id(owner_sub) {
-                Some(eff_id) => {
-                  assert_true(rt.is_effect_alive(eff_id))
-                  assert_eq(rt.effects[eff_id.index].eval_scope, Some(sid))
-                  match rt.effects[eff_id.index].owner {
-                    Some(owner_sid) =>
-                      if rt.is_scope_alive(owner_sid) {
-                        assert_eq(
-                          slot.depth,
-                          rt.scopes[owner_sid.index].depth + 1,
-                        )
-                      }
-                    None => assert_eq(slot.depth, 0)
-                  }
-                }
-                None => fail("unexpected eval_owner kind")
-              }
-          }
+          None => ()
         }
-        None =>
-          // Parent symmetry & depth invariant for user OwnerScopes
-          match slot.parent {
-            Some(pid) => {
-              assert_true(rt.is_scope_alive(pid))
-              let pslot = rt.scopes[pid.index]
-              assert_true(wb_opt_array_contains(pslot.children, sid))
-              assert_eq(slot.depth, pslot.depth + 1)
+      }
+      // Owned effects symmetry (inline eff0 or stride 2)
+      if slot.eff0_idx >= 0 {
+        let eff_id : EffectId = { index: slot.eff0_idx, gen: slot.eff0_gen, }
+        assert_true(rt.is_effect_alive(eff_id))
+        assert_eq(rt.effects[eff_id.index].owner_idx, sid.index)
+        assert_eq(rt.effects[eff_id.index].owner_pos, 0)
+      } else if slot.eff0_idx == -2 {
+        match slot.owned_effects {
+          Some(oeffs) =>
+            for j = 0; j < oeffs.length(); j = j + 2 {
+              let eff_id : EffectId = { index: oeffs[j], gen: oeffs[j + 1], }
+              assert_true(rt.is_effect_alive(eff_id))
+              assert_eq(rt.effects[eff_id.index].owner_idx, sid.index)
+              assert_eq(rt.effects[eff_id.index].owner_pos, j >> 1)
             }
-            None => assert_eq(slot.depth, 0)
-          }
-      }
-      // Children symmetry & uniqueness
-      match slot.children {
-        Some(children) =>
-          for j = 0; j < children.length(); j = j + 1 {
-            let cid = children[j]
-            assert_true(rt.is_scope_alive(cid))
-            assert_eq(rt.scopes[cid.index].parent, Some(sid))
-            assert_eq(rt.scopes[cid.index].parent_pos, j)
-            for k = j + 1; k < children.length(); k = k + 1 {
-              assert_true(children[k] != cid)
-            }
-          }
-        None => ()
-      }
-      // Owned signals symmetry
-      match slot.owned_signals {
-        Some(osigs) =>
-          for j = 0; j < osigs.length(); j = j + 1 {
-            let sig_id = osigs[j]
-            assert_true(rt.is_signal_alive(sig_id))
-            assert_eq(rt.signals[sig_id.index].owner, Some(sid))
-            assert_eq(rt.signals[sig_id.index].owner_pos, j)
-          }
-        None => ()
-      }
-      // Owned effects symmetry
-      match slot.owned_effects {
-        Some(oeffs) =>
-          for j = 0; j < oeffs.length(); j = j + 1 {
-            let eff_id = oeffs[j]
-            assert_true(rt.is_effect_alive(eff_id))
-            assert_eq(rt.effects[eff_id.index].owner, Some(sid))
-            assert_eq(rt.effects[eff_id.index].owner_pos, j)
-          }
-        None => ()
+          None => ()
+        }
       }
     } else {
       dead_scopes += 1
-      assert_eq(slot.parent, None)
+      assert_eq(slot.parent_idx, -1)
       assert_eq(slot.parent_pos, -1)
-      assert_true(slot.eval_owner is None)
-      assert_false(slot.disposing)
+      assert_eq(slot.eval_owner_idx, -1)
+      assert_false(slot.is_disposing())
       assert_eq(slot.depth, 0)
+      assert_eq(slot.sig0_idx, -1)
+      assert_eq(slot.eff0_idx, -1)
       assert_eq(wb_opt_array_len(slot.children), 0)
       assert_eq(wb_opt_array_len(slot.cleanups), 0)
       assert_eq(wb_opt_array_len(slot.owned_signals), 0)
@@ -425,7 +544,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.free_scopes.length(); i = i + 1 {
     let idx = rt.free_scopes[i]
     assert_true(idx >= 0 && idx < rt.scopes.length())
-    assert_false(rt.scopes[idx].alive)
+    assert_false(rt.scopes[idx].is_alive())
     assert_false(physical_equal(rt.scopes[idx], rt.scope_tombstone))
     for j = i + 1; j < rt.free_scopes.length(); j = j + 1 {
       assert_true(rt.free_scopes[j] != idx)
@@ -446,36 +565,33 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.signals.length(); i = i + 1 {
     let slot = rt.signals[i]
     let sig_id : SignalId = { index: i, gen: slot.gen, }
-    if slot.alive {
-      assert_false(slot.disposing)
-      if slot.kind == KIND_ATOM {
+    if slot.is_alive() {
+      assert_false(slot.is_disposing())
+      let skind = slot.kind()
+      if skind == KIND_ATOM {
         live_atoms += 1
-        assert_eq(slot.dep_len, 0)
-        assert_eq(wb_signal_deps_snapshot(slot).length(), 0)
-        assert_eq(slot.eval_scope, None)
-        assert_true(slot.eval_fn is None)
-        assert_true(slot.scheduler is None)
-      } else if slot.kind == KIND_COMPUTED {
+        assert_true(slot.comp is None)
+      } else if skind == KIND_COMPUTED {
         live_computeds += 1
-        assert_true(slot.eval_fn is Some(_))
-        match slot.eval_scope {
+        let c = match slot.comp {
+          Some(c) => c
+          None => fail("live Computed missing ComputedData")
+        }
+        assert_true(c.eval_fn is Some(_))
+        match c.eval_scope {
           Some(esid) => {
             assert_true(rt.is_scope_alive(esid))
             // Structural single-ownership invariant (DEF-05): a Computed's
             // internal eval_scope must NEVER be attached as a child of any
             // OwnerScope (sole owner & disposal path is the Computed itself).
-            assert_true(
-              wb_sub_opt_eq(
-                rt.scopes[esid.index].eval_owner,
-                Some(SubscriberId::from_computed(sig_id)),
-              ),
-            )
-            assert_eq(rt.scopes[esid.index].parent, None)
+            let eslot = rt.scopes[esid.index]
+            assert_true(eslot.eval_owner_idx == sig_id.index)
+            assert_true(eslot.eval_owner_gen == sig_id.gen)
+            assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) == 0)
+            assert_eq(eslot.parent_idx, -1)
             for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-              if rt.scopes[s_idx].alive {
-                assert_false(
-                  wb_opt_array_contains(rt.scopes[s_idx].children, esid),
-                )
+              if rt.scopes[s_idx].is_alive() {
+                assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
               }
             }
           }
@@ -483,34 +599,29 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         }
         // Outside an active flush, wave state must be completely clean.
         if !rt.flushing {
-          assert_false(slot.in_wave)
-          assert_false(slot.wave_done)
-          assert_eq(slot.dirty_in_degree, 0)
+          assert_false(c.in_wave())
+          assert_false(c.wave_done())
+          assert_eq(c.dirty_in_degree, 0)
           assert_eq(wb_wave_children_len(slot), 0)
-          assert_false(slot.evaluating)
-          assert_false(slot.pending_rerun)
-          if slot.scheduler is None {
-            assert_true(slot.state == STATE_CLEAN)
-            assert_false(slot.scheduled)
+          assert_false(c.evaluating())
+          assert_false(c.pending_rerun())
+          if c.scheduler is None {
+            assert_true(c.state() == STATE_CLEAN)
+            assert_false(c.scheduled())
           }
         }
         // Verify canonical inline/overflow dep representation
-        if slot.dep_len <= 1 {
-          match slot.deps {
-            Some(a) => assert_eq(a.length(), 0)
-            None => ()
-          }
-          match slot.dep_sub_pos {
+        if c.dep_len <= 1 {
+          match c.dep_buf {
             Some(a) => assert_eq(a.length(), 0)
             None => ()
           }
         } else {
-          assert_eq(slot.deps.unwrap().length(), slot.dep_len)
-          assert_eq(slot.dep_sub_pos.unwrap().length(), slot.dep_len)
+          assert_eq(c.dep_buf.unwrap().length(), c.dep_len * 3)
         }
         let self_sub = SubscriberId::from_computed(sig_id)
         let cdeps = wb_signal_deps_snapshot(slot)
-        assert_eq(cdeps.length(), slot.dep_len)
+        assert_eq(cdeps.length(), c.dep_len)
         computed_dep_sum += cdeps.length()
         for j = 0; j < cdeps.length(); j = j + 1 {
           let dep_id = cdeps[j]
@@ -524,53 +635,43 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
             wb_subs_contains(wb_signal_subs_snapshot(dslot), self_sub),
           )
           // Verify exact back-index symmetry
-          let sp = if slot.dep_len == 1 {
-            slot.dep0_sub_pos
+          let sp = if c.dep_len == 1 {
+            c.dep0_sub_pos
           } else {
-            slot.dep_sub_pos.unwrap()[j]
+            c.dep_buf.unwrap()[j * 3 + 2]
           }
           if dslot.sub_len == 1 {
             assert_eq(sp, 0)
-            assert_eq(dslot.sub0_kind, SUBSCRIBER_KIND_COMPUTED)
+            assert_eq(wb_sub0_kind(dslot), SUBSCRIBER_KIND_COMPUTED)
             assert_eq(dslot.sub0_index, sig_id.index)
             assert_eq(dslot.sub0_gen, sig_id.gen)
             assert_eq(dslot.sub0_dep_pos, j)
           } else {
             assert_true(sp >= 0 && sp < dslot.sub_len)
-            assert_true(wb_sub_eq(dslot.subscribers.unwrap()[sp], self_sub))
-            assert_eq(dslot.sub_dep_pos.unwrap()[sp], j)
+            let sb = dslot.sub_buf.unwrap()
+            let sp3 = sp * 3
+            assert_eq(sb[sp3], sig_id.index)
+            assert_eq(sb[sp3 + 1], sig_id.gen)
+            assert_eq(sb[sp3 + 2], j)
           }
         }
       } else {
         live_custom += 1
-        assert_eq(slot.dep_len, 0)
-        assert_eq(wb_signal_deps_snapshot(slot).length(), 0)
-        assert_eq(slot.eval_scope, None)
-        assert_true(slot.eval_fn is None)
-        assert_true(slot.scheduler is None)
+        assert_true(slot.comp is None)
       }
-      match slot.owner {
-        Some(sid) => {
-          assert_true(rt.is_scope_alive(sid))
-          assert_true(
-            wb_opt_array_contains(rt.scopes[sid.index].owned_signals, sig_id),
-          )
-        }
-        None => ()
+      if slot.owner_idx >= 0 {
+        let oslot = rt.scopes[slot.owner_idx]
+        assert_true(oslot.is_alive())
+        assert_true(wb_scope_owns_signal(oslot, sig_id))
       }
       // Verify canonical inline/overflow subscriber representation & comp_sub_count
       if slot.sub_len <= 1 {
-        match slot.subscribers {
-          Some(a) => assert_eq(a.length(), 0)
-          None => ()
-        }
-        match slot.sub_dep_pos {
+        match slot.sub_buf {
           Some(a) => assert_eq(a.length(), 0)
           None => ()
         }
       } else {
-        assert_eq(slot.subscribers.unwrap().length(), slot.sub_len)
-        assert_eq(slot.sub_dep_pos.unwrap().length(), slot.sub_len)
+        assert_eq(slot.sub_buf.unwrap().length(), slot.sub_len * 3)
       }
       let subs = wb_signal_subs_snapshot(slot)
       assert_eq(subs.length(), slot.sub_len)
@@ -587,7 +688,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         match wb_to_computed_id(sub) {
           Some(comp_id) => {
             assert_true(rt.is_signal_alive(comp_id))
-            assert_true(rt.signals[comp_id.index].kind == KIND_COMPUTED)
+            assert_true(rt.signals[comp_id.index].kind() == KIND_COMPUTED)
             assert_true(
               array_contains(
                 wb_signal_deps_snapshot(rt.signals[comp_id.index]),
@@ -613,39 +714,15 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       assert_eq(slot.comp_sub_count, actual_comp_subs)
     } else {
       dead_signals += 1
-      assert_eq(slot.owner, None)
-      assert_false(slot.disposing)
+      assert_eq(slot.owner_idx, -1)
+      assert_false(slot.is_disposing())
       assert_eq(slot.sub_len, 0)
       assert_eq(slot.comp_sub_count, 0)
-      match slot.subscribers {
+      match slot.sub_buf {
         Some(a) => assert_eq(a.length(), 0)
         None => ()
       }
-      match slot.sub_dep_pos {
-        Some(a) => assert_eq(a.length(), 0)
-        None => ()
-      }
-      assert_eq(slot.dep_len, 0)
-      match slot.deps {
-        Some(a) => assert_eq(a.length(), 0)
-        None => ()
-      }
-      match slot.dep_sub_pos {
-        Some(a) => assert_eq(a.length(), 0)
-        None => ()
-      }
-      assert_eq(slot.eval_scope, None)
-      assert_true(slot.eval_fn is None)
-      assert_true(slot.scheduler is None)
-      assert_true(slot.state == STATE_CLEAN)
-      assert_false(slot.in_wave)
-      assert_false(slot.wave_done)
-      assert_eq(slot.dirty_in_degree, 0)
-      assert_eq(wb_wave_children_len(slot), 0)
-      assert_false(slot.scheduled)
-      assert_eq(slot.scheduled_epoch, 0)
-      assert_false(slot.evaluating)
-      assert_false(slot.pending_rerun)
+      assert_true(slot.comp is None)
     }
   }
   assert_eq(snap.active_atoms, live_atoms)
@@ -658,7 +735,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.free_signals.length(); i = i + 1 {
     let idx = rt.free_signals[i]
     assert_true(idx >= 0 && idx < rt.signals.length())
-    assert_false(rt.signals[idx].alive)
+    assert_false(rt.signals[idx].is_alive())
     assert_false(physical_equal(rt.signals[idx], rt.signal_tombstone))
     for j = i + 1; j < rt.free_signals.length(); j = j + 1 {
       assert_true(rt.free_signals[j] != idx)
@@ -677,17 +754,17 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
     let slot = rt.effects[i]
     let eff_id : EffectId = { index: i, gen: slot.gen, }
     let sub_id = SubscriberId::from_effect(eff_id)
-    if slot.alive {
+    if slot.is_alive() {
       live_effects += 1
-      assert_false(slot.disposing)
-      assert_false(slot.pending_dispose)
+      assert_false(slot.is_disposing())
+      assert_false(slot.pending_dispose())
       assert_true(slot.on_notify is Some(_))
       if !rt.flushing {
-        assert_false(slot.running)
-        assert_false(slot.pending_rerun)
+        assert_false(slot.running())
+        assert_false(slot.pending_rerun())
         if slot.scheduler is None {
-          assert_false(slot.dirty)
-          assert_false(slot.scheduled)
+          assert_false(slot.dirty())
+          assert_false(slot.scheduled())
         }
       }
       // Structural single-ownership invariant (symmetric to DEF-05): an
@@ -696,41 +773,31 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
       match slot.eval_scope {
         Some(esid) => {
           assert_true(rt.is_scope_alive(esid))
-          assert_true(
-            wb_sub_opt_eq(rt.scopes[esid.index].eval_owner, Some(sub_id)),
-          )
-          assert_eq(rt.scopes[esid.index].parent, None)
+          let eslot = rt.scopes[esid.index]
+          assert_true(eslot.eval_owner_idx == sub_id.index)
+          assert_true(eslot.eval_owner_gen == sub_id.gen)
+          assert_true((eslot.flags & SCOPE_FLAG_EVAL_OWNER_EFFECT) != 0)
+          assert_eq(eslot.parent_idx, -1)
           for s_idx = 0; s_idx < rt.scopes.length(); s_idx = s_idx + 1 {
-            if rt.scopes[s_idx].alive {
-              assert_false(
-                wb_opt_array_contains(rt.scopes[s_idx].children, esid),
-              )
+            if rt.scopes[s_idx].is_alive() {
+              assert_false(wb_scope_children_contains(rt.scopes[s_idx], esid))
             }
           }
         }
         None => ()
       }
-      match slot.owner {
-        Some(sid) => {
-          assert_true(rt.is_scope_alive(sid))
-          assert_true(
-            wb_opt_array_contains(rt.scopes[sid.index].owned_effects, eff_id),
-          )
-        }
-        None => ()
+      if slot.owner_idx >= 0 {
+        let oslot = rt.scopes[slot.owner_idx]
+        assert_true(oslot.is_alive())
+        assert_true(wb_scope_owns_effect(oslot, eff_id))
       }
       if slot.dep_len <= 1 {
-        match slot.deps {
-          Some(a) => assert_eq(a.length(), 0)
-          None => ()
-        }
-        match slot.dep_sub_pos {
+        match slot.dep_buf {
           Some(a) => assert_eq(a.length(), 0)
           None => ()
         }
       } else {
-        assert_eq(slot.deps.unwrap().length(), slot.dep_len)
-        assert_eq(slot.dep_sub_pos.unwrap().length(), slot.dep_len)
+        assert_eq(slot.dep_buf.unwrap().length(), slot.dep_len * 3)
       }
       let deps = wb_effect_deps_snapshot(slot)
       assert_eq(deps.length(), slot.dep_len)
@@ -746,44 +813,43 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
         let sp = if slot.dep_len == 1 {
           slot.dep0_sub_pos
         } else {
-          slot.dep_sub_pos.unwrap()[j]
+          slot.dep_buf.unwrap()[j * 3 + 2]
         }
         if sslot.sub_len == 1 {
           assert_eq(sp, 0)
-          assert_eq(sslot.sub0_kind, SUBSCRIBER_KIND_EFFECT)
+          assert_eq(wb_sub0_kind(sslot), SUBSCRIBER_KIND_EFFECT)
           assert_eq(sslot.sub0_index, eff_id.index)
           assert_eq(sslot.sub0_gen, eff_id.gen)
           assert_eq(sslot.sub0_dep_pos, j)
         } else {
           assert_true(sp >= 0 && sp < sslot.sub_len)
-          assert_true(wb_sub_eq(sslot.subscribers.unwrap()[sp], sub_id))
-          assert_eq(sslot.sub_dep_pos.unwrap()[sp], j)
+          let sb = sslot.sub_buf.unwrap()
+          let sp3 = sp * 3
+          assert_eq(sb[sp3], -1 - eff_id.index)
+          assert_eq(sb[sp3 + 1], eff_id.gen)
+          assert_eq(sb[sp3 + 2], j)
         }
       }
     } else {
       dead_effects += 1
-      assert_eq(slot.owner, None)
-      assert_false(slot.disposing)
+      assert_eq(slot.owner_idx, -1)
+      assert_false(slot.is_disposing())
       assert_eq(slot.dep_len, 0)
-      match slot.deps {
-        Some(a) => assert_eq(a.length(), 0)
-        None => ()
-      }
-      match slot.dep_sub_pos {
+      match slot.dep_buf {
         Some(a) => assert_eq(a.length(), 0)
         None => ()
       }
       assert_eq(slot.eval_scope, None)
       assert_true(slot.on_notify is None)
       assert_true(slot.scheduler is None)
-      assert_false(slot.dirty)
-      assert_false(slot.scheduled)
+      assert_false(slot.dirty())
+      assert_false(slot.scheduled())
       assert_eq(slot.scheduled_epoch, 0)
       assert_eq(slot.creation_seq, 0)
-      assert_false(slot.pending_dispose)
+      assert_false(slot.pending_dispose())
       assert_eq(slot.last_eval_seq, 0)
-      assert_false(slot.running)
-      assert_false(slot.pending_rerun)
+      assert_false(slot.running())
+      assert_false(slot.pending_rerun())
     }
   }
   assert_eq(snap.active_effects, live_effects)
@@ -794,7 +860,7 @@ fn assert_diagnostics_consistent(rt : Runtime) -> Unit raise {
   for i = 0; i < rt.free_effects.length(); i = i + 1 {
     let idx = rt.free_effects[i]
     assert_true(idx >= 0 && idx < rt.effects.length())
-    assert_false(rt.effects[idx].alive)
+    assert_false(rt.effects[idx].is_alive())
     assert_false(physical_equal(rt.effects[idx], rt.effect_tombstone))
     for j = i + 1; j < rt.free_effects.length(); j = j + 1 {
       assert_true(rt.free_effects[j] != idx)
@@ -1274,13 +1340,11 @@ test "wb: computed slot recycling, closure clearing, generation guard, and eval_
   assert_eq(rt.diagnostics().active_edges, 1)
   assert_diagnostics_consistent(rt)
 
-  // Dispose c1: slot closures must be None, eval_scope disposed, cleanup ran once
+  // Dispose c1: slot comp must be None, eval_scope disposed, cleanup ran once
   c1.dispose()
   assert_false(c1.is_alive())
   assert_eq(c1_cleanups.val, 1)
-  assert_true(rt.signals[c1_id.index()].eval_fn is None)
-  assert_true(rt.signals[c1_id.index()].scheduler is None)
-  assert_eq(rt.signals[c1_id.index()].eval_scope, None)
+  assert_true(rt.signals[c1_id.index()].comp is None)
   assert_eq(rt.diagnostics().active_computeds, 0)
   assert_eq(rt.diagnostics().active_scopes, 0)
   assert_eq(rt.diagnostics().active_edges, 0)
@@ -4052,30 +4116,38 @@ test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on r
   assert_true(slot_cl.owned_signals is None)
   assert_true(slot_cl.owned_effects is None)
 
-  // 4. Scope with only a signal allocates ONLY owned_signals
+  // 4. Scope with 1 signal keeps `owned_signals` as None (inline `sig0`),
+  //    allocating `owned_signals` only upon owning a 2nd signal.
   let s_sig = rt.create_detached_scope()
   let a = s_sig.with_scope(fn() { Atom::new(rt, 7) })
   let slot_sig = rt.scopes[s_sig.id().index()]
   assert_true(slot_sig.children is None)
   assert_true(slot_sig.cleanups is None)
-  assert_true(slot_sig.owned_signals is Some(_))
+  assert_true(slot_sig.sig0_idx >= 0)
+  assert_true(slot_sig.owned_signals is None)
   assert_true(slot_sig.owned_effects is None)
+  ignore(s_sig.with_scope(fn() { Atom::new(rt, 8) }))
+  assert_true(slot_sig.owned_signals is Some(_))
 
-  // 5. Scope with only an effect allocates ONLY owned_effects, and the
-  //    effect's empty eval_scope keeps all 4 arrays as None.
+  // 5. Scope with 1 effect keeps `owned_effects` as None (inline `eff0`),
+  //    and the effect's empty eval_scope keeps all 4 arrays as None;
+  //    owning a 2nd effect allocates `owned_effects`.
   let s_eff = rt.create_detached_scope()
   let eff = s_eff.with_scope(fn() { autorun(rt, fn() { ignore(a.get()) }) })
   let slot_eff = rt.scopes[s_eff.id().index()]
   assert_true(slot_eff.children is None)
   assert_true(slot_eff.cleanups is None)
   assert_true(slot_eff.owned_signals is None)
-  assert_true(slot_eff.owned_effects is Some(_))
+  assert_true(slot_eff.eff0_idx >= 0)
+  assert_true(slot_eff.owned_effects is None)
   let eval_sid = rt.effects[eff.id().index()].eval_scope.unwrap()
   let slot_eval = rt.scopes[eval_sid.index()]
   assert_true(slot_eval.children is None)
   assert_true(slot_eval.cleanups is None)
   assert_true(slot_eval.owned_signals is None)
   assert_true(slot_eval.owned_effects is None)
+  ignore(s_eff.with_scope(fn() { autorun(rt, fn() { ignore(a.get()) }) }))
+  assert_true(slot_eff.owned_effects is Some(_))
   assert_diagnostics_consistent(rt)
 
   // 6. Dispose cleanup-only scope and verify buffer retained (empty) on recycle
@@ -4108,10 +4180,10 @@ test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on r
   // 7. Direct disposal of an empty eval_scope clears eval_owner back-link
   //    through the empty-scope fast path for both Computed and Effect.
   let c_probe = Computed::new(rt, fn() { a.get() + 1 })
-  let c_eval_sid = rt.signals[c_probe.id().index()].eval_scope.unwrap()
+  let c_eval_sid = rt.signals[c_probe.id().index()].comp.unwrap().eval_scope.unwrap()
   assert_true(rt.is_scope_empty(c_eval_sid))
   rt.dispose_scope(c_eval_sid)
-  assert_eq(rt.signals[c_probe.id().index()].eval_scope, None)
+  assert_eq(rt.signals[c_probe.id().index()].comp.unwrap().eval_scope, None)
   assert_false(rt.is_scope_alive(c_eval_sid))
   let e_probe = autorun(rt, fn() { ignore(a.get()) })
   let e_eval_sid = rt.effects[e_probe.id().index()].eval_scope.unwrap()
@@ -4135,8 +4207,8 @@ test "wb: lazy ScopeSlot arrays allocate on demand and retain empty buffers on r
   })
   assert_true(detached_after_self.unwrap().is_alive())
   assert_eq(
-    rt.signals[detached_after_self.unwrap().id().unwrap().index()].owner,
-    None,
+    rt.signals[detached_after_self.unwrap().id().unwrap().index()].owner_idx,
+    -1,
   )
   detached_after_self.unwrap().dispose()
 
@@ -4239,7 +4311,7 @@ test "wb: scope_frame_pool reuse, empty dispose fast path, and non-empty dispose
   assert_false(cleanup_saw_tracking.val)
   assert_eq(rt.effects[track_eff.index()].dep_len, 0)
   let spawned_atom = cleanup_spawned.val.unwrap()
-  assert_eq(rt.signals[spawned_atom.id().unwrap().index()].owner, None)
+  assert_eq(rt.signals[spawned_atom.id().unwrap().index()].owner_idx, -1)
   spawned_atom.dispose()
   rt.dispose_effect(track_eff)
 
@@ -4539,22 +4611,16 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   let a_id = a.id().unwrap()
   let a_slot = rt.signals[a_id.index]
   assert_eq(a_slot.sub_len, 0)
-  assert_eq(a_slot.dep_len, 0)
-  assert_true(a_slot.subscribers is None)
-  assert_true(a_slot.sub_dep_pos is None)
-  assert_true(a_slot.deps is None)
-  assert_true(a_slot.dep_sub_pos is None)
-  assert_true(a_slot.wave_children is None)
+  assert_true(a_slot.comp is None)
+  assert_true(a_slot.sub_buf is None)
 
   let hits1 = Ref(0)
   let e1 = rt.create_manual_effect_for_signal(a_id, fn() { hits1.val += 1 })
   let e1_slot = rt.effects[e1.index]
   assert_eq(a_slot.sub_len, 1)
   assert_eq(e1_slot.dep_len, 1)
-  assert_true(a_slot.subscribers is None)
-  assert_true(a_slot.sub_dep_pos is None)
-  assert_true(e1_slot.deps is None)
-  assert_true(e1_slot.dep_sub_pos is None)
+  assert_true(a_slot.sub_buf is None)
+  assert_true(e1_slot.dep_buf is None)
   assert_eq(rt.diagnostics().active_edges, 1)
   assert_diagnostics_consistent(rt)
 
@@ -4566,8 +4632,8 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   rt.manual_track(e1, a_id)
   assert_eq(a_slot.sub_len, 1)
   assert_eq(e1_slot.dep_len, 1)
-  assert_true(a_slot.subscribers is None)
-  assert_true(e1_slot.deps is None)
+  assert_true(a_slot.sub_buf is None)
+  assert_true(e1_slot.dep_buf is None)
   assert_eq(rt.diagnostics().active_edges, 1)
   assert_diagnostics_consistent(rt)
 
@@ -4578,9 +4644,9 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   let e2 = rt.create_manual_effect_for_signal(a_id, fn() { hits2.val += 1 })
   let e3 = rt.create_manual_effect_for_signal(a_id, fn() { hits3.val += 1 })
   assert_eq(a_slot.sub_len, 3)
-  assert_true(a_slot.subscribers is Some(_))
-  assert_true(rt.effects[e2.index].deps is None)
-  assert_true(rt.effects[e3.index].deps is None)
+  assert_true(a_slot.sub_buf is Some(_))
+  assert_true(rt.effects[e2.index].dep_buf is None)
+  assert_true(rt.effects[e3.index].dep_buf is None)
   assert_diagnostics_consistent(rt)
 
   a.set(12)
@@ -4596,7 +4662,7 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   // Remove e3 (now sub_pos 0): collapses remaining e2 (keep_idx=1) into sub0 and updates e2.dep0_sub_pos = 0
   rt.dispose_effect(e3)
   assert_eq(a_slot.sub_len, 1)
-  assert_eq(a_slot.subscribers.unwrap().length(), 0)
+  assert_eq(a_slot.sub_buf.unwrap().length(), 0)
   assert_eq(rt.effects[e2.index].dep0_sub_pos, 0)
   assert_diagnostics_consistent(rt)
 
@@ -4636,7 +4702,7 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   assert_diagnostics_consistent(rt)
   assert_true(wb_remove_edge(rt, c_id, SubscriberId::from_effect(em)))
   assert_eq(rt.effects[em.index].dep_len, 1)
-  assert_eq(rt.effects[em.index].deps.unwrap().length(), 0)
+  assert_eq(rt.effects[em.index].dep_buf.unwrap().length(), 0)
   assert_diagnostics_consistent(rt)
 
   // Remaining dep `b` still fires; clear_effect_deps unlinks inline dep0 cleanly
@@ -4648,16 +4714,15 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
   assert_diagnostics_consistent(rt)
   rt.dispose_effect(em)
 
-  // 4. 1-dep Computed allocates ZERO adjacency arrays (deps, subscribers, wave_children all None)
+  // 4. 1-dep Computed allocates ZERO adjacency arrays (dep_buf, sub_buf, wave_children all None)
   let comp1 = Computed::new(rt, fn() { b.get() * 2 })
   let c1_slot = rt.signals[comp1.id().index]
-  assert_eq(c1_slot.dep_len, 1)
+  let c1_comp = c1_slot.comp.unwrap()
+  assert_eq(c1_comp.dep_len, 1)
   assert_eq(c1_slot.sub_len, 0)
-  assert_true(c1_slot.deps is None)
-  assert_true(c1_slot.dep_sub_pos is None)
-  assert_true(c1_slot.subscribers is None)
-  assert_true(c1_slot.sub_dep_pos is None)
-  assert_true(c1_slot.wave_children is None)
+  assert_true(c1_comp.dep_buf is None)
+  assert_true(c1_slot.sub_buf is None)
+  assert_true(c1_comp.wave_children is None)
   assert_diagnostics_consistent(rt)
 
   // Dynamic branch transitions on Computed: 1 -> 3 -> 1 -> 0 -> 1 deps
@@ -4672,24 +4737,27 @@ test "wb: inline/lazy SignalSlot & EffectSlot zero-array 1-edge and 0<->1<->2<->
       a.get()
     }
   })
-  assert_eq(rt.signals[dyn_c.id().index].dep_len, 1)
-  assert_true(rt.signals[dyn_c.id().index].deps is None)
+  assert_eq(rt.signals[dyn_c.id().index].comp.unwrap().dep_len, 1)
+  assert_true(rt.signals[dyn_c.id().index].comp.unwrap().dep_buf is None)
   assert_diagnostics_consistent(rt)
 
   mode.set(1)
   assert_eq(dyn_c.get(), 34)
-  assert_eq(rt.signals[dyn_c.id().index].dep_len, 3)
+  assert_eq(rt.signals[dyn_c.id().index].comp.unwrap().dep_len, 3)
   assert_diagnostics_consistent(rt)
 
   mode.set(2)
   assert_eq(dyn_c.get(), 13)
-  assert_eq(rt.signals[dyn_c.id().index].dep_len, 2)
+  assert_eq(rt.signals[dyn_c.id().index].comp.unwrap().dep_len, 2)
   assert_diagnostics_consistent(rt)
 
   mode.set(0)
   assert_eq(dyn_c.get(), 0)
-  assert_eq(rt.signals[dyn_c.id().index].dep_len, 1)
-  assert_eq(rt.signals[dyn_c.id().index].deps.unwrap().length(), 0)
+  assert_eq(rt.signals[dyn_c.id().index].comp.unwrap().dep_len, 1)
+  assert_eq(
+    rt.signals[dyn_c.id().index].comp.unwrap().dep_buf.unwrap().length(),
+    0,
+  )
   assert_diagnostics_consistent(rt)
 
   dyn_c.dispose()
@@ -4750,7 +4818,7 @@ test "wb: mid-phase-3 scheduler flush and disposal preserve in_wave reset for su
     // and e2 must NOT be re-scheduled when Phase 3 reaches it, while its in_wave IS cleared!
     assert_eq(log, ["e1:1", "e2:2"])
     assert_eq(q.pending_count(), 0)
-    assert_false(rt.effects[e2.index()].in_wave)
+    assert_false(rt.effects[e2.index()].in_wave())
     assert_diagnostics_consistent(rt)
 
     // Subsequent update to a2 MUST still queue & schedule e2 (proves in_wave was reset!)
@@ -4869,7 +4937,8 @@ test "wb: run_effect_guarded self-dispose and slot-recycle safety + Atom slot re
       let repl = rt.create_manual_effect(fn() { () })
       // Mark replacement as pending_rerun artificially to verify outer
       // run_effect_guarded_active does NOT clobber the new generation's flags!
-      rt.effects[repl.index()].pending_rerun = true
+      rt.effects[repl.index()].flags = rt.effects[repl.index()].flags |
+        EFF_FLAG_PENDING_RERUN
       replacement_ref.val = Some(repl)
     })
     self_id_ref.val = Some(e)
@@ -4879,8 +4948,9 @@ test "wb: run_effect_guarded self-dispose and slot-recycle safety + Atom slot re
     assert_eq(repl.index(), e.index())
     assert_true(repl.gen() != e.gen())
     assert_true(rt.is_effect_alive(repl))
-    assert_true(rt.effects[repl.index()].pending_rerun)
-    rt.effects[repl.index()].pending_rerun = false
+    assert_true(rt.effects[repl.index()].pending_rerun())
+    rt.effects[repl.index()].flags = rt.effects[repl.index()].flags &
+      EFF_FLAG_PENDING_RERUN.lnot()
     rt.dispose_effect(repl)
     assert_diagnostics_consistent(rt)
 
@@ -5137,7 +5207,7 @@ test "wb: merged #6+#7+#9 lazy scope isolation across notify_signal_slot, flush,
   assert_eq(spawned.length(), 8)
   for i = 0; i < spawned.length(); i = i + 1 {
     let sid = spawned[i].id().unwrap()
-    assert_eq(rt.signals[sid.index].owner, None)
+    assert_eq(rt.signals[sid.index].owner_idx, -1)
     spawned[i].dispose()
   }
 

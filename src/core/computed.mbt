@@ -54,18 +54,22 @@ pub fn[T : Eq] Computed::new(rt : Runtime, getter : () -> T) -> Computed[T] {
   let initial = rt.eval_computed_initial_plain(id, getter)
   let cell = Ref(initial)
   if rt.is_signal_alive(id) {
-    rt.signals[id.index].eval_fn = Some(fn() {
-      let next = getter()
-      if !rt.is_signal_alive(id) {
-        return false
-      }
-      if cell.val == next {
-        false
-      } else {
-        cell.val = next
-        true
-      }
-    })
+    match rt.signals[id.index].comp {
+      Some(c) =>
+        c.eval_fn = Some(fn() {
+          let next = getter()
+          if !rt.is_signal_alive(id) {
+            return false
+          }
+          if cell.val == next {
+            false
+          } else {
+            cell.val = next
+            true
+          }
+        })
+      None => ()
+    }
   }
   { rt, id, cell, }
 }
@@ -83,18 +87,22 @@ pub fn[T] Computed::new_with_eq(
   let initial = rt.eval_computed_initial_plain(id, getter)
   let cell = Ref(initial)
   if rt.is_signal_alive(id) {
-    rt.signals[id.index].eval_fn = Some(fn() {
-      let next = getter()
-      if !rt.is_signal_alive(id) {
-        return false
-      }
-      if eq(cell.val, next) {
-        false
-      } else {
-        cell.val = next
-        true
-      }
-    })
+    match rt.signals[id.index].comp {
+      Some(c) =>
+        c.eval_fn = Some(fn() {
+          let next = getter()
+          if !rt.is_signal_alive(id) {
+            return false
+          }
+          if eq(cell.val, next) {
+            false
+          } else {
+            cell.val = next
+            true
+          }
+        })
+      None => ()
+    }
   }
   { rt, id, cell, }
 }
@@ -109,26 +117,33 @@ pub fn[T] Computed::new_with_options(
   getter : (TrackContext) -> T,
 ) -> Computed[T] {
   let id = rt.alloc_signal(KIND_COMPUTED)
-  rt.signals[id.index].scheduler = scheduler
+  match rt.signals[id.index].comp {
+    Some(c) => c.scheduler = scheduler
+    None => ()
+  }
   let initial = rt.eval_computed_initial(id, getter)
   let cell = Ref(initial)
   if rt.is_signal_alive(id) {
-    rt.signals[id.index].eval_fn = Some(fn() {
-      let eval_scope = match rt.signals[id.index].eval_scope {
-        Some(sid) => sid
-        None => return false
-      }
-      let next = getter({ rt, eval_scope, })
-      if !rt.is_signal_alive(id) {
-        return false
-      }
-      if eq(cell.val, next) {
-        false
-      } else {
-        cell.val = next
-        true
-      }
-    })
+    match rt.signals[id.index].comp {
+      Some(c) =>
+        c.eval_fn = Some(fn() {
+          let eval_scope = match c.eval_scope {
+            Some(sid) => sid
+            None => return false
+          }
+          let next = getter({ rt, eval_scope, })
+          if !rt.is_signal_alive(id) {
+            return false
+          }
+          if eq(cell.val, next) {
+            false
+          } else {
+            cell.val = next
+            true
+          }
+        })
+      None => ()
+    }
   }
   { rt, id, cell, }
 }
@@ -144,15 +159,20 @@ pub fn[T] Computed::try_get(self : Computed[T]) -> T raise CoreError {
   let idx = id.index
   if idx >= 0 && idx < rt.signals.length() {
     let slot = rt.signals[idx]
-    if slot.alive && slot.gen == id.gen {
-      if slot.in_eval_stack > 0 {
-        raise CoreError::CyclicDependency(id)
-      }
-      if slot.state != STATE_CLEAN && slot.scheduler is None {
-        rt.ensure_computed_fresh(id)
+    if slot.is_alive() && slot.gen == id.gen {
+      match slot.comp {
+        Some(c) => {
+          if c.in_eval_stack > 0 {
+            raise CoreError::CyclicDependency(id)
+          }
+          if c.state() != STATE_CLEAN && c.scheduler is None {
+            rt.ensure_computed_fresh(id)
+          }
+        }
+        None => ()
       }
       if rt.tracking_stack.length() > 0 {
-        rt.track_signal_raw(idx, id.gen)
+        rt.track_signal_slot(idx, id.gen, slot)
       }
     }
   }
@@ -168,18 +188,23 @@ pub fn[T] Computed::get(self : Computed[T]) -> T {
   let idx = id.index
   if idx >= 0 && idx < rt.signals.length() {
     let slot = rt.signals[idx]
-    if slot.alive && slot.gen == id.gen {
-      if slot.in_eval_stack > 0 {
-        abort("Cyclic dependency detected in Computed")
-      }
-      if slot.state != STATE_CLEAN && slot.scheduler is None {
-        rt.ensure_computed_fresh(id) catch {
-          CoreError::CyclicDependency(_) =>
+    if slot.is_alive() && slot.gen == id.gen {
+      match slot.comp {
+        Some(c) => {
+          if c.in_eval_stack > 0 {
             abort("Cyclic dependency detected in Computed")
+          }
+          if c.state() != STATE_CLEAN && c.scheduler is None {
+            rt.ensure_computed_fresh(id) catch {
+              CoreError::CyclicDependency(_) =>
+                abort("Cyclic dependency detected in Computed")
+            }
+          }
         }
+        None => ()
       }
       if rt.tracking_stack.length() > 0 {
-        rt.track_signal_raw(idx, id.gen)
+        rt.track_signal_slot(idx, id.gen, slot)
       }
     }
   }

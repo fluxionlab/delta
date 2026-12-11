@@ -35,6 +35,7 @@ priv enum AutoResetPlan[T] {
 priv struct SelectionSpecState[T] {
   source : SelectionSource[T]
   auto_reset : Bool
+  mut slots_scope : @core.OwnerScope?
   mut item_to_indicator : Map[T, @core.Atom[Bool]]
   mut item_to_extra : Map[T, Array[@core.Atom[Bool]]]?
   mut map_capacity_hint : Int32
@@ -42,7 +43,7 @@ priv struct SelectionSpecState[T] {
   mut applied_single : T?
   mut applied_single_indicator : @core.Atom[Bool]?
   mut applied_single_extra : Array[@core.Atom[Bool]]?
-  applied_multi : Map[T, Unit]
+  mut applied_multi : Map[T, Unit]
 }
 
 ///|
@@ -91,6 +92,10 @@ fn[T] splice_array(
     while arr.length() > new_len {
       ignore(arr.pop())
     }
+    if arr.is_empty() ||
+      (arr.capacity() > 64 && arr.length() * 4 <= arr.capacity()) {
+      arr.shrink_to_fit()
+    }
   }
 }
 
@@ -125,6 +130,7 @@ fn[T : Hash + Eq] SelectionSpecState::new(
   {
     source: selected,
     auto_reset,
+    slots_scope: None,
     item_to_indicator: Map([]),
     item_to_extra: None,
     map_capacity_hint: 4,
@@ -137,14 +143,49 @@ fn[T : Hash + Eq] SelectionSpecState::new(
 }
 
 ///|
-fn[T] SelectionSpecState::clear_state(self : SelectionSpecState[T]) -> Unit {
-  self.item_to_indicator.clear()
+fn[T] SelectionSpecState::ensure_slots_scope(
+  self : SelectionSpecState[T],
+  rt : @core.Runtime,
+) -> @core.OwnerScope {
+  match self.slots_scope {
+    Some(sc) =>
+      if sc.is_alive() {
+        sc
+      } else {
+        let ns = rt.create_scope()
+        self.slots_scope = Some(ns)
+        ns
+      }
+    None => {
+      let ns = rt.create_scope()
+      self.slots_scope = Some(ns)
+      ns
+    }
+  }
+}
+
+///|
+fn[T : Hash + Eq] SelectionSpecState::clear_state(
+  self : SelectionSpecState[T],
+) -> Unit {
+  match self.slots_scope {
+    Some(sc) => {
+      self.slots_scope = None
+      if sc.is_alive() {
+        sc.dispose()
+      }
+    }
+    None => ()
+  }
+  self.item_to_indicator = Map([])
+  self.map_capacity_hint = 4
   self.item_to_extra = None
   self.slot_indicators.clear()
+  self.slot_indicators.shrink_to_fit()
   self.applied_single = None
   self.applied_single_indicator = None
   self.applied_single_extra = None
-  self.applied_multi.clear()
+  self.applied_multi = Map([])
 }
 
 ///|
@@ -247,7 +288,9 @@ fn[T : Hash + Eq] SelectionSpecState::register_indicator(
   rt : @core.Runtime,
   item : T,
 ) -> @core.Atom[Bool] {
-  match self.source {
+  let sc = self.ensure_slots_scope(rt)
+  rt.enter_scope(sc)
+  let ind = match self.source {
     Single(_) => {
       let is_sel = match self.applied_single {
         Some(v) => v == item
@@ -265,6 +308,8 @@ fn[T : Hash + Eq] SelectionSpecState::register_indicator(
       ind
     }
   }
+  rt.exit_scope()
+  ind
 }
 
 ///|
@@ -279,6 +324,8 @@ fn[T : Hash + Eq] SelectionSpecState::register_and_append_entries(
     return entries
   }
   self.slot_indicators.reserve_capacity(self.slot_indicators.length() + len)
+  let sc = self.ensure_slots_scope(rt)
+  rt.enter_scope(sc)
   match self.source {
     Single(_) =>
       match self.applied_single {
@@ -323,6 +370,7 @@ fn[T : Hash + Eq] SelectionSpecState::register_and_append_entries(
         }
       }
   }
+  rt.exit_scope()
   entries
 }
 
@@ -529,6 +577,9 @@ fn[T : Hash + Eq] SelectionSpecState::apply_multi_patch(
     }
     @patch.SetPatch::Delete(item) => {
       self.applied_multi.remove(item)
+      if self.applied_multi.is_empty() {
+        self.applied_multi = Map([])
+      }
       self.set_item_indicators(item, false)
     }
     @patch.SetPatch::Replace(added~, deleted~) => {
@@ -541,6 +592,9 @@ fn[T : Hash + Eq] SelectionSpecState::apply_multi_patch(
         let a = added[i]
         self.applied_multi.set(a, ())
         self.set_item_indicators(a, true)
+      }
+      if self.applied_multi.is_empty() {
+        self.applied_multi = Map([])
       }
     }
   }
@@ -601,6 +655,9 @@ fn[T : Hash + Eq] SelectionSpecState::apply_multi_patch_run(
     if now_sel != was_sel {
       self.set_item_indicators(item, now_sel)
     }
+  }
+  if self.applied_multi.is_empty() {
+    self.applied_multi = Map([])
   }
 }
 
@@ -744,43 +801,48 @@ fn[T : Hash + Eq] SelectionSpecState::apply_splice(
   }
   let ins_len = inserted.length()
   let new_inds : Array[@core.Atom[Bool]] = Array(capacity=ins_len)
-  match self.source {
-    Single(_) =>
-      match self.applied_single {
-        None =>
+  if ins_len > 0 {
+    let sc = self.ensure_slots_scope(rt)
+    rt.enter_scope(sc)
+    match self.source {
+      Single(_) =>
+        match self.applied_single {
+          None =>
+            for i = 0; i < ins_len; i = i + 1 {
+              let ind = @core.Atom::new_with_eq(rt, false, bool_eq)
+              self.insert_indicator(inserted[i], ind, false)
+              new_inds.push(ind)
+            }
+          Some(sel_val) =>
+            for i = 0; i < ins_len; i = i + 1 {
+              let item = inserted[i]
+              let is_sel = item == sel_val
+              let ind = @core.Atom::new_with_eq(rt, is_sel, bool_eq)
+              self.insert_indicator(item, ind, is_sel)
+              new_inds.push(ind)
+            }
+        }
+      Multi(_) =>
+        if self.applied_multi.is_empty() {
           for i = 0; i < ins_len; i = i + 1 {
             let ind = @core.Atom::new_with_eq(rt, false, bool_eq)
             self.insert_indicator(inserted[i], ind, false)
             new_inds.push(ind)
           }
-        Some(sel_val) =>
+        } else {
           for i = 0; i < ins_len; i = i + 1 {
             let item = inserted[i]
-            let is_sel = item == sel_val
-            let ind = @core.Atom::new_with_eq(rt, is_sel, bool_eq)
-            self.insert_indicator(item, ind, is_sel)
+            let ind = @core.Atom::new_with_eq(
+              rt,
+              self.applied_multi.contains(item),
+              bool_eq,
+            )
+            self.insert_indicator(item, ind, false)
             new_inds.push(ind)
           }
-      }
-    Multi(_) =>
-      if self.applied_multi.is_empty() {
-        for i = 0; i < ins_len; i = i + 1 {
-          let ind = @core.Atom::new_with_eq(rt, false, bool_eq)
-          self.insert_indicator(inserted[i], ind, false)
-          new_inds.push(ind)
         }
-      } else {
-        for i = 0; i < ins_len; i = i + 1 {
-          let item = inserted[i]
-          let ind = @core.Atom::new_with_eq(
-            rt,
-            self.applied_multi.contains(item),
-            bool_eq,
-          )
-          self.insert_indicator(item, ind, false)
-          new_inds.push(ind)
-        }
-      }
+    }
+    rt.exit_scope()
   }
   splice_array(self.slot_indicators, start, del_len, new_inds)
   new_inds
@@ -801,15 +863,30 @@ fn[T : Hash + Eq] SelectionSpecState::apply_set_at(
 }
 
 ///|
-fn[T] SelectionSpecState::dispose_all_slots(
+fn[T : Hash + Eq] SelectionSpecState::dispose_all_slots(
   self : SelectionSpecState[T],
 ) -> Unit {
-  for i = 0; i < self.slot_indicators.length(); i = i + 1 {
-    self.slot_indicators[i].dispose()
+  match self.slots_scope {
+    Some(sc) => {
+      self.slots_scope = None
+      if sc.is_alive() {
+        sc.dispose()
+      } else {
+        for i = 0; i < self.slot_indicators.length(); i = i + 1 {
+          self.slot_indicators[i].dispose()
+        }
+      }
+    }
+    None =>
+      for i = 0; i < self.slot_indicators.length(); i = i + 1 {
+        self.slot_indicators[i].dispose()
+      }
   }
   self.slot_indicators.clear()
-  self.item_to_indicator.clear()
+  self.slot_indicators.shrink_to_fit()
+  self.item_to_indicator = Map([])
   self.item_to_extra = None
+  self.map_capacity_hint = 4
   self.applied_single_indicator = None
   self.applied_single_extra = None
 }
@@ -938,6 +1015,14 @@ pub fn[T : Hash + Eq] create_selection(
                   } else {
                     ignore(spec.slot_indicators.remove(start))
                     writer.remove_at(start)
+                  }
+                  if spec.slot_indicators.is_empty() ||
+                    (
+                      spec.slot_indicators.capacity() > 64 &&
+                      spec.slot_indicators.length() * 4 <=
+                      spec.slot_indicators.capacity()
+                    ) {
+                    spec.slot_indicators.shrink_to_fit()
                   }
                   spec.finish_auto_reset(plan)
                 } else if del_len == 0 && ins_len == 1 {

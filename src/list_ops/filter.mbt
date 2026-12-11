@@ -5,6 +5,7 @@ priv struct FilterSlot[T] {
   mut matched : Bool
   mut alive : Bool
   mut has_effect : Bool
+  mut effect : @core.EffectHandle?
   mut item_scope : @core.OwnerScope?
 }
 
@@ -12,15 +13,24 @@ priv struct FilterSlot[T] {
 fn[T] dispose_filter_slot(
   slot : FilterSlot[T],
   reactive_slot_count : Ref[Int32],
+  custom_scope_count : Ref[Int32],
 ) -> Unit {
   slot.alive = false
   if slot.has_effect {
     slot.has_effect = false
     reactive_slot_count.val -= 1
   }
+  match slot.effect {
+    Some(eff) => {
+      slot.effect = None
+      eff.dispose()
+    }
+    None => ()
+  }
   match slot.item_scope {
     Some(sc) => {
       slot.item_scope = None
+      custom_scope_count.val -= 1
       sc.dispose()
     }
     None => ()
@@ -64,6 +74,8 @@ fn[T] filter_with_slots(
   let rt = source.runtime()
   let in_initial_compute : Ref[Bool] = Ref(false)
   let reactive_slot_count : Ref[Int32] = Ref(0)
+  let custom_scope_count : Ref[Int32] = Ref(0)
+  let items_scope : Ref[@core.OwnerScope?] = Ref(None)
   let probe_scope : Ref[@core.OwnerScope?] = Ref(None)
   let probe_deps : Array[@core.SignalId] = []
   let dispose_all_slots = fn() -> Unit {
@@ -74,14 +86,51 @@ fn[T] filter_with_slots(
       }
       None => ()
     }
+    clear_and_release(probe_deps)
     if slots.is_empty() {
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
       return
     }
-    let snapshot = slots.copy()
-    clear_and_release(slots)
-    for i = 0; i < snapshot.length(); i = i + 1 {
-      dispose_filter_slot(snapshot[i], reactive_slot_count)
+    if custom_scope_count.val > 0 {
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
+      let snapshot = slots.copy()
+      clear_and_release(slots)
+      for i = 0; i < snapshot.length(); i = i + 1 {
+        let s = snapshot[i]
+        s.alive = false
+        s.effect = None
+        s.has_effect = false
+        match s.item_scope {
+          Some(sc) => {
+            s.item_scope = None
+            sc.dispose()
+          }
+          None => ()
+        }
+      }
+    } else {
+      clear_and_release(slots)
+      match items_scope.val {
+        Some(isc) => {
+          items_scope.val = None
+          isc.dispose()
+        }
+        None => ()
+      }
     }
+    custom_scope_count.val = 0
     reactive_slot_count.val = 0
   }
   let get_probe_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
@@ -105,6 +154,27 @@ fn[T] filter_with_slots(
       }
     }
   }
+  let get_items_scope = fn(eval_scope : @core.OwnerScope) -> @core.OwnerScope {
+    match items_scope.val {
+      Some(isc) =>
+        if isc.is_alive() {
+          isc
+        } else {
+          rt.enter_scope(eval_scope)
+          let ns = rt.create_scope()
+          rt.exit_scope()
+          items_scope.val = Some(ns)
+          ns
+        }
+      None => {
+        rt.enter_scope(eval_scope)
+        let ns = rt.create_scope()
+        rt.exit_scope()
+        items_scope.val = Some(ns)
+        ns
+      }
+    }
+  }
   let make_slot = fn(
     eval_scope : @core.OwnerScope,
     writer : @list.RxListWriter[T],
@@ -120,24 +190,69 @@ fn[T] filter_with_slots(
     rt.exit_scope()
     let has_deps = !probe_deps.is_empty()
     let is_empty = rt.is_scope_empty(ps.id())
-    if !has_deps && is_empty && ps.is_alive() {
+    let alive = ps.is_alive()
+    if !has_deps && is_empty && alive {
       {
         item,
         src_idx: initial_src_idx,
         matched,
         alive: true,
         has_effect: false,
+        effect: None,
         item_scope: None,
       }
+    } else if has_deps && is_empty && alive {
+      let slot : FilterSlot[T] = {
+        item,
+        src_idx: initial_src_idx,
+        matched,
+        alive: true,
+        has_effect: true,
+        effect: None,
+        item_scope: None,
+      }
+      reactive_slot_count.val += 1
+      let isc = get_items_scope(eval_scope)
+      rt.enter_scope(isc)
+      let eff = rt.attach_probed_autorun_plain(scheduler?, probe_deps, fn() {
+        if !slot.alive || !writer.is_alive() {
+          return
+        }
+        let next_matched = predicate(slot.item)
+        if !slot.alive || !writer.is_alive() {
+          return
+        }
+        if next_matched == slot.matched {
+          return
+        }
+        if in_initial_compute.val {
+          slot.matched = next_matched
+          return
+        }
+        let out_idx = count_matched_before(slots, slot.src_idx)
+        slot.matched = next_matched
+        rt.enter_untrack()
+        if next_matched {
+          ignore(writer.splice(out_idx, 0, inserted=[slot.item]))
+        } else {
+          ignore(writer.splice(out_idx, 1))
+        }
+        rt.exit_untrack()
+      })
+      rt.exit_scope()
+      slot.effect = Some(eff)
+      probe_deps.clear()
+      slot
     } else {
       probe_scope.val = None
-      let alive = ps.is_alive()
+      custom_scope_count.val += 1
       let slot : FilterSlot[T] = {
         item,
         src_idx: initial_src_idx,
         matched,
         alive,
         has_effect: false,
+        effect: None,
         item_scope: Some(ps),
       }
       if has_deps && alive {
@@ -207,7 +322,7 @@ fn[T] filter_with_slots(
         }
         let slot = make_slot(eval_scope, writer, items[i], i)
         if !writer.is_alive() {
-          dispose_filter_slot(slot, reactive_slot_count)
+          dispose_filter_slot(slot, reactive_slot_count, custom_scope_count)
           break
         }
         slots.push(slot)
@@ -228,16 +343,45 @@ fn[T] filter_with_slots(
             let actual_del = deleted.length()
             let ins_len = inserted.length()
             let cur_len = slots.length()
-            // Fast path 1: single tail push.
-            if actual_del == 0 && ins_len == 1 && start == cur_len {
-              let slot = make_slot(eval_scope, writer, inserted[0], cur_len)
-              if !writer.is_alive() {
-                dispose_filter_slot(slot, reactive_slot_count)
-                return @patch.PatchApplyResult::Applied
-              }
-              slots.push(slot)
-              if slot.matched {
-                writer.push(slot.item)
+            // Fast path 1: tail push / append (zero intermediate array).
+            if actual_del == 0 && start == cur_len {
+              if ins_len == 1 {
+                let slot = make_slot(eval_scope, writer, inserted[0], cur_len)
+                if !writer.is_alive() {
+                  dispose_filter_slot(
+                    slot, reactive_slot_count, custom_scope_count,
+                  )
+                  return @patch.PatchApplyResult::Applied
+                }
+                slots.push(slot)
+                if slot.matched {
+                  writer.push(slot.item)
+                }
+              } else if ins_len > 1 {
+                let new_matched : Array[T] = []
+                for i = 0; i < ins_len; i = i + 1 {
+                  let slot = make_slot(
+                    eval_scope,
+                    writer,
+                    inserted[i],
+                    cur_len + i,
+                  )
+                  if !writer.is_alive() {
+                    dispose_filter_slot(
+                      slot, reactive_slot_count, custom_scope_count,
+                    )
+                    return @patch.PatchApplyResult::Applied
+                  }
+                  slots.push(slot)
+                  if slot.matched {
+                    new_matched.push(slot.item)
+                  }
+                }
+                if !new_matched.is_empty() {
+                  ignore(
+                    writer.splice(writer.peek_length(), 0, inserted=new_matched),
+                  )
+                }
               }
               continue
             }
@@ -245,7 +389,9 @@ fn[T] filter_with_slots(
             if actual_del == 1 && ins_len == 0 && start == cur_len - 1 {
               let removed = pop_released(slots).unwrap()
               let was_matched = removed.matched
-              dispose_filter_slot(removed, reactive_slot_count)
+              dispose_filter_slot(
+                removed, reactive_slot_count, custom_scope_count,
+              )
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
               }
@@ -272,7 +418,11 @@ fn[T] filter_with_slots(
                 deleted_slots.push(slots[i])
               }
               for i = 0; i < deleted_slots.length(); i = i + 1 {
-                dispose_filter_slot(deleted_slots[i], reactive_slot_count)
+                dispose_filter_slot(
+                  deleted_slots[i],
+                  reactive_slot_count,
+                  custom_scope_count,
+                )
               }
               if !writer.is_alive() {
                 return @patch.PatchApplyResult::Applied
@@ -292,7 +442,11 @@ fn[T] filter_with_slots(
             }
             if !writer.is_alive() {
               for i = 0; i < new_slots.length(); i = i + 1 {
-                dispose_filter_slot(new_slots[i], reactive_slot_count)
+                dispose_filter_slot(
+                  new_slots[i],
+                  reactive_slot_count,
+                  custom_scope_count,
+                )
               }
               return @patch.PatchApplyResult::Applied
             }
@@ -310,13 +464,19 @@ fn[T] filter_with_slots(
           }
           @patch.ListPatch::SetAt(index~, old_value=_, new_value~) => {
             let old_matched = slots[index].matched
-            dispose_filter_slot(slots[index], reactive_slot_count)
+            dispose_filter_slot(
+              slots[index],
+              reactive_slot_count,
+              custom_scope_count,
+            )
             if !writer.is_alive() {
               return @patch.PatchApplyResult::Applied
             }
             let new_slot = make_slot(eval_scope, writer, new_value, index)
             if !writer.is_alive() {
-              dispose_filter_slot(new_slot, reactive_slot_count)
+              dispose_filter_slot(
+                new_slot, reactive_slot_count, custom_scope_count,
+              )
               return @patch.PatchApplyResult::Applied
             }
             slots[index] = new_slot
@@ -390,7 +550,9 @@ fn[T] filter_with_slots(
               }
               let slot = make_slot(eval_scope, writer, new_items[i], i)
               if !writer.is_alive() {
-                dispose_filter_slot(slot, reactive_slot_count)
+                dispose_filter_slot(
+                  slot, reactive_slot_count, custom_scope_count,
+                )
                 return @patch.PatchApplyResult::Applied
               }
               slots.push(slot)

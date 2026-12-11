@@ -17,11 +17,11 @@
 pub struct RxMap[K, V] {
   priv rt : @core.Runtime
   priv own_scope : @core.OwnerScope
-  priv data : Map[K, V]
+  priv mut data : Map[K, V]
   priv eq : (V, V) -> Bool
   priv iterate_sig : @core.SignalId
   priv patch_channel : @patch.PatchChannel[@patch.MapPatch[K, V]]
-  priv key_sigs : Map[K, @core.SignalId]
+  priv key_sigs : Ref[Map[K, @core.SignalId]]
   priv size_atom : Ref[@core.Atom[Int32]?]
   priv keys_view : Ref[@list.RxList[K]?]
   priv values_view : Ref[@list.RxList[V]?]
@@ -52,7 +52,7 @@ fn[K : Hash + Eq, V] RxMap::new_internal(
     )
     (sig, ch)
   })
-  let key_sigs : Map[K, @core.SignalId] = Map([])
+  let key_sigs : Ref[Map[K, @core.SignalId]] = Ref(Map([]))
   let size_atom : Ref[@core.Atom[Int32]?] = Ref(None)
   let keys_view : Ref[@list.RxList[K]?] = Ref(None)
   let values_view : Ref[@list.RxList[V]?] = Ref(None)
@@ -61,7 +61,7 @@ fn[K : Hash + Eq, V] RxMap::new_internal(
   let alive = Ref(true)
   own_scope.on_cleanup(fn() {
     alive.val = false
-    key_sigs.clear()
+    key_sigs.val = Map([])
     size_atom.val = None
     keys_view.val = None
     values_view.val = None
@@ -183,7 +183,7 @@ fn[K : Hash + Eq, V] RxMap::alloc_key_sig(
       match self.rt.current_scope() {
         Some(_) => {
           let sig = self.rt.create_custom_signal()
-          self.key_sigs.set(key, sig)
+          self.key_sigs.val.set(key, sig)
           Some(sig)
         }
         None => None
@@ -195,7 +195,7 @@ fn[K : Hash + Eq, V] RxMap::alloc_key_sig(
 ///|
 fn[K : Hash + Eq, V] RxMap::track_key(self : RxMap[K, V], key : K) -> Unit {
   if self.rt.is_tracking() && self.is_alive() {
-    let sig = match self.key_sigs.get(key) {
+    let sig = match self.key_sigs.val.get(key) {
       Some(existing) =>
         if self.rt.is_signal_alive(existing) {
           Some(existing)
@@ -213,7 +213,7 @@ fn[K : Hash + Eq, V] RxMap::track_key(self : RxMap[K, V], key : K) -> Unit {
 
 ///|
 fn[K : Hash + Eq, V] RxMap::notify_key(self : RxMap[K, V], key : K) -> Unit {
-  match self.key_sigs.get(key) {
+  match self.key_sigs.val.get(key) {
     Some(sig) => if self.rt.is_signal_alive(sig) { self.rt.notify_signal(sig) }
     None => ()
   }
@@ -358,7 +358,7 @@ fn[K : Hash + Eq, V] RxMap::set_unchecked(
       let has_iter = self.rt.has_subscribers(self.iterate_sig)
       let has_patch = self.has_patch_observers()
       if !has_iter && !has_patch {
-        if !self.key_sigs.is_empty() {
+        if !self.key_sigs.val.is_empty() {
           self.notify_key(key)
         }
         return
@@ -367,7 +367,7 @@ fn[K : Hash + Eq, V] RxMap::set_unchecked(
       if has_iter {
         self.rt.notify_signal(self.iterate_sig)
       }
-      if !self.key_sigs.is_empty() {
+      if !self.key_sigs.val.is_empty() {
         self.notify_key(key)
       }
       if has_patch {
@@ -381,7 +381,7 @@ fn[K : Hash + Eq, V] RxMap::set_unchecked(
       self.data.set(key, value)
       let has_size = self.size_atom.val is Some(_)
       let has_iter = self.rt.has_subscribers(self.iterate_sig)
-      let has_keys = !self.key_sigs.is_empty()
+      let has_keys = !self.key_sigs.val.is_empty()
       let has_patch = self.has_patch_observers()
       if !has_size && !has_iter && !has_keys && !has_patch {
         return
@@ -419,9 +419,12 @@ fn[K : Hash + Eq, V] RxMap::delete_unchecked(
   match self.data.get(key) {
     Some(old_value) => {
       self.data.remove(key)
+      if self.data.is_empty() {
+        self.data = Map([])
+      }
       let has_size = self.size_atom.val is Some(_)
       let has_iter = self.rt.has_subscribers(self.iterate_sig)
-      let has_keys = !self.key_sigs.is_empty()
+      let has_keys = !self.key_sigs.val.is_empty()
       let has_patch = self.has_patch_observers()
       if !has_size && !has_iter && !has_keys && !has_patch {
         return
@@ -456,10 +459,10 @@ fn[K : Hash + Eq, V] RxMap::clear_unchecked(self : RxMap[K, V]) -> Unit {
   }
   self.rt.batch(fn() {
     let deleted = self.peek_entries()
-    self.data.clear()
+    self.data = Map([])
     self.sync_size()
     self.rt.notify_signal(self.iterate_sig)
-    if !self.key_sigs.is_empty() {
+    if !self.key_sigs.val.is_empty() {
       for i = 0; i < deleted.length(); i = i + 1 {
         self.notify_key(deleted[i].0)
       }
@@ -513,9 +516,12 @@ fn[K : Hash + Eq, V] RxMap::replace_unchecked(
       let (k, next_v) = added[i]
       self.data.set(k, next_v)
     }
+    if self.data.is_empty() {
+      self.data = Map([])
+    }
     self.sync_size()
     self.rt.notify_signal(self.iterate_sig)
-    if !self.key_sigs.is_empty() {
+    if !self.key_sigs.val.is_empty() {
       for i = 0; i < updated.length(); i = i + 1 {
         self.notify_key(updated[i].0)
       }

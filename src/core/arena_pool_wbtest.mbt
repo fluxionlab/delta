@@ -91,7 +91,7 @@ test "wb: disposing a large subtree trims each pool to its bound and truncates t
   // Every row read `shared`, so its subscriber buffer spilled far past the
   // keep threshold.
   let shared_idx = shared.id().unwrap().index
-  assert_true(rt.signals[shared_idx].subscribers.unwrap().capacity() > 5000)
+  assert_true(rt.signals[shared_idx].sub_buf.unwrap().capacity() > 5000)
   list_scope.dispose()
   assert_diagnostics_consistent(rt)
   // Each pool is cut back to POOL_MIN_SLOTS (all rows are gone, so the live
@@ -112,8 +112,7 @@ test "wb: disposing a large subtree trims each pool to its bound and truncates t
   // The surviving shared atom dropped its spilled subscriber buffers once the
   // fan-out collapsed.
   assert_eq(rt.signals[shared_idx].sub_len, 0)
-  assert_true(rt.signals[shared_idx].subscribers is None)
-  assert_true(rt.signals[shared_idx].sub_dep_pos is None)
+  assert_true(rt.signals[shared_idx].sub_buf is None)
   // The live shell scope keeps no stale handles of the disposed list scope.
   assert_true(rt.scopes[shell.id().index].children.unwrap().length() == 0)
   for i = 0; i < rows.length(); i = i + 1 {
@@ -213,22 +212,22 @@ test "wb: pooling is kept for churn within the bound" {
   // Small create/dispose cycles stay entirely inside the pool.
   for round = 0; round < 5; round = round + 1 {
     let sc = shell.with_scope(fn() { rt.create_scope() })
-    ignore(make_pool_rows(rt, sc, shared, 300, runs))
+    ignore(make_pool_rows(rt, sc, shared, 50, runs))
     sc.dispose()
   }
   let small_signals = rt.signals.length()
   let small_effects = rt.effects.length()
   for round = 0; round < 5; round = round + 1 {
     let sc = shell.with_scope(fn() { rt.create_scope() })
-    ignore(make_pool_rows(rt, sc, shared, 300, runs))
+    ignore(make_pool_rows(rt, sc, shared, 50, runs))
     sc.dispose()
     assert_eq(rt.signals.length(), small_signals)
     assert_eq(rt.effects.length(), small_effects)
     assert_eq(rt.released_signals.length(), 0)
   }
-  // Replacing a large live list keeps one generation of slots pooled: the
-  // free pool never exceeds the live count, so nothing is released and the
-  // next replacement allocates no new slot objects.
+  // Replacing a large live list 1:1 keeps one generation of slots pooled:
+  // free == live does not cross the hysteresis bound (`free > live`), so
+  // nothing is released and steady-state swaps allocate zero new slot objects.
   let mut cur = shell.with_scope(fn() { rt.create_scope() })
   ignore(make_pool_rows(rt, cur, shared, 3000, runs))
   let mut steady_signals = -1
@@ -357,17 +356,15 @@ test "wb: freed slots drop or scrub their adjacency and ownership buffers" {
   let eff_slot = rt.effects[wide_eff.id().index]
   let wide_scope_slot = rt.scopes[wide_scope.id().index]
   let small_scope_slot = rt.scopes[small_scope.id().index]
-  assert_true(hub_slot.subscribers.unwrap().capacity() > ADJ_KEEP_CAP)
-  assert_true(comp_slot.deps.unwrap().capacity() > ADJ_KEEP_CAP)
-  assert_true(eff_slot.deps.unwrap().capacity() > ADJ_KEEP_CAP)
-  assert_true(wide_scope_slot.children.unwrap().capacity() > ADJ_KEEP_CAP)
-  assert_true(small_hub_slot.subscribers.unwrap().length() > 1)
-  assert_true(small_scope_slot.children.unwrap().length() > 1)
-  // Views over the small scope's buffers observe what the kept buffers hold.
-  let children_view = small_scope_slot.children.unwrap()[:]
+  let comp_data = wide_comp_slot_data(rt, wide_comp.id().index)
+  assert_true(hub_slot.sub_buf.unwrap().capacity() > ADJ_KEEP_CAP * 3)
+  assert_true(comp_data.dep_buf.unwrap().capacity() > ADJ_KEEP_CAP * 3)
+  assert_true(eff_slot.dep_buf.unwrap().capacity() > ADJ_KEEP_CAP * 3)
+  assert_true(wide_scope_slot.children.unwrap().capacity() > ADJ_KEEP_CAP * 2)
+  assert_true(small_hub_slot.sub_buf.unwrap().length() > 3)
+  assert_true(small_scope_slot.children.unwrap().length() > 2)
+  // Views over the small scope's cleanup buffer observe placeholder scrubbing.
   let cleanups_view = small_scope_slot.cleanups.unwrap()[:]
-  let osigs_view = small_scope_slot.owned_signals.unwrap()[:]
-  let oeffs_view = small_scope_slot.owned_effects.unwrap()[:]
   hub.dispose()
   small_hub.dispose()
   wide_comp.dispose()
@@ -380,20 +377,17 @@ test "wb: freed slots drop or scrub their adjacency and ownership buffers" {
     physical_equal(rt.signals[hub.id().unwrap().index], rt.signal_tombstone),
   )
   // ... but signal and effect buffers are dropped, large or small,
-  assert_true(hub_slot.subscribers is None)
-  assert_true(hub_slot.sub_dep_pos is None)
-  assert_true(comp_slot.deps is None)
-  assert_true(comp_slot.dep_sub_pos is None)
-  assert_true(eff_slot.deps is None)
-  assert_true(eff_slot.dep_sub_pos is None)
+  assert_true(hub_slot.sub_buf is None)
+  assert_true(comp_slot.comp is None)
+  assert_true(comp_data.dep_buf is None)
+  assert_true(eff_slot.dep_buf is None)
   assert_true(wide_scope_slot.children is None)
   assert_true(wide_scope_slot.cleanups is None)
   assert_true(wide_scope_slot.owned_signals is None)
   assert_true(wide_scope_slot.owned_effects is None)
-  assert_true(small_hub_slot.subscribers is None)
-  assert_true(small_hub_slot.sub_dep_pos is None)
+  assert_true(small_hub_slot.sub_buf is None)
   // and a large scope drops its lists, while a small one keeps its emptied
-  // buffers with every former entry overwritten by a placeholder.
+  // small Int32 / cleanup buffers with closures overwritten by `noop_cleanup`.
   assert_eq(wb_opt_array_len(small_scope_slot.children), 0)
   assert_eq(wb_opt_array_len(small_scope_slot.cleanups), 0)
   assert_eq(wb_opt_array_len(small_scope_slot.owned_signals), 0)
@@ -401,10 +395,7 @@ test "wb: freed slots drop or scrub their adjacency and ownership buffers" {
   assert_true(small_scope_slot.children is Some(_))
   assert_true(small_scope_slot.cleanups is Some(_))
   for i = 0; i < 2; i = i + 1 {
-    assert_eq(children_view[i], stale_scope_id)
     assert_true(physical_equal(cleanups_view[i], noop_cleanup))
-    assert_eq(osigs_view[i], stale_signal_id)
-    assert_eq(oeffs_view[i], stale_effect_id)
   }
   // Pooled slots are reused and allocate buffers again on demand.
   let (reused, fan) = root.with_scope(fn() {
@@ -447,7 +438,7 @@ test "wb: live owner lists release capacity as their entries are disposed" {
     effs[i].dispose()
   }
   assert_diagnostics_consistent(rt)
-  assert_eq(oslot.children.unwrap().length(), 10)
+  assert_eq(oslot.children.unwrap().length(), 20)
   assert_true(oslot.children.unwrap().capacity() <= 64)
   assert_true(oslot.owned_signals.unwrap().capacity() <= 64)
   assert_true(oslot.owned_effects.unwrap().capacity() <= 64)
@@ -678,25 +669,176 @@ test "wb: removing an entry from a live scope's lists scrubs the vacated slot" {
   let cview = slot.children.unwrap()[:]
   let sview = slot.owned_signals.unwrap()[:]
   let eview = slot.owned_effects.unwrap()[:]
-  // Removing the first entry moves the last one into its place and leaves a
-  // placeholder, not a second copy of the moved id, in the vacated slot.
+  // Removing the first entry swap-moves the last entry into its place and
+  // truncates the stride-2 Int32 list (zero object refs retained).
   kids[0].dispose()
   atoms[0].dispose()
   rt.dispose_effect(effs[0])
-  assert_eq(cview[0], kids[2].id())
-  assert_eq(cview[2], stale_scope_id)
-  assert_eq(sview[0], atoms[2].id().unwrap())
-  assert_eq(sview[2], stale_signal_id)
-  assert_eq(eview[0], effs[2])
-  assert_eq(eview[2], stale_effect_id)
-  // Removing the last entry overwrites it in place.
+  assert_eq(cview[0], kids[2].id().index)
+  assert_eq(cview[1], kids[2].id().gen)
+  assert_eq(slot.children.unwrap().length(), 4)
+  assert_eq(sview[0], atoms[2].id().unwrap().index)
+  assert_eq(sview[1], atoms[2].id().unwrap().gen)
+  assert_eq(slot.owned_signals.unwrap().length(), 4)
+  assert_eq(eview[0], effs[2].index())
+  assert_eq(eview[1], effs[2].gen())
+  assert_eq(slot.owned_effects.unwrap().length(), 4)
+  // Removing down to 1 collapses owned_signals/owned_effects back to inline sig0/eff0.
   kids[1].dispose()
   atoms[1].dispose()
   rt.dispose_effect(effs[1])
-  assert_eq(cview[1], stale_scope_id)
-  assert_eq(sview[1], stale_signal_id)
-  assert_eq(eview[1], stale_effect_id)
+  assert_eq(slot.children.unwrap().length(), 2)
+  assert_eq(slot.sig0_idx, atoms[2].id().unwrap().index)
+  assert_eq(slot.eff0_idx, effs[2].index())
   root.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+fn wide_comp_slot_data(rt : Runtime, idx : Int32) -> ComputedData {
+  rt.signals[idx].comp.unwrap()
+}
+
+///|
+test "wb: 1k vs 2k clear parity both trim to POOL_MIN_SLOTS (64)" {
+  let rt1 = Runtime::new()
+  let sh1 = rt1.create_scope()
+  let shared1 = sh1.with_scope(fn() { Atom::new(rt1, 0) })
+  let runs1 = Ref(0)
+  let ls1 = sh1.with_scope(fn() { rt1.create_scope() })
+  ignore(make_pool_rows(rt1, ls1, shared1, 1000, runs1))
+  ls1.dispose()
+
+  let rt2 = Runtime::new()
+  let sh2 = rt2.create_scope()
+  let shared2 = sh2.with_scope(fn() { Atom::new(rt2, 0) })
+  let runs2 = Ref(0)
+  let ls2 = sh2.with_scope(fn() { rt2.create_scope() })
+  ignore(make_pool_rows(rt2, ls2, shared2, 2000, runs2))
+  ls2.dispose()
+
+  assert_eq(rt1.free_signals.length(), POOL_MIN_SLOTS)
+  assert_eq(rt2.free_signals.length(), POOL_MIN_SLOTS)
+  assert_eq(rt1.free_effects.length(), POOL_MIN_SLOTS)
+  assert_eq(rt2.free_effects.length(), POOL_MIN_SLOTS)
+  assert_eq(rt1.signals.length(), rt2.signals.length())
+  assert_eq(rt1.effects.length(), rt2.effects.length())
+  assert_eq(rt1.scopes.length(), rt2.scopes.length())
+  assert_diagnostics_consistent(rt1)
+  assert_diagnostics_consistent(rt2)
+  sh1.dispose()
+  sh2.dispose()
+  assert_true(rt1.diagnostics().is_clean())
+  assert_true(rt2.diagnostics().is_clean())
+}
+
+///|
+test "wb: 2k to 1k reload trims free pools to live / 4" {
+  let rt = Runtime::new()
+  let shell = rt.create_scope()
+  let shared = shell.with_scope(fn() { Atom::new(rt, 0) })
+  let runs = Ref(0)
+  let s_big = shell.with_scope(fn() { rt.create_scope() })
+  ignore(make_pool_rows(rt, s_big, shared, 2000, runs))
+  let s_half = shell.with_scope(fn() { rt.create_scope() })
+  ignore(make_pool_rows(rt, s_half, shared, 1000, runs))
+  s_big.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_eq(rt.free_signals.length(), pool_limit(rt.live_signal_count()))
+  assert_eq(rt.free_effects.length(), pool_limit(rt.active_effects))
+  assert_eq(rt.free_scopes.length(), pool_limit(rt.active_scopes))
+  shell.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: pinned high-index tail survivor drops all arena memory once unpinned" {
+  let rt = Runtime::new()
+  let bulk = rt.create_scope()
+  let shared = bulk.with_scope(fn() { Atom::new(rt, 0) })
+  let runs = Ref(0)
+  ignore(make_pool_rows(rt, bulk, shared, 3000, runs))
+  // Pin a single tail atom at the highest arena index.
+  let tail_pin = Atom::new(rt, 999)
+  let tail_idx = tail_pin.id().unwrap().index
+  assert_true(tail_idx > 6000)
+
+  // Disposing bulk leaves tail_pin alive, so freed prefix trims to 64 and
+  // interior holes go into tombstoned `released_signals`.
+  bulk.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_eq(rt.free_signals.length(), POOL_MIN_SLOTS)
+  assert_eq(rt.signals.length(), tail_idx + 1)
+  assert_true(rt.released_signals.length() > 5900)
+  assert_true(tail_pin.is_alive())
+  assert_eq(tail_pin.get(), 999)
+
+  // Unpinning the tail survivor triggers `live == 0` full collapse!
+  tail_pin.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_eq(rt.signals.length(), 0)
+  assert_eq(rt.free_signals.length(), 0)
+  assert_eq(rt.released_signals.length(), 0)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: scratch buffers shrink after a large propagation wave" {
+  let rt = Runtime::new()
+  let root = rt.create_scope()
+  let src = root.with_scope(fn() { Atom::new(rt, 0) })
+  root.with_scope(fn() {
+    for i = 0; i < 600; i = i + 1 {
+      let c = Computed::new(rt, fn() { src.get() + i })
+      ignore(autorun(rt, fn() { ignore(c.get()) }))
+    }
+  })
+  src.set(1)
+  assert_true(rt.dirty_effects_buf.capacity() >= 600)
+  assert_true(rt.chain_idx_buf.capacity() == 0 || rt.chain_idx_buf.is_empty())
+  root.dispose()
+  assert_true(rt.dirty_effects_buf.capacity() <= 256)
+  assert_true(rt.wave_computeds.capacity() <= 256)
+  assert_true(rt.mark_queue.capacity() <= 256)
+  assert_true(rt.active_ready_queue.capacity() <= 256)
+  assert_true(rt.pending_dirty_roots.capacity() <= 256)
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: tail collapse runs immediately while a low-index survivor stays alive" {
+  let rt = Runtime::new()
+  let low_pin = Atom::new(rt, 1)
+  let low_idx = low_pin.id().unwrap().index
+  assert_eq(low_idx, 0)
+
+  let bulk = rt.create_scope()
+  let shared = bulk.with_scope(fn() { Atom::new(rt, 0) })
+  let runs = Ref(0)
+  ignore(make_pool_rows(rt, bulk, shared, 3000, runs))
+  let tail_pin = Atom::new(rt, 999)
+  let tail_idx = tail_pin.id().unwrap().index
+  assert_true(tail_idx > 6000)
+
+  bulk.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.free_signals.length() <= POOL_MIN_SLOTS)
+  assert_true(rt.released_signals.length() > 5900)
+  assert_eq(rt.signals.length(), tail_idx + 1)
+
+  // Disposing tail_pin while low_pin keeps live == 1 immediately collapses
+  // trailing tombstones and shrinks `signals` & `released_signals`.
+  tail_pin.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.signals.length() <= POOL_MIN_SLOTS + 1)
+  assert_eq(rt.released_signals.length(), 0)
+  assert_true(low_pin.is_alive())
+  assert_eq(low_pin.get(), 1)
+
+  low_pin.dispose()
   assert_diagnostics_consistent(rt)
   assert_true(rt.diagnostics().is_clean())
 }

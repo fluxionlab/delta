@@ -23,7 +23,7 @@ pub fn EffectHandle::is_alive(self : EffectHandle) -> Bool {
 /// disposing its internal evaluation scope (if any), clearing closures, and
 /// detaching all dependency edges.
 pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
-  self.rt.dispose_effect(self.id)
+  self.rt.dispose_effect_raw(self.id.index, self.id.gen)
 }
 
 ///|
@@ -37,7 +37,7 @@ pub fn EffectHandle::dispose(self : EffectHandle) -> Unit {
 /// active `OwnerScope`, if any.
 pub fn autorun(rt : Runtime, f : () -> Unit) -> EffectHandle {
   let id = rt.alloc_effect(None, Some(f))
-  rt.effects[id.index].notify_kind = EFFECT_NOTIFY_AUTORUN
+  rt.effects[id.index].set_notify_kind(EFFECT_NOTIFY_AUTORUN)
   rt.run_effect_guarded(id, f)
   { rt, id, }
 }

@@ -40,8 +40,44 @@ pub fn[T] create_index_key_selection(
     rt, selected, auto_reset, "create_index_key_selection",
   )
   let indicators : Array[@core.Atom[Bool]] = []
+  let slots_scope : Ref[@core.OwnerScope?] = Ref(None)
+  let get_slots_scope = fn() -> @core.OwnerScope {
+    match slots_scope.val {
+      Some(sc) =>
+        if sc.is_alive() {
+          sc
+        } else {
+          let ns = rt.create_scope()
+          slots_scope.val = Some(ns)
+          ns
+        }
+      None => {
+        let ns = rt.create_scope()
+        slots_scope.val = Some(ns)
+        ns
+      }
+    }
+  }
+  let dispose_slots_scope = fn() -> Unit {
+    match slots_scope.val {
+      Some(sc) => {
+        slots_scope.val = None
+        if sc.is_alive() {
+          sc.dispose()
+        } else {
+          for i = 0; i < indicators.length(); i = i + 1 {
+            indicators[i].dispose()
+          }
+        }
+      }
+      None =>
+        for i = 0; i < indicators.length(); i = i + 1 {
+          indicators[i].dispose()
+        }
+    }
+  }
   let applied_single : Ref[Int32?] = Ref(None)
-  let applied_multi : Map[Int32, Unit] = Map([])
+  let applied_multi : Ref[Map[Int32, Unit]] = Ref(Map([]))
   let is_applied_selected = fn(idx : Int32) -> Bool {
     match selected {
       Single(_) =>
@@ -49,7 +85,7 @@ pub fn[T] create_index_key_selection(
           Some(v) => v == idx
           None => false
         }
-      Multi(_) => applied_multi.contains(idx)
+      Multi(_) => applied_multi.val.contains(idx)
     }
   }
   let reconcile_single = fn(next : Int32?) -> Unit {
@@ -94,9 +130,19 @@ pub fn[T] create_index_key_selection(
     }
   }
   let clear_state = fn() -> Unit {
+    match slots_scope.val {
+      Some(sc) => {
+        slots_scope.val = None
+        if sc.is_alive() {
+          sc.dispose()
+        }
+      }
+      None => ()
+    }
     indicators.clear()
+    indicators.shrink_to_fit()
     applied_single.val = None
-    applied_multi.clear()
+    applied_multi.val = Map([])
   }
   @list.RxList::derived(
     rt,
@@ -111,7 +157,7 @@ pub fn[T] create_index_key_selection(
         Multi(set) => {
           let cur = set.peek_array()
           for i = 0; i < cur.length(); i = i + 1 {
-            applied_multi.set(cur[i], ())
+            applied_multi.val.set(cur[i], ())
           }
           ctx.track_channel(set.patch_channel(), fn(p) {
             IndexSelectionPatch::MultiChanged(p)
@@ -126,10 +172,15 @@ pub fn[T] create_index_key_selection(
       let len = items.length()
       indicators.reserve_capacity(len)
       let entries : Array[(T, @core.Atom[Bool])] = Array(capacity=len)
-      for i = 0; i < len; i = i + 1 {
-        let ind = @core.Atom::new_with_eq(rt, is_applied_selected(i), bool_eq)
-        indicators.push(ind)
-        entries.push((items[i], ind))
+      if len > 0 {
+        let sc = get_slots_scope()
+        rt.enter_scope(sc)
+        for i = 0; i < len; i = i + 1 {
+          let ind = @core.Atom::new_with_eq(rt, is_applied_selected(i), bool_eq)
+          indicators.push(ind)
+          entries.push((items[i], ind))
+        }
+        rt.exit_scope()
       }
       entries
     },
@@ -158,14 +209,19 @@ pub fn[T] create_index_key_selection(
                 let entries : Array[(T, @core.Atom[Bool])] = Array(
                   capacity=ins_len,
                 )
-                for i = 0; i < ins_len; i = i + 1 {
-                  let ind = @core.Atom::new_with_eq(
-                    rt,
-                    is_applied_selected(start + i),
-                    bool_eq,
-                  )
-                  new_inds.push(ind)
-                  entries.push((inserted[i], ind))
+                if ins_len > 0 {
+                  let sc = get_slots_scope()
+                  rt.enter_scope(sc)
+                  for i = 0; i < ins_len; i = i + 1 {
+                    let ind = @core.Atom::new_with_eq(
+                      rt,
+                      is_applied_selected(start + i),
+                      bool_eq,
+                    )
+                    new_inds.push(ind)
+                    entries.push((inserted[i], ind))
+                  }
+                  rt.exit_scope()
                 }
                 splice_array(indicators, start, del_len, new_inds)
                 ignore(writer.splice(start, del_len, inserted=entries))
@@ -191,7 +247,7 @@ pub fn[T] create_index_key_selection(
                       }
                     Multi(_) => {
                       let sel_keys : Array[Int32] = []
-                      for s, _ in applied_multi {
+                      for s, _ in applied_multi.val {
                         sel_keys.push(s)
                       }
                       // Pass 1: clear old shifted slots that are no longer selected.
@@ -230,31 +286,34 @@ pub fn[T] create_index_key_selection(
                 })
               }
               @patch.ListPatch::Clear(deleted=_) => {
-                for i = 0; i < indicators.length(); i = i + 1 {
-                  indicators[i].dispose()
-                }
+                dispose_slots_scope()
                 indicators.clear()
+                indicators.shrink_to_fit()
                 writer.clear()
                 maybe_auto_reset(0)
               }
               @patch.ListPatch::ReplaceAll(old_items=_, new_items~) => {
-                for i = 0; i < indicators.length(); i = i + 1 {
-                  indicators[i].dispose()
-                }
+                dispose_slots_scope()
                 indicators.clear()
+                indicators.shrink_to_fit()
                 let new_len = new_items.length()
                 indicators.reserve_capacity(new_len)
                 let entries : Array[(T, @core.Atom[Bool])] = Array(
                   capacity=new_len,
                 )
-                for i = 0; i < new_len; i = i + 1 {
-                  let ind = @core.Atom::new_with_eq(
-                    rt,
-                    is_applied_selected(i),
-                    bool_eq,
-                  )
-                  indicators.push(ind)
-                  entries.push((new_items[i], ind))
+                if new_len > 0 {
+                  let sc = get_slots_scope()
+                  rt.enter_scope(sc)
+                  for i = 0; i < new_len; i = i + 1 {
+                    let ind = @core.Atom::new_with_eq(
+                      rt,
+                      is_applied_selected(i),
+                      bool_eq,
+                    )
+                    indicators.push(ind)
+                    entries.push((new_items[i], ind))
+                  }
+                  rt.exit_scope()
                 }
                 writer.replace_data(entries)
                 maybe_auto_reset(new_len)
@@ -284,23 +343,29 @@ pub fn[T] create_index_key_selection(
             if run.length() == 1 {
               match run[0] {
                 @patch.SetPatch::Add(idx) => {
-                  applied_multi.set(idx, ())
+                  applied_multi.val.set(idx, ())
                   set_indicator_at(indicators, idx, true)
                 }
                 @patch.SetPatch::Delete(idx) => {
-                  applied_multi.remove(idx)
+                  applied_multi.val.remove(idx)
+                  if applied_multi.val.is_empty() {
+                    applied_multi.val = Map([])
+                  }
                   set_indicator_at(indicators, idx, false)
                 }
                 @patch.SetPatch::Replace(added~, deleted~) => {
                   for i = 0; i < deleted.length(); i = i + 1 {
                     let d = deleted[i]
-                    applied_multi.remove(d)
+                    applied_multi.val.remove(d)
                     set_indicator_at(indicators, d, false)
                   }
                   for i = 0; i < added.length(); i = i + 1 {
                     let a = added[i]
-                    applied_multi.set(a, ())
+                    applied_multi.val.set(a, ())
                     set_indicator_at(indicators, a, true)
+                  }
+                  if applied_multi.val.is_empty() {
+                    applied_multi.val = Map([])
                   }
                 }
               }
@@ -309,7 +374,7 @@ pub fn[T] create_index_key_selection(
               let touched : Array[Int32] = []
               let record_prev = fn(idx : Int32) -> Unit {
                 if !prev_state.contains(idx) {
-                  prev_state.set(idx, applied_multi.contains(idx))
+                  prev_state.set(idx, applied_multi.val.contains(idx))
                   touched.push(idx)
                 }
               }
@@ -317,22 +382,22 @@ pub fn[T] create_index_key_selection(
                 match run[i] {
                   @patch.SetPatch::Add(idx) => {
                     record_prev(idx)
-                    applied_multi.set(idx, ())
+                    applied_multi.val.set(idx, ())
                   }
                   @patch.SetPatch::Delete(idx) => {
                     record_prev(idx)
-                    applied_multi.remove(idx)
+                    applied_multi.val.remove(idx)
                   }
                   @patch.SetPatch::Replace(added~, deleted~) => {
                     for j = 0; j < deleted.length(); j = j + 1 {
                       let d = deleted[j]
                       record_prev(d)
-                      applied_multi.remove(d)
+                      applied_multi.val.remove(d)
                     }
                     for j = 0; j < added.length(); j = j + 1 {
                       let a = added[j]
                       record_prev(a)
-                      applied_multi.set(a, ())
+                      applied_multi.val.set(a, ())
                     }
                   }
                 }
@@ -340,10 +405,13 @@ pub fn[T] create_index_key_selection(
               for i = 0; i < touched.length(); i = i + 1 {
                 let idx = touched[i]
                 let was_sel = prev_state.get(idx).unwrap_or(false)
-                let now_sel = applied_multi.contains(idx)
+                let now_sel = applied_multi.val.contains(idx)
                 if now_sel != was_sel {
                   set_indicator_at(indicators, idx, now_sel)
                 }
+              }
+              if applied_multi.val.is_empty() {
+                applied_multi.val = Map([])
               }
             }
           }

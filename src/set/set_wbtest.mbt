@@ -14,7 +14,7 @@ test "wb: untracked reads and mutations never allocate item_atoms or lazy views"
     )
     s
   })
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
   assert_true(set.size_atom.val is None)
   assert_true(set.list_view.val is None)
 
@@ -27,7 +27,7 @@ test "wb: untracked reads and mutations never allocate item_atoms or lazy views"
   let seen : Array[Int32] = []
   set.each(fn(x) { seen.push(x) })
   assert_eq(seen, [1, 2, 3])
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
   assert_true(set.size_atom.val is None)
   assert_true(set.list_view.val is None)
 
@@ -39,7 +39,7 @@ test "wb: untracked reads and mutations never allocate item_atoms or lazy views"
   set.replace([1, 5])
   set.clear()
   set.clear() // empty no-op
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
   assert_true(set.size_atom.val is None)
   assert_true(set.list_view.val is None)
   assert_eq(patches.length(), 4)
@@ -76,25 +76,25 @@ test "wb: to_array and each inside tracking never allocate item_atoms" {
   assert_eq(arr_runs.val, 1)
   assert_eq(each_runs.val, 1)
   assert_eq(last_sum.val, 60)
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   set.add(40)
   assert_eq(arr_runs.val, 2)
   assert_eq(each_runs.val, 2)
   assert_eq(last_sum.val, 100)
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   set.replace([1, 2])
   assert_eq(arr_runs.val, 3)
   assert_eq(each_runs.val, 3)
   assert_eq(last_sum.val, 3)
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   set.clear()
   assert_eq(arr_runs.val, 4)
   assert_eq(each_runs.val, 4)
   assert_eq(last_sum.val, 0)
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
@@ -120,10 +120,10 @@ test "wb: sparse item_atoms allocation, absent-item tracking, external dispose r
   })
   assert_true(c1.get())
   assert_false(cm.get())
-  assert_eq(set.item_atoms.length(), 2)
-  assert_true(set.item_atoms.contains(1))
-  assert_true(set.item_atoms.contains(99))
-  assert_false(set.item_atoms.contains(2))
+  assert_eq(set.item_atoms.val.length(), 2)
+  assert_true(set.item_atoms.val.contains(1))
+  assert_true(set.item_atoms.val.contains(99))
+  assert_false(set.item_atoms.val.contains(2))
 
   // Modifying unrelated item 2 wakes neither c1 nor cm
   set.delete(2)
@@ -156,7 +156,7 @@ test "wb: sparse item_atoms allocation, absent-item tracking, external dispose r
   assert_true(set.list_view.val is Some(_))
 
   set.dispose()
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
   assert_true(set.size_atom.val is None)
   assert_true(set.list_view.val is None)
 
@@ -185,7 +185,7 @@ test "wb: teardown reentrancy accessing has/size/to_list leaks zero slots" {
   assert_false(seen_has_99.val)
   assert_eq(seen_size.val, 2)
   assert_eq(seen_list.val, [10, 20])
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
   assert_true(set.size_atom.val is None)
   assert_true(set.list_view.val is None)
   assert_true(rt.diagnostics().is_clean())
@@ -227,13 +227,13 @@ test "wb: derived RxSet clears force_recompute_fn and phase_fn on dispose and pr
   assert_true(der.force_recompute_fn.val is Some(_))
   assert_true(der.phase_fn.val is Some(_))
   assert_eq(der.compute_count.val, 1)
-  assert_eq(der.item_atoms.length(), 0)
+  assert_eq(der.item_atoms.val.length(), 0)
   assert_true(der.size_atom.val is None)
 
   src.add(3)
   assert_eq(der.peek_array(), [10, 20, 30])
   assert_eq(der.compute_count.val, 1)
-  assert_eq(der.item_atoms.length(), 0)
+  assert_eq(der.item_atoms.val.length(), 0)
 
   der.dispose()
   assert_true(der.force_recompute_fn.val is None)
@@ -363,10 +363,10 @@ test "wb: 100-element set algebra operators stay in Patch phase with compute_cou
     @patch.SetPatch::Add(75),
     @patch.SetPatch::Add(1000),
   ])
-  assert_eq(u.item_atoms.length(), 0)
-  assert_eq(inter.item_atoms.length(), 0)
-  assert_eq(diff.item_atoms.length(), 0)
-  assert_eq(sym.item_atoms.length(), 0)
+  assert_eq(u.item_atoms.val.length(), 0)
+  assert_eq(inter.item_atoms.val.length(), 0)
+  assert_eq(diff.item_atoms.val.length(), 0)
+  assert_eq(sym.item_atoms.val.length(), 0)
 
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
@@ -381,14 +381,48 @@ test "wb: to_list force_recompute stays consistent and never allocates item_atom
     (s, s.to_list())
   })
   assert_eq(list.to_array(), [1, 2, 3])
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   list.force_recompute()
   set.add(4)
   set.delete(2)
   assert_eq(list.to_array(), [1, 3, 4])
-  assert_eq(set.item_atoms.length(), 0)
+  assert_eq(set.item_atoms.val.length(), 0)
 
   root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
+test "wb: RxSet releases data, item_atoms, and list view on clear, delete-to-empty, and dispose" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let (s, list_view) = root.with_scope(() => {
+    let s : RxSet[Int32] = RxSet::new(rt, [])
+    for i = 0; i < 200; i = i + 1 {
+      s.add(i)
+    }
+    let list_view = s.to_list()
+    ignore(@core.autorun(rt, fn() { ignore(s.has(1).get()) }))
+    assert_eq(s.item_atoms.val.length(), 1)
+    assert_eq(list_view.peek_length(), 200)
+    (s, list_view)
+  })
+  s.clear()
+  assert_eq(s.peek_size(), 0)
+  assert_eq(list_view.peek_length(), 0)
+
+  // Delete down to empty resets data map
+  s.add(42)
+  s.delete(42)
+  assert_eq(s.peek_size(), 0)
+  assert_eq(list_view.peek_length(), 0)
+
+  // Dispose releases item_atoms and views while preserving peek_size contract
+  s.add(9)
+  root.dispose()
+  assert_false(s.is_alive())
+  assert_eq(s.item_atoms.val.length(), 0)
+  assert_eq(s.peek_size(), 1)
   assert_true(rt.diagnostics().is_clean())
 }
