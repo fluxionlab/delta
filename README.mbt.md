@@ -31,6 +31,42 @@ test "readme: signals, batch, and scope cleanup" {
 }
 ```
 
+## Early cleanup with a child scope
+
+Use `rt.try_create_child_scope(owner=parent)` to register cleanup that can run
+early. Disposing the child runs its cleanup and detaches it from the parent.
+Otherwise, the parent disposes the child automatically.
+
+Omit `owner` to use the current active scope, materializing a lazy scope on demand.
+With no current owner (including inside `without_owner`), this form returns
+`None`. An explicit owner must belong to this runtime and still be active.
+If it is foreign, disposed, stale, or disposing, the call returns `None`
+without falling back to the current scope or allocating a child.
+
+Like `rt.on_cleanup`, both forms still attach during `pause_collect_child`,
+when `rt.create_scope()` would create a detached scope.
+
+```mbt check
+///|
+test "readme: try_create_child_scope supports early cleanup" {
+  let rt = @delta.Runtime::new()
+  let parent = rt.create_scope()
+  let log : Array[String] = []
+  let child = rt.try_create_child_scope(owner=parent).unwrap()
+  child.on_cleanup(() => log.push("early"))
+  parent.with_scope(() => {
+    let remaining = rt.try_create_child_scope().unwrap()
+    remaining.on_cleanup(() => log.push("with parent"))
+  })
+  child.dispose()
+  assert_eq(log, ["early"])
+  parent.dispose()
+  assert_eq(log, ["early", "with parent"])
+  assert_true(rt.try_create_child_scope(owner=parent) is None)
+  assert_true(rt.diagnostics().is_clean())
+}
+```
+
 ## Incremental Collection Pipelines (`|>` and `ListChain`)
 
 `fluxionlab/delta` supports both MoonBit's native pipe operator (`|>`) and zero-overhead `#valtype` fluent chaining via `@delta.chain(...)`. Both delegate 1:1 to the same $O(|\Delta|)$ incremental operators:

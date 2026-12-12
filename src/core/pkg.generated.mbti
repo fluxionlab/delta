@@ -152,6 +152,7 @@ pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::pause_collect_child(Self) -> Unit
 pub fn Runtime::resume_collect_child(Self) -> Unit
 pub fn Runtime::track_signal(Self, SignalId) -> Unit
+pub fn Runtime::try_create_child_scope(Self, owner? : OwnerScope) -> OwnerScope?
 pub fn[T] Runtime::untrack(Self, () -> T raise?) -> T raise?
 pub fn[T] Runtime::with_scope(Self, OwnerScope, () -> T raise?) -> T raise?
 pub fn[T] Runtime::without_owner(Self, () -> T raise?) -> T raise?
