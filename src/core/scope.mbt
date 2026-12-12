@@ -22,6 +22,36 @@ pub fn Runtime::create_scope(self : Runtime) -> OwnerScope {
 }
 
 ///|
+/// Creates a child of `owner`, or of the current scope when `owner` is omitted.
+/// Returns `None` without allocating a child if the parent is missing, foreign,
+/// stale, disposed, or disposing. An explicit owner never falls back to the
+/// current scope. Only the omitted-owner form materializes a lazy parent.
+///
+/// Like `on_cleanup`, this requests ownership even during `pause_collect_child`,
+/// when `create_scope` would create a detached scope. The child can be disposed
+/// early or left for the parent to dispose.
+pub fn Runtime::try_create_child_scope(
+  self : Runtime,
+  owner? : OwnerScope,
+) -> OwnerScope? {
+  let parent_idx = match owner {
+    Some(parent) => {
+      if !physical_equal(self, parent.rt) ||
+        !self.is_scope_active_raw(parent.idx, parent.gen) {
+        return None
+      }
+      parent.idx
+    }
+    None => self.current_scope_idx()
+  }
+  if parent_idx < 0 {
+    return None
+  }
+  let idx = self.alloc_scope_idx(parent_idx, self.scopes[parent_idx].gen)
+  Some({ rt: self, idx, gen: self.scopes[idx].gen, })
+}
+
+///|
 /// Creates a new detached root `OwnerScope` with no parent, regardless of the
 /// currently active owner scope.
 pub fn Runtime::create_detached_scope(self : Runtime) -> OwnerScope {
@@ -59,9 +89,9 @@ pub fn[T] Runtime::without_owner(
 
 ///|
 /// Pauses automatic child collection on the current scope frame (nestable).
-/// While paused, newly created scopes/signals/effects are detached from the
-/// current scope, while nested `with_scope` frames still collect their own
-/// children normally.
+/// While paused, `create_scope` and new signals/effects are detached from the
+/// current scope. Explicit requests via `try_create_child_scope` and `on_cleanup`
+/// still attach. Nested `with_scope` frames collect their own children normally.
 pub fn Runtime::pause_collect_child(self : Runtime) -> Unit {
   let len = self.scope_stack.length()
   if len > 0 {

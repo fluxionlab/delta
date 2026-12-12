@@ -2347,6 +2347,39 @@ test "wb: DEF-06 disposing scope on stack rejects new nodes and cleanups" {
 }
 
 ///|
+test "wb: try_create_child_scope rejects a live disposing sibling during parent teardown" {
+  let rt = Runtime::new()
+  let parent = rt.create_scope()
+  let sibling = parent.with_scope(() => rt.create_scope())
+  let last = parent.with_scope(() => rt.create_scope())
+  let ambient = rt.create_scope()
+  let mut alive_and_disposing = false
+  let mut explicit_rejected = false
+  let mut implicit_rejected = false
+  last.on_cleanup(() => {
+    alive_and_disposing = sibling.is_alive() &&
+      rt.scopes[sibling.id().index].is_disposing()
+    ambient.with_scope(() => {
+      explicit_rejected = rt.try_create_child_scope(owner=sibling) is None
+    })
+    sibling.with_scope(() => {
+      implicit_rejected = rt.try_create_child_scope() is None
+    })
+  })
+  let before = rt.diagnostics()
+  parent.dispose()
+  assert_true(alive_and_disposing)
+  assert_true(explicit_rejected)
+  assert_true(implicit_rejected)
+  assert_eq(rt.diagnostics().created_scopes, before.created_scopes)
+  assert_eq(rt.diagnostics().active_scopes, 1)
+  assert_true(rt.is_scope_empty(ambient.id()))
+  ambient.dispose()
+  assert_diagnostics_consistent(rt)
+  assert_true(rt.diagnostics().is_clean())
+}
+
+///|
 test "wb: autorun single-owner eval_scope, dispose disarm, and scheduled re-dirty" {
   let rt = Runtime::new()
   let ext = Atom::new(rt, 1)

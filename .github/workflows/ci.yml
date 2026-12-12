@@ -16,7 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install MoonBit toolchain
-        uses: moonbit-community/setup-moonbit@v1
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
