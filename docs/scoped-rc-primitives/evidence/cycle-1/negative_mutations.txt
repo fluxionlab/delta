@@ -1,0 +1,91 @@
+=== MUTATION 1: Disable on_cleanup physical state clearing in src/core/scoped.mbt ===
+Mutation: rt.scopes[scope_idx].push_cleanup(fn() { state.val = None }) -> rt.scopes[scope_idx].push_cleanup(fn() { () })
+MUTATION_1_EXIT_CODE=2
+[fluxionlab/delta] test core/scoped_wbtest.mbt:2 ("wb: ScopedCell/ScopedCallback/ScopedAction register single cleanup and physically clear state on dispose") failed: src/core/scoped_wbtest.mbt:62:3-62:38@fluxionlab/delta FAILED: `false` is not true
+[fluxionlab/delta] test core/scoped_wbtest.mbt:87 ("wb: rejected bindings leave scope slots untouched and retain no initial values") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:146 ("wb: pre-marked DISPOSING sibling subtree and same-scope LIFO cleanup window strictly reject and clear") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:298 ("wb: callback reentrancy self-dispose followed by set leaves internal state physically None") ok
+Total tests: 4, passed: 3, failed: 1.
+./_build/native/debug/test/core/core.whitebox_test.exe scoped_wbtest.mbt:0-4
+RESTORED_1_EXIT_CODE=0
+[fluxionlab/delta] test core/scoped_wbtest.mbt:2 ("wb: ScopedCell/ScopedCallback/ScopedAction register single cleanup and physically clear state on dispose") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:87 ("wb: rejected bindings leave scope slots untouched and retain no initial values") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:146 ("wb: pre-marked DISPOSING sibling subtree and same-scope LIFO cleanup window strictly reject and clear") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:298 ("wb: callback reentrancy self-dispose followed by set leaves internal state physically None") ok
+Total tests: 4, passed: 4, failed: 0.
+./_build/native/debug/test/core/core.whitebox_test.exe scoped_wbtest.mbt:0-4
+
+=== MUTATION 2: Disable DISPOSING guard (is_scope_active_raw -> is_scope_alive_raw) in src/core/scoped.mbt & src/core/scope.mbt ===
+Mutation: is_scope_active_raw -> is_scope_alive_raw in ScopedCell::is_alive and Runtime::resolve_active_scope_idx
+MUTATION_2_WB_EXIT_CODE=2
+[fluxionlab/delta] test core/scoped_wbtest.mbt:2 ("wb: ScopedCell/ScopedCallback/ScopedAction register single cleanup and physically clear state on dispose") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:87 ("wb: rejected bindings leave scope slots untouched and retain no initial values") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:146 ("wb: pre-marked DISPOSING sibling subtree and same-scope LIFO cleanup window strictly reject and clear") failed: src/core/scoped_wbtest.mbt:248:3-248:34@fluxionlab/delta FAILED: `[
+  "disposing child1 primitives must not be alive",
+  "cell1.get() must return None and clear state",
+  "cell1.set() must return false and not retain value",
+  "cb1.call() must return None and clear state",
+  "cb1.set() must return false and not retain closure",
+  "act1.run() must return false and clear state",
+  "act1.set() must return false and not retain closure",
+  "new bindings on disposing child1 must have scope_idx == -1",
+  "rejected bindings must not retain initial value",
+  "rejected bindings must not append cleanups to child1",
+] != []`
+diff:
+-[
+  "disposing child1 primitives must not be alive",
+  "cell1.get() must return None and clear state",
+  "cell1.set() must return false and not retain value",
+  "cb1.call() must return None and clear state",
+  "cb1.set() must return false and not retain closure",
+  "act1.run() must return false and clear state",
+  "act1.set() must return false and not retain closure",
+  "new bindings on disposing child1 must have scope_idx == -1",
+  "rejected bindings must not retain initial value",
+  "rejected bindings must not append cleanups to child1",
+]
++[]
+[fluxionlab/delta] test core/scoped_wbtest.mbt:298 ("wb: callback reentrancy self-dispose followed by set leaves internal state physically None") ok
+Total tests: 4, passed: 3, failed: 1.
+./_build/native/debug/test/core/core.whitebox_test.exe scoped_wbtest.mbt:0-4
+MUTATION_2_BB_EXIT_CODE=2
+[fluxionlab/delta] test core/scoped_test.mbt:11 ("ScopedCell basic lifecycle: new, empty, get, set, clear, reuse, and dispose") ok
+[fluxionlab/delta] test core/scoped_test.mbt:61 ("ScopedCallback and ScopedAction lifecycle: new, empty, set, clear, call/run, and dispose") ok
+[fluxionlab/delta] test core/scoped_test.mbt:121 ("bidirectional Component <-> Callback/Peer cycle breaks completely on scope.dispose()") ok
+[fluxionlab/delta] test core/scoped_test.mbt:215 ("strict owner validation rejects missing, foreign, disposed, and recycled owners without fallback") ok
+[fluxionlab/delta] test core/scoped_test.mbt:360 ("pause_collect_child, without_owner, lazy scopes, and lazy effect reruns") ok
+[fluxionlab/delta] test core/scoped_test.mbt:513 ("DISPOSING parent cleanup and sibling child teardown reject new/set/get/call/run") failed: src/core/scoped_test.mbt:592:3-592:26@fluxionlab/delta FAILED: `[
+  "child2: child1 primitives must not be alive",
+  "child2: child1 cell get/set must fail",
+  "child2: child1 cb call/set must fail",
+  "child2: child1 act run/set must fail",
+  "child2: new bindings during teardown must fail",
+] != []`
+diff:
+-[
+  "child2: child1 primitives must not be alive",
+  "child2: child1 cell get/set must fail",
+  "child2: child1 cb call/set must fail",
+  "child2: child1 act run/set must fail",
+  "child2: new bindings during teardown must fail",
+]
++[]
+[fluxionlab/delta] test core/scoped_test.mbt:597 ("ScopedCallback and ScopedAction reentrancy: self-clear, self-set, and self-dispose") ok
+Total tests: 7, passed: 6, failed: 1.
+./_build/native/debug/test/core/core.blackbox_test.exe scoped_test.mbt:0-7
+RESTORED_2_EXIT_CODE=0
+[fluxionlab/delta] test core/scoped_test.mbt:11 ("ScopedCell basic lifecycle: new, empty, get, set, clear, reuse, and dispose") ok
+[fluxionlab/delta] test core/scoped_test.mbt:61 ("ScopedCallback and ScopedAction lifecycle: new, empty, set, clear, call/run, and dispose") ok
+[fluxionlab/delta] test core/scoped_test.mbt:121 ("bidirectional Component <-> Callback/Peer cycle breaks completely on scope.dispose()") ok
+[fluxionlab/delta] test core/scoped_test.mbt:215 ("strict owner validation rejects missing, foreign, disposed, and recycled owners without fallback") ok
+[fluxionlab/delta] test core/scoped_test.mbt:360 ("pause_collect_child, without_owner, lazy scopes, and lazy effect reruns") ok
+[fluxionlab/delta] test core/scoped_test.mbt:513 ("DISPOSING parent cleanup and sibling child teardown reject new/set/get/call/run") ok
+[fluxionlab/delta] test core/scoped_test.mbt:597 ("ScopedCallback and ScopedAction reentrancy: self-clear, self-set, and self-dispose") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:2 ("wb: ScopedCell/ScopedCallback/ScopedAction register single cleanup and physically clear state on dispose") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:87 ("wb: rejected bindings leave scope slots untouched and retain no initial values") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:146 ("wb: pre-marked DISPOSING sibling subtree and same-scope LIFO cleanup window strictly reject and clear") ok
+[fluxionlab/delta] test core/scoped_wbtest.mbt:298 ("wb: callback reentrancy self-dispose followed by set leaves internal state physically None") ok
+Total tests: 11, passed: 11, failed: 0.
+./_build/native/debug/test/core/core.blackbox_test.exe scoped_test.mbt:0-7
+./_build/native/debug/test/core/core.whitebox_test.exe scoped_wbtest.mbt:0-4

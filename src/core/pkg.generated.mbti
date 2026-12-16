@@ -164,6 +164,36 @@ pub struct ScopeId {
 pub fn ScopeId::gen(Self) -> Int32
 pub fn ScopeId::index(Self) -> Int32
 
+pub struct ScopedAction {
+  // private fields
+}
+pub fn ScopedAction::clear(Self) -> Unit
+pub fn ScopedAction::empty(Runtime, owner? : OwnerScope) -> Self
+pub fn ScopedAction::is_alive(Self) -> Bool
+pub fn ScopedAction::new(Runtime, () -> Unit, owner? : OwnerScope) -> Self
+pub fn ScopedAction::run(Self) -> Bool
+pub fn ScopedAction::set(Self, () -> Unit) -> Bool
+
+pub struct ScopedCallback[A, R] {
+  // private fields
+}
+pub fn[A, R] ScopedCallback::call(Self[A, R], A) -> R?
+pub fn[A, R] ScopedCallback::clear(Self[A, R]) -> Unit
+pub fn[A, R] ScopedCallback::empty(Runtime, owner? : OwnerScope) -> Self[A, R]
+pub fn[A, R] ScopedCallback::is_alive(Self[A, R]) -> Bool
+pub fn[A, R] ScopedCallback::new(Runtime, (A) -> R, owner? : OwnerScope) -> Self[A, R]
+pub fn[A, R] ScopedCallback::set(Self[A, R], (A) -> R) -> Bool
+
+pub struct ScopedCell[T] {
+  // private fields
+}
+pub fn[T] ScopedCell::clear(Self[T]) -> Unit
+pub fn[T] ScopedCell::empty(Runtime, owner? : OwnerScope) -> Self[T]
+pub fn[T] ScopedCell::get(Self[T]) -> T?
+pub fn[T] ScopedCell::is_alive(Self[T]) -> Bool
+pub fn[T] ScopedCell::new(Runtime, T, owner? : OwnerScope) -> Self[T]
+pub fn[T] ScopedCell::set(Self[T], T) -> Bool
+
 #derive(Eq, Hash, @debug.Debug)
 pub struct SignalId {
   // private fields

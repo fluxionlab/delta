@@ -1,0 +1,51 @@
+=== core package test (native/js/wasm-gc) ===
+--- moon test -p fluxionlab/delta/core --target native ---
+Total tests: 121, passed: 116, failed: 0, unsupported: 5.
+real 8.87
+user 8.83
+sys 0.08
+--- moon test -p fluxionlab/delta/core --target js ---
+Total tests: 121, passed: 121, failed: 0.
+real 10.04
+user 10.34
+sys 0.13
+--- moon test -p fluxionlab/delta/core --target wasm-gc ---
+Total tests: 121, passed: 121, failed: 0.
+real 6.38
+user 6.45
+sys 0.11
+=== root facade package test (native/js/wasm-gc) ===
+--- moon test -p fluxionlab/delta --target native ---
+Total tests: 26, passed: 24, failed: 0, unsupported: 2.
+real 0.19
+user 0.17
+sys 0.07
+--- moon test -p fluxionlab/delta --target js ---
+Total tests: 26, passed: 26, failed: 0.
+real 0.43
+user 0.73
+sys 0.10
+--- moon test -p fluxionlab/delta --target wasm-gc ---
+Total tests: 26, passed: 26, failed: 0.
+real 0.19
+user 0.31
+sys 0.06
+=== full bash scripts/ci.sh ===
+==> [1/6] Checking formatting (moon fmt --check)...
+Finished. moon: no work to do
+==> [2/6] Updating & verifying package interfaces (.mbti)...
+Finished. moon: no work to do
+==> [3/6] Typechecking across targets (moon check --deny-warn)...
+Finished. moon: no work to do
+Finished. moon: no work to do
+Finished. moon: no work to do
+==> [4/6] Running test suite on native backend...
+Total tests: 563, passed: 424, failed: 0, unsupported: 139.
+==> [5/6] Running test suite on js backend...
+Total tests: 563, passed: 563, failed: 0.
+==> [6/6] Running test suite on wasm-gc backend...
+Total tests: 563, passed: 563, failed: 0.
+==> All delta CI gates passed.
+real 26.00
+user 30.06
+sys 1.25

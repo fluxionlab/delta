@@ -1,0 +1,6 @@
+=== core native ===
+Total tests: 132, passed: 127, failed: 0, unsupported: 5.
+=== core js ===
+Total tests: 132, passed: 132, failed: 0.
+=== core wasm-gc ===
+Total tests: 132, passed: 132, failed: 0.

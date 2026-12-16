@@ -1,0 +1,93 @@
+=== facade native -v ===
+./_build/native/debug/test/delta.blackbox_test.exe 'parity_stress_test.mbt:0-1,2-6,7-13/delta_test.mbt:0-9/README.mbt.md:0-6'
+[fluxionlab/delta] test parity_stress_test.mbt:122 ("panic parity(miscellaneous.spec.ts): rx_list_computed is read-only and rejects sort_self") unsupported
+[fluxionlab/delta] test parity_stress_test.mbt:453 ("panic parity(coverage.spec.ts): RxTime add after resolved aborts") unsupported
+[fluxionlab/delta] test parity_stress_test.mbt:63 ("parity(miscellaneous.spec.ts): rx_list_computed -> filter -> map, sort_self -> map, and map -> sort_self -> splice") ok
+[fluxionlab/delta] test parity_stress_test.mbt:132 ("parity(coverage.spec.ts): Atom fixed/lazy, Computed peek/raw/try_get cycle/force_recompute, manual track, and Diagnostics") ok
+[fluxionlab/delta] test parity_stress_test.mbt:271 ("parity(coverage.spec.ts): RxMap each/replace/keys/values/entries/eq-cutoff/delete-missing") ok
+[fluxionlab/delta] test parity_stress_test.mbt:333 ("parity(coverage.spec.ts): RxSet is_superset_of/is_subset_of/is_disjoint_from, each, to_list, and dispose freeze") ok
+[fluxionlab/delta] test parity_stress_test.mbt:389 ("parity(coverage.spec.ts): RxTime simplify, atom operands, eq, subscribe, destroy") ok
+[fluxionlab/delta] test parity_stress_test.mbt:462 ("parity(coverage.spec.ts): RxList map_with_index dual on_cleanup on splice, set, and dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:515 ("parity(coverage.spec.ts): find/every/some dispose freezes values and find_index rechecks earlier set") ok
+[fluxionlab/delta] test parity_stress_test.mbt:555 ("parity(coverage.spec.ts): index_key_selection auto_reset, index-0 unshift/shift/clear, and create_selections dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:650 ("parity(coverage.spec.ts): on_change dispose stops list and atom notifications") ok
+[fluxionlab/delta] test parity_stress_test.mbt:689 ("e2e: 9-subpackage composite pipeline with O(|Delta|) counts, 0 unrelated selection triggers, RxTime flip, and zero leaks") ok
+[fluxionlab/delta] test parity_stress_test.mbt:988 ("stress: 2048-round deterministic Perceus zero-leak gate across all 9 subpackages, QueueScheduler, and timer cancellation") ok
+[fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+[fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+[fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+[fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+[fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+[fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+[fluxionlab/delta] test delta_test.mbt:792 ("issue4: end-to-end reorder pipeline across map_with_index, filter, slice, concat, to_sorted, find_index, group_by, index_by, to_map, selection") ok
+[fluxionlab/delta] test delta_test.mbt:948 ("facade parity: issues #4-#9 public APIs exported through root @delta") ok
+[fluxionlab/delta] test delta_test.mbt:1011 ("facade: ScopedCell, ScopedCallback, and ScopedAction re-exports and cycle breaking") ok
+[fluxionlab/delta] test README.mbt.md:13 ("readme: signals, batch, and scope cleanup") ok
+[fluxionlab/delta] test README.mbt.md:51 ("readme: try_create_child_scope supports early cleanup") ok
+[fluxionlab/delta] test README.mbt.md:83 ("readme: scoped reference containers break component-callback cycles") ok
+[fluxionlab/delta] test README.mbt.md:133 ("readme: incremental list pipelines via pipe and chain") ok
+[fluxionlab/delta] test README.mbt.md:169 ("readme: group_by and O(1) single selection") ok
+[fluxionlab/delta] test README.mbt.md:204 ("readme: RxTime linear inequality and cleanup") ok
+Total tests: 28, passed: 26, failed: 0, unsupported: 2.
+=== facade js -v ===
+/Users/draco/.nvm/versions/node/v26.13.0/bin/node --enable-source-maps ./_build/js/debug/test/delta.blackbox_test.js parity_stress_test.mbt:0-13/delta_test.mbt:0-9/README.mbt.md:0-6
+[fluxionlab/delta] test parity_stress_test.mbt:63 ("parity(miscellaneous.spec.ts): rx_list_computed -> filter -> map, sort_self -> map, and map -> sort_self -> splice") ok
+[fluxionlab/delta] test parity_stress_test.mbt:122 ("panic parity(miscellaneous.spec.ts): rx_list_computed is read-only and rejects sort_self") ok
+[fluxionlab/delta] test parity_stress_test.mbt:132 ("parity(coverage.spec.ts): Atom fixed/lazy, Computed peek/raw/try_get cycle/force_recompute, manual track, and Diagnostics") ok
+[fluxionlab/delta] test parity_stress_test.mbt:271 ("parity(coverage.spec.ts): RxMap each/replace/keys/values/entries/eq-cutoff/delete-missing") ok
+[fluxionlab/delta] test parity_stress_test.mbt:333 ("parity(coverage.spec.ts): RxSet is_superset_of/is_subset_of/is_disjoint_from, each, to_list, and dispose freeze") ok
+[fluxionlab/delta] test parity_stress_test.mbt:389 ("parity(coverage.spec.ts): RxTime simplify, atom operands, eq, subscribe, destroy") ok
+[fluxionlab/delta] test parity_stress_test.mbt:453 ("panic parity(coverage.spec.ts): RxTime add after resolved aborts") ok
+[fluxionlab/delta] test parity_stress_test.mbt:462 ("parity(coverage.spec.ts): RxList map_with_index dual on_cleanup on splice, set, and dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:515 ("parity(coverage.spec.ts): find/every/some dispose freezes values and find_index rechecks earlier set") ok
+[fluxionlab/delta] test parity_stress_test.mbt:555 ("parity(coverage.spec.ts): index_key_selection auto_reset, index-0 unshift/shift/clear, and create_selections dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:650 ("parity(coverage.spec.ts): on_change dispose stops list and atom notifications") ok
+[fluxionlab/delta] test parity_stress_test.mbt:689 ("e2e: 9-subpackage composite pipeline with O(|Delta|) counts, 0 unrelated selection triggers, RxTime flip, and zero leaks") ok
+[fluxionlab/delta] test parity_stress_test.mbt:988 ("stress: 2048-round deterministic Perceus zero-leak gate across all 9 subpackages, QueueScheduler, and timer cancellation") ok
+[fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+[fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+[fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+[fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+[fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+[fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+[fluxionlab/delta] test delta_test.mbt:792 ("issue4: end-to-end reorder pipeline across map_with_index, filter, slice, concat, to_sorted, find_index, group_by, index_by, to_map, selection") ok
+[fluxionlab/delta] test delta_test.mbt:948 ("facade parity: issues #4-#9 public APIs exported through root @delta") ok
+[fluxionlab/delta] test delta_test.mbt:1011 ("facade: ScopedCell, ScopedCallback, and ScopedAction re-exports and cycle breaking") ok
+[fluxionlab/delta] test README.mbt.md:13 ("readme: signals, batch, and scope cleanup") ok
+[fluxionlab/delta] test README.mbt.md:51 ("readme: try_create_child_scope supports early cleanup") ok
+[fluxionlab/delta] test README.mbt.md:83 ("readme: scoped reference containers break component-callback cycles") ok
+[fluxionlab/delta] test README.mbt.md:133 ("readme: incremental list pipelines via pipe and chain") ok
+[fluxionlab/delta] test README.mbt.md:169 ("readme: group_by and O(1) single selection") ok
+[fluxionlab/delta] test README.mbt.md:204 ("readme: RxTime linear inequality and cleanup") ok
+Total tests: 28, passed: 28, failed: 0.
+=== facade wasm-gc -v ===
+moonrun '--test-args=parity_stress_test.mbt:0-13/delta_test.mbt:0-9/README.mbt.md:0-6' ./_build/wasm-gc/debug/test/delta.blackbox_test.wasm --
+[fluxionlab/delta] test parity_stress_test.mbt:63 ("parity(miscellaneous.spec.ts): rx_list_computed -> filter -> map, sort_self -> map, and map -> sort_self -> splice") ok
+[fluxionlab/delta] test parity_stress_test.mbt:122 ("panic parity(miscellaneous.spec.ts): rx_list_computed is read-only and rejects sort_self") ok
+[fluxionlab/delta] test parity_stress_test.mbt:132 ("parity(coverage.spec.ts): Atom fixed/lazy, Computed peek/raw/try_get cycle/force_recompute, manual track, and Diagnostics") ok
+[fluxionlab/delta] test parity_stress_test.mbt:271 ("parity(coverage.spec.ts): RxMap each/replace/keys/values/entries/eq-cutoff/delete-missing") ok
+[fluxionlab/delta] test parity_stress_test.mbt:333 ("parity(coverage.spec.ts): RxSet is_superset_of/is_subset_of/is_disjoint_from, each, to_list, and dispose freeze") ok
+[fluxionlab/delta] test parity_stress_test.mbt:389 ("parity(coverage.spec.ts): RxTime simplify, atom operands, eq, subscribe, destroy") ok
+[fluxionlab/delta] test parity_stress_test.mbt:453 ("panic parity(coverage.spec.ts): RxTime add after resolved aborts") ok
+[fluxionlab/delta] test parity_stress_test.mbt:462 ("parity(coverage.spec.ts): RxList map_with_index dual on_cleanup on splice, set, and dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:515 ("parity(coverage.spec.ts): find/every/some dispose freezes values and find_index rechecks earlier set") ok
+[fluxionlab/delta] test parity_stress_test.mbt:555 ("parity(coverage.spec.ts): index_key_selection auto_reset, index-0 unshift/shift/clear, and create_selections dispose") ok
+[fluxionlab/delta] test parity_stress_test.mbt:650 ("parity(coverage.spec.ts): on_change dispose stops list and atom notifications") ok
+[fluxionlab/delta] test parity_stress_test.mbt:689 ("e2e: 9-subpackage composite pipeline with O(|Delta|) counts, 0 unrelated selection triggers, RxTime flip, and zero leaks") ok
+[fluxionlab/delta] test parity_stress_test.mbt:988 ("stress: 2048-round deterministic Perceus zero-leak gate across all 9 subpackages, QueueScheduler, and timer cancellation") ok
+[fluxionlab/delta] test delta_test.mbt:98 ("facade: version smoke") ok
+[fluxionlab/delta] test delta_test.mbt:103 ("facade: core re-exports, CoreError matching, custom Scheduler, and constructors") ok
+[fluxionlab/delta] test delta_test.mbt:235 ("facade: patch, list, map, set, time (custom Clock), relational, selection re-exports") ok
+[fluxionlab/delta] test delta_test.mbt:436 ("facade: rx_list_computed single-eval, batch, dynamic branch, QueueScheduler, and disposal") ok
+[fluxionlab/delta] test delta_test.mbt:544 ("facade: dual-track piping (|>) and full ListChain[T] method surface") ok
+[fluxionlab/delta] test delta_test.mbt:671 ("facade: ListChain N=100 incremental complexity O(|Delta|) and O(1) selection") ok
+[fluxionlab/delta] test delta_test.mbt:792 ("issue4: end-to-end reorder pipeline across map_with_index, filter, slice, concat, to_sorted, find_index, group_by, index_by, to_map, selection") ok
+[fluxionlab/delta] test delta_test.mbt:948 ("facade parity: issues #4-#9 public APIs exported through root @delta") ok
+[fluxionlab/delta] test delta_test.mbt:1011 ("facade: ScopedCell, ScopedCallback, and ScopedAction re-exports and cycle breaking") ok
+[fluxionlab/delta] test README.mbt.md:13 ("readme: signals, batch, and scope cleanup") ok
+[fluxionlab/delta] test README.mbt.md:51 ("readme: try_create_child_scope supports early cleanup") ok
+[fluxionlab/delta] test README.mbt.md:83 ("readme: scoped reference containers break component-callback cycles") ok
+[fluxionlab/delta] test README.mbt.md:133 ("readme: incremental list pipelines via pipe and chain") ok
+[fluxionlab/delta] test README.mbt.md:169 ("readme: group_by and O(1) single selection") ok
+[fluxionlab/delta] test README.mbt.md:204 ("readme: RxTime linear inequality and cleanup") ok
+Total tests: 28, passed: 28, failed: 0.
