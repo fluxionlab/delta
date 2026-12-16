@@ -155,3 +155,73 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `4 分钟`（含 `2m25s` 等待远端 GitHub Actions CI）。
 - **下一步**：交主 agent 派发 `cycle 2` 独立验收者复验 `M-02-S1` 并执行终态核验。
+
+### c2 · 主 agent（核对 `M-02-S1` 检查点并派发 `c=2` 验收者）
+- **核对**：`M-02-S1` 工作者已留下推送前文档提交 `d020cec` 与 `M-02-S1` 证据/文档检查点 `1e35903`（工作树干净），`M-02` 已标 `待审`，`evidence/cycle-2/` 包含 `pr_create.txt`、`pr_checks.txt`、`pr_merge.txt`、`pr_view.json`、`remote_branch.txt`、`diff_boundary.txt`，验收记录末尾已写明完整「工作者提案」。
+- **派发对象**：验收者（圈编号：`2`，新起独立会话，含 `M-02` 待审及终态全量核验）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c2 · 验收者（`M-02-S1` 独立复验与终态核验）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（圈编号：`2`，独立会话，实时远端核验 + 干净克隆 `/tmp/delta-scoped-rc-accept-c2` 终态全量复验）
+- **结论**：**已完成**（`M-02` 由 `待审` 标为 `已完成`，风险 `R-03` 标为 `已退休`，`milestones: 2/2`，`risks: 3/3`，`cycle: 2/3`，`progress: M-02 远端交付项剩余数(down): 6, 0 || 4, 0`，`status: 已完成`；全部核心目标 1–3、契约 `C-01`–`C-03`、编号要求 `R-01`–`R-08` 与项目三后端门禁终态核验全部通过，零实现缺陷、零验证缺口）。
+- **上一轮预期核对**（核对 `c1` 验收者写入 `scoped-rc-primitives-acceptance.md` 的 3 条预期）：
+  - **预期 1（`gh pr view` 返回 `state == "MERGED"`、非空 `mergeCommit`，且双平台 `ubuntu-latest` & `macos-latest` checks 全部成功）**：**命中**——实时执行 `gh pr view feat/scoped-rc-primitives` 与 `gh pr checks feat/scoped-rc-primitives`，PR #15（`https://github.com/fluxionlab/delta/pull/15`）`state: "MERGED"`、`mergeCommit: 9947f159ee23a0d987e41d677568ac80f855c9c3`、`mergedAt: 2026-12-16T05:30:16Z`、`headRefOid: d020cec0da8a740fcf5ebb3a585016f8db765888`，双平台检查 `CI/check (ubuntu-latest)`（`1m50s`）与 `CI/check (macos-latest)`（`2m19s`）均为 `COMPLETED / SUCCESS`（`0 cancelled, 0 failing, 2 successful, 0 skipped, 0 pending`）。
+  - **预期 2（`git ls-remote --heads origin feat/scoped-rc-primitives` 非空、`git diff --name-only d229dec..HEAD` 与 `git diff --name-only origin/main..HEAD -- src/` 零越界、若改动代码则重跑 CI、主检出目录 `/Users/draco/Work/fluxionlab/delta` 零触碰）**：**命中**——实时核验 `origin/feat/scoped-rc-primitives` 指向 `d020cec0da8a740fcf5ebb3a585016f8db765888`（完好保留），`origin/main` 指向 `9947f159ee23a0d987e41d677568ac80f855c9c3`；`git diff --name-only 25d9e3e..1e35903` 仅含 `docs/scoped-rc-primitives/`（无源码改动）；`git diff --name-only d229dec..HEAD` 与 `git diff --name-only origin/main..HEAD -- src/`（仅 8 个 `src/core/` 与根包 `src/` 文件）及 PR #15 26 文件清单均严格零越界；主检出目录 `/Users/draco/Work/fluxionlab/delta` 全程零触碰。
+  - **预期 3（`evidence/cycle-2/` 完整留存 PR URL、checks 输出与 `mergeCommit` SHA，满足终态核验条件）**：**命中**——核读 `evidence/cycle-2/{pr_create.txt,pr_checks.txt,pr_merge.txt,pr_view.json,remote_branch.txt,diff_boundary.txt}` 与实时远端查询一致；在干净克隆 `/tmp/delta-scoped-rc-accept-c2`（检出 `1e35903`）执行终态全量复验：`bash scripts/ci.sh` 六段全绿（`native 437/576 [139 unsupported]`、`js 576/576`、`wasm-gc 576/576`，零失败、零警告、`.mbti` 零漂移），`core` 三后端 `132/132`、`delta` 三后端 `28/28`（显式通过 `delta_test.mbt:1011` 与 `README.mbt.md:83`），总耗时 `56s`，临时目录已清理删除。
+  - **估算核对**：`M-02-S1` 工作者实测 `~4m`（预计 `4–7m`），`c=2` 验收者实测 `~3m`（预计 `2–4m`），总计 `2` 圈完成（估算 `C = 3`），付费验证 `0 美元`（硬预算 `0 美元`）。
+- **本轮预期与预计投入**：
+  - 预期 1：主 agent 按 `R-08` 与 `N-03` 补充终态总结到 `retro.md`，将 `c2` 验收更新与终态总结提交并推送至保留分支 `origin feat/scoped-rc-primitives`（不触碰 `/Users/draco/Work/fluxionlab/delta`），向用户报告终态。
+  - 预计投入：主 agent 终态收口约 `1–2 分钟`，付费验证 `0 美元`。
+- **做法偏离**：无。
+- **缺陷检索行**：无（本圈实现缺陷 `0`、验证缺口 `0`）。
+- **证据位置**：
+  - 更新后设计文档与终态状态头：`docs/scoped-rc-primitives/scoped-rc-primitives.md`
+  - 更新后终态验收记录：`docs/scoped-rc-primitives/scoped-rc-primitives-acceptance.md`
+  - 远端交付证据：`docs/scoped-rc-primitives/evidence/cycle-2/{pr_create.txt,pr_checks.txt,pr_merge.txt,pr_view.json,remote_branch.txt,diff_boundary.txt}`
+  - 核验提交与远端对象：`1e35903`（`M-02-S1` 检查点）、`d020cec`（PR #15 head & 保留远程分支）、`9947f159ee23a0d987e41d677568ac80f855c9c3`（PR #15 `mergeCommit` on `origin/main`）
+  - 终态干净克隆：`/tmp/delta-scoped-rc-accept-c2`（全量三后端复验通过后已清理删除）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `3 分钟`。
+- **下一步**：交主 agent 补充终态总结至 `retro.md`、提交并推送至保留分支 `origin feat/scoped-rc-primitives`，随后向用户汇报并结束任务。
+
+
+---
+
+## 终态总结（主 agent）
+
+- **终止状态与原因**：`已完成`。全部里程碑（`M-01`、`M-02`）均为 `已完成`（`2/2`），全部风险（`R-01`–`R-03`）均已退休（`3/3`），核心目标 1–3、验收契约 `C-01`–`C-03` 与编号要求 `R-01`–`R-08` 经 `c1`/`c2` 独立验收者在干净克隆与实时远端复验全部通过：
+  - `src/core/` 新增 `ScopedCell[T]`、`ScopedCallback[A, R]`、`ScopedAction`（18 个公开方法，单一权威 `Runtime::resolve_active_scope_idx` 与无反向引用的 `ScopedCellState[T]`），根门面 `src/facade.mbt` 通过 `pub using @core` 完整重导出，`README.mbt.md` 新增经 `mbt check` 实跑的防环示例；
+  - `bash scripts/ci.sh` 六段全绿（`native 437/576 [139 unsupported]`、`js 576/576`、`wasm-gc 576/576`，较基线 `563` 净增 `13` 项三后端 100% 通过测试，零失败、零警告、`.mbti` 零漂移）；
+  - PR #15（`https://github.com/fluxionlab/delta/pull/15`）经 GitHub Actions 双平台 CI（`ubuntu-latest` `1m50s`、`macos-latest` `2m19s`）全绿后以 `--merge`（未传 `--delete-branch`）合入 `origin/main`（`mergeCommit`: `9947f159ee23a0d987e41d677568ac80f855c9c3`），远程分支 `origin/feat/scoped-rc-primitives` 完好保留，主检出目录 `/Users/draco/Work/fluxionlab/delta` 全程零触碰。
+- **立项轮数、圈数与各里程碑最终状态**：
+  - 立项轮数：`design-round: 0/3`（`d0` 首轮一次通过）。
+  - 圈数：`cycle: 2/3`（低于预计 `C = 3`，2 步实现均首圈一次验收通过，0 次运行期复评）。
+  - 里程碑最终状态：`M-01` `已完成`（`c1`，代码检查点 `25d9e3e`，文档证据检查点 `2282551`）；`M-02` `已完成`（`c2`，推送提交 `d020cec`，PR #15 `mergeCommit` `9947f15`，证据检查点 `1e35903`）。
+- **预期核对的命中情况**：
+  - 立项阶段：`d0` `1/1` 命中。
+  - 实现与验收阶段（`c1`、`c2` 共 6 条二元预期）：**`6/6`（100% 命中）**（门禁/目录边界/远端 CI 类预期 `4/4` 命中，核心 API/防环/变异对照与交付证据类预期 `2/2` 命中）。
+- **评审账本统计**：阻塞问题（`blocking`）`0` 条；注意事项（`note`）`3` 条（`N-01`、`N-02`、`N-03`，均已在实现与验收中落实）；范围外（`out-of-scope`）`0` 条；驳回（`rebutted`）`0` 条；转换为风险 `0` 条。
+- **再入次数与原因**：`reentries: 0`（`D-01`–`D-05` 全程有效，无架构再设计）。
+- **实现缺陷与验证缺口统计**：
+  - 实现缺陷：`0` 张卡片；验证缺口：`0`。
+  - 逃逸类别分布：`A（验证体系缺陷）` `0` 张、`B（用例不足）` `0` 张、`C（其他）` `0` 张。
+  - 各「机制 · 模块」与结构性修改：无运行期缺陷卡片（立项阶段已通过 `D-01` `ScopedCellState[T]` 分离状态盒结构性消除 `Runtime <-> ScopedCell` 隐式环，通过 `D-02` `Runtime::resolve_active_scope_idx` 单一权威消除与 `try_create_child_scope` 的多副本漂移）。
+- **进度量完整序列**：`M-02 远端交付项剩余数(down): 6, 0 || 4, 0`。
+- **主干既有缺陷及登记**：`0`（基线 `d229dec` 与终态 `1e35903` 全量三后端门禁均零失败零警告）。
+- **对编号要求的全部取舍、理由与证据位置**：无任何取舍或放宽；核心目标 1–3 与编号要求 `R-01`–`R-08` 按 Task 价值判断（残余容忍 `0`、三后端 100% 全量执行、付费 `0 美元`、核心防环与 `DISPOSING` 拒绝无降级分支）100% 达成。
+- **各角色用量合计与实测单位成本（供下一任务估算引用）**：
+  - Token / 费用：宿主环境未报告 token；付费验证已用量 `0 美元`（硬预算上限 `0 美元`）。
+  - 工作者实测活动墙钟（2 步：`M-01-S1` `~9m`、`M-02-S1` `~4m` 含远端 CI 等待 `2m25s`）：合计约 `13 分钟`，均值 `6.5 分钟/步`；缺陷修复步 `0` 次。
+  - 验收者实测活动墙钟（2 圈：`c1` `~4m`、`c2` `~3m`）：合计约 `7 分钟`，均值 `3.5 分钟/圈`。
+  - 独立评审实测活动墙钟（1 次立项评审 `d0` `~4m`）：合计约 `4 分钟`；运行期复评次数与总圈数之比：`0 / 2 = 0%`。
+  - 主 agent 活动墙钟：约 `8 分钟`（`d0` 生成任务、立项与探针 `~6m` + 全程派发核对与终态收口 `~2m`）。
+- **人工介入次数**：`0 次`（无人值守全自动运行至终态）。
+- **对协议的改进建议（附证据）**：
+  1. **立项期 API/保留字 + 负例对照探针继续作为 MoonBit 1.0 任务标准动作**：`d0` 的 `evidence/d0/api_probe.txt` 在立项阶段一次性确认全部 18 个公开方法与 `pub using @core` 三后端 `--deny-warn` 零警告且负例可拦截，使 `d0` 评审与 `M-01` 实现均一次零返工通过。
+  2. **分支基线与 `origin/main` 差异在立项期显式登记**：本任务立项核查发现分支基线 `d229dec` 相对 `origin/main` 预先包含 4 个环境脚本改动，提前在 `D-05` 与 `N-01` 明确 `d229dec..HEAD` 与 `origin/main..HEAD -- src/` 双口径核验，避免了 `M-01`/`M-02` 目录边界误报。

@@ -1,13 +1,13 @@
 ```text
-status: 实现中
+status: 已完成
 design-round: 0/3
-cycle: 1/3
+cycle: 2/3
 current-milestone: M-02
-milestones: 1/2
-risks: 2/3
-progress: M-02 远端交付项剩余数(down): 6, 0 || 4
+milestones: 2/2
+risks: 3/3
+progress: M-02 远端交付项剩余数(down): 6, 0 || 4, 0
 reentries: 0
-next-step: M-02-S1
+next-step: 已完成（请主 agent 按 R-08 与 N-03 补充终态总结到 retro.md 并提交推送至 origin feat/scoped-rc-primitives）
 ```
 
 # 设计文档：`scoped-rc-primitives`
@@ -102,7 +102,7 @@ next-step: M-02-S1
 |---|---|---|---|---|
 | `R-01` | `ScopedCell`/`ScopedCallback`/`ScopedAction` 全部类型名、18 个方法名、`owner?` 参数标签及 `pub using @core` 在 MoonBit 1.0 三后端 `--deny-warn` 下是否触发保留字 `[0035]` 或类型警告 | `D-01`、`D-03`、`D-04` | **立项期义务**：在临时独立模块 `/tmp/delta_scoped_rc_d0_probe` 实跑三后端 `moon check --deny-warn`、`moon test`、`moon info` 及负例对照。已全部通过（证据：`evidence/d0/api_probe.txt`）。 | **已退休** |
 | `R-02` | 真实 `Runtime` / `OwnerScope` 中 `DISPOSING` 预置子树（父销毁期间兄弟子作用域清理回调访问另一子作用域的 `ScopedCell`/`ScopedCallback`/`ScopedAction`）、同作用域 LIFO 清理顺序交错、`ScopeSlot` 回收复用代际、惰性作用域（`enter_lazy_scope` 与 `autorun` 重跑）及回调重入自销毁是否存在未预见的残留或状态不一致 | `D-01`、`D-02`、`D-03` | 在 `M-01-S1` 编写覆盖上述全部矩阵的白盒（含 `ScopeSlot.cleanups` 长度与内部状态核验）与黑盒单测并在三后端运行 `bash scripts/ci.sh`；`c=1` 独立验收者在干净克隆复验三后端全绿与 3 组真实代码负向变异均被拦截。 | **已退休** |
-| `R-03` | 远端 GitHub Actions（`ubuntu-latest` & `macos-latest`、Node 22、官方最新 MoonBit 安装脚本）是否存在与本地环境不同的编译器告警/测试差异，或 `feat/scoped-rc-primitives` 与 `origin/main` 产生合并冲突 | `D-05` | 在 `M-02-S1` 推送分支并创建 PR，运行 `gh pr checks feat/scoped-rc-primitives --watch` 实测双平台远端 CI；若出现远端失败或冲突，在隔离工作树修复并经本地 `bash scripts/ci.sh` 复验后推送，直至远端全绿再 `--merge`。 | `未退休` |
+| `R-03` | 远端 GitHub Actions（`ubuntu-latest` & `macos-latest`、Node 22、官方最新 MoonBit 安装脚本）是否存在与本地环境不同的编译器告警/测试差异，或 `feat/scoped-rc-primitives` 与 `origin/main` 产生合并冲突 | `D-05` | 在 `M-02-S1` 推送分支并创建 PR #15，双平台 GitHub Actions CI（`check (ubuntu-latest)` `1m50s`、`check (macos-latest)` `2m19s`）零冲突全绿通过并已 `--merge` 合入 `origin/main`（`9947f159ee23a0d987e41d677568ac80f855c9c3`），`c=2` 独立验收者实时复验通过。 | **已退休** |
 
 ## 5. 验收契约
 
@@ -182,7 +182,7 @@ next-step: M-02-S1
 - **初始步划分**：
   - `M-01-S1`（单步合并，因为核心实现与门面重导出/文档示例紧密耦合且单步返工成本远低于拆步后多跑一次干净克隆全量验收）：完成全部 `6` 项交付、正负变异自查、全量 `bash scripts/ci.sh` 与检查点提交，标 `待审`。
 
-### `M-02`（`待审` · 远端交付：推送分支、PR 门禁全绿与合入 `origin/main`）
+### `M-02`（`已完成` · 远端交付：推送分支、PR 门禁全绿与合入 `origin/main`）
 - **前置里程碑**：`M-01`（必须 `已完成`）。
 - **可观察的结果**：
   1. `feat/scoped-rc-primitives` 推送至 `origin`；
