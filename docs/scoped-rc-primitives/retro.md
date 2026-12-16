@@ -130,3 +130,28 @@
 - **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
 - **用量**：待返回
 - **状态**：已派发
+
+
+---
+
+## c2 · 工作者（`M-02-S1`）
+
+- **角色与模型**：工作者 · Gemini 4 Neon / High（步编号：`M-02-S1`）
+- **结论**：完成 `M-02` 全部 4 项远端交付（提交 `c1` 验收文档 `d020cec` -> 推送 `feat/scoped-rc-primitives` -> 创建 PR #15 -> GitHub Actions 双平台 `ubuntu-latest` & `macos-latest` 全绿 -> `gh pr merge --merge` 合入 `origin/main` 且保留远程分支 `origin/feat/scoped-rc-primitives`），留存完整 `evidence/cycle-2/` 证据，将 `M-02` 标为 `待审`，提交检查点并填写「工作者提案」，交由 `cycle 2` 独立验收者终态复验。
+- **上一轮预期核对**：工作者不判定自身成果完成；自查对照 `scoped-rc-primitives-acceptance.md` 3 条预期均已达成（PR #15 `MERGED`，`mergeCommit` `9947f159ee23a0d987e41d677568ac80f855c9c3`，双平台 CI 全绿，远程分支保留，目录边界零越界且未触碰 `/Users/draco/Work/fluxionlab/delta`），留待验收者独立核验。
+- **本轮预期与预计投入**：
+  - 预期 1：`cycle 2` 独立验收者复验 `gh pr view`、`git ls-remote`、目录边界与全量里程碑/风险状态全部通过，将 `M-02` 标为 `已完成`、退休 `R-03` 并置 `status: 已完成`。
+  - 预计投入：1 圈验收者（约 `2–4 分钟`，付费验证 `0 美元`）。
+- **做法偏离**：无。
+- **证据位置**：
+  - 推送前 `c1` 文档提交：`d020cec0da8a740fcf5ebb3a585016f8db765888`
+  - PR URL：`https://github.com/fluxionlab/delta/pull/15`（`mergeCommit`: `9947f159ee23a0d987e41d677568ac80f855c9c3`）
+  - 推送与 PR 创建日志：`docs/scoped-rc-primitives/evidence/cycle-2/pr_create.txt`
+  - 远端双平台 CI 检查输出：`docs/scoped-rc-primitives/evidence/cycle-2/pr_checks.txt`（`check (ubuntu-latest)` `pass 1m50s`、`check (macos-latest)` `pass 2m19s`）
+  - 合入与 PR 状态快照：`docs/scoped-rc-primitives/evidence/cycle-2/pr_merge.txt`、`docs/scoped-rc-primitives/evidence/cycle-2/pr_view.json`
+  - 远程分支保留核验：`docs/scoped-rc-primitives/evidence/cycle-2/remote_branch.txt`
+  - 目录边界核验：`docs/scoped-rc-primitives/evidence/cycle-2/diff_boundary.txt`
+  - 工作者提案：`docs/scoped-rc-primitives/scoped-rc-primitives-acceptance.md`（`## 工作者提案`）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `4 分钟`（含 `2m25s` 等待远端 GitHub Actions CI）。
+- **下一步**：交主 agent 派发 `cycle 2` 独立验收者复验 `M-02-S1` 并执行终态核验。

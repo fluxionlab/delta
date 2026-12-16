@@ -46,4 +46,21 @@
 
 ## 工作者提案
 
-（待 `M-02-S1` 工作者填写）
+- **本步完成内容（`M-02-S1`）**：
+  1. 在推送前将 `c1` 验收更新的文档（`docs/scoped-rc-primitives/{retro,scoped-rc-primitives-acceptance,scoped-rc-primitives}.md`）干净提交为 `d020cec0da8a740fcf5ebb3a585016f8db765888`；确认无代码修改、目录边界零越界。
+  2. 执行 `git push -u origin feat/scoped-rc-primitives`，成功创建远程分支 `origin/feat/scoped-rc-primitives`（指向 `d020cec`）。
+  3. 执行 `gh pr create --base main --head feat/scoped-rc-primitives --fill`，创建 PR #15（`https://github.com/fluxionlab/delta/pull/15`）。
+  4. 等待 GitHub Actions 检查注册（首次轮询即注册 2 项检查）并执行 `gh pr checks feat/scoped-rc-primitives --watch`，双平台检查全部成功（0 失败、0 取消、0 跳过、0 挂起）：
+     - `check (ubuntu-latest)`：`pass`（`1m50s`，`https://github.com/fluxionlab/delta/actions/runs/49726608976/job/153182535839`）
+     - `check (macos-latest)`：`pass`（`2m19s`，`https://github.com/fluxionlab/delta/actions/runs/49726608976/job/153182536362`）
+  5. 执行 `gh pr merge feat/scoped-rc-primitives --merge`（严格未传 `--delete-branch`），成功合入 `origin/main`（`mergeCommit`: `9947f159ee23a0d987e41d677568ac80f855c9c3`，`state`: `"MERGED"`）；`git ls-remote --heads origin feat/scoped-rc-primitives` 返回 `d020cec0da8a740fcf5ebb3a585016f8db765888 refs/heads/feat/scoped-rc-primitives`（远程分支完好保留）；全过程严格限定在 `/Users/draco/Work/fluxionlab/delta-scoped-rc`，未触碰 `/Users/draco/Work/fluxionlab/delta`。
+  6. 在 `docs/scoped-rc-primitives/evidence/cycle-2/` 完整留存 `pr_create.txt`、`pr_checks.txt`、`pr_merge.txt`、`pr_view.json`、`remote_branch.txt` 与 `diff_boundary.txt`，并将 `M-02` 标为 `待审`。
+- **实际投入**：约 `4 分钟` 墙钟（含 `2m25s` 等待远端 GitHub Actions 双平台 CI 完成），付费验证 `0 美元`。
+- **对照预期的完成情况**：
+  - 预期 1（`gh pr view` 返回 `MERGED`、非空 `mergeCommit`、双平台 checks 全绿）：自查全部满足（PR #15，`state: MERGED`，`mergeCommit: 9947f159ee23a0d987e41d677568ac80f855c9c3`，`ubuntu-latest` & `macos-latest` 均 `SUCCESS`）。
+  - 预期 2（远程分支保留、目录边界零越界、主检出目录零触碰）：自查全部满足（`git ls-remote --heads origin feat/scoped-rc-primitives` 非空；`git diff --name-only d229dec..HEAD` 仅含允许目录；`git diff --name-only origin/main..HEAD -- src/` 仅含 `src/core/` 与根包 `src/`；无源码改动，未退化 `M-01`）。
+  - 预期 3（`evidence/cycle-2/` 留存完整证据）：自查全部满足。
+- **进度量的本步值及来源**：`M-02 远端交付项剩余数(down)` = `0`（初值 `4` 中全部 4 项均已完成：1. 推送分支；2. 创建 PR #15；3. 双平台 GitHub Actions 全绿；4. `--merge` 合入 `origin/main` 且保留远程分支；来源：`evidence/cycle-2/{pr_create.txt,pr_checks.txt,pr_merge.txt,pr_view.json,remote_branch.txt,diff_boundary.txt}`）。
+- **下一步提案及理由**：建议 `cycle 2` 独立验收者复验 `C-03` 与终态核验条件（PR #15 `MERGED`、双平台 CI 全绿、远程分支保留、目录边界零越界及全量里程碑/风险收口），验收通过后将 `M-02` 标为 `已完成`、退休 `R-03` 并将 `status` 推进至 `已完成`；随后由主 agent 按 `R-08` 与 `N-03` 写入终态总结到 `retro.md` 并提交推送至保留分支 `origin feat/scoped-rc-primitives`。
+- **复评或换量提案**：无。
+- **向主 agent 提过的问题及得到的回答**：无（本步无歧义或阻塞）。

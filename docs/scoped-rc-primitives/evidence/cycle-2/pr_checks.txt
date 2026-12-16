@@ -1,0 +1,2 @@
+check (macos-latest)	pass	2m19s	https://github.com/fluxionlab/delta/actions/runs/49726608976/job/153182536362	
+check (ubuntu-latest)	pass	1m50s	https://github.com/fluxionlab/delta/actions/runs/49726608976/job/153182535839	

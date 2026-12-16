@@ -1,0 +1,41 @@
+=== git ls-remote origin main ===
+9947f159ee23a0d987e41d677568ac80f855c9c3	refs/heads/main
+=== git ls-remote --heads origin feat/scoped-rc-primitives ===
+d020cec0da8a740fcf5ebb3a585016f8db765888	refs/heads/feat/scoped-rc-primitives
+=== git diff --name-only d229dec..HEAD (pre-checkpoint commit, plus pending docs/evidence) ===
+README.mbt.md
+docs/scoped-rc-primitives/evidence/cycle-1/ci.txt
+docs/scoped-rc-primitives/evidence/cycle-1/core_tests.txt
+docs/scoped-rc-primitives/evidence/cycle-1/diff_boundary.txt
+docs/scoped-rc-primitives/evidence/cycle-1/facade_tests.txt
+docs/scoped-rc-primitives/evidence/cycle-1/negative_mutations.txt
+docs/scoped-rc-primitives/evidence/d0/api_probe.txt
+docs/scoped-rc-primitives/evidence/d0/baseline_ci.txt
+docs/scoped-rc-primitives/evidence/d0/baseline_env.txt
+docs/scoped-rc-primitives/retro.md
+docs/scoped-rc-primitives/scoped-rc-primitives-acceptance.md
+docs/scoped-rc-primitives/scoped-rc-primitives-review.md
+docs/scoped-rc-primitives/scoped-rc-primitives-task.md
+docs/scoped-rc-primitives/scoped-rc-primitives.md
+src/core/pkg.generated.mbti
+src/core/scope.mbt
+src/core/scoped.mbt
+src/core/scoped_test.mbt
+src/core/scoped_wbtest.mbt
+src/delta_test.mbt
+src/facade.mbt
+src/pkg.generated.mbti
+=== git diff --name-only origin/main..HEAD -- src/ ===
+src/core/pkg.generated.mbti
+src/core/scope.mbt
+src/core/scoped.mbt
+src/core/scoped_test.mbt
+src/core/scoped_wbtest.mbt
+src/delta_test.mbt
+src/facade.mbt
+src/pkg.generated.mbti
+=== git status --short ===
+ M docs/scoped-rc-primitives/retro.md
+ M docs/scoped-rc-primitives/scoped-rc-primitives-acceptance.md
+ M docs/scoped-rc-primitives/scoped-rc-primitives.md
+?? docs/scoped-rc-primitives/evidence/cycle-2/

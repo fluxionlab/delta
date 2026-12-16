@@ -1,0 +1,10 @@
+=== git push -u origin feat/scoped-rc-primitives ===
+remote: 
+remote: Create a pull request for 'feat/scoped-rc-primitives' on GitHub by visiting:        
+remote:      https://github.com/fluxionlab/delta/pull/new/feat/scoped-rc-primitives        
+remote: 
+To github.com:fluxionlab/delta.git
+ * [new branch]      feat/scoped-rc-primitives -> feat/scoped-rc-primitives
+branch 'feat/scoped-rc-primitives' set up to track 'origin/feat/scoped-rc-primitives'.
+=== gh pr create ===
+https://github.com/fluxionlab/delta/pull/15
