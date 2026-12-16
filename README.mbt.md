@@ -67,6 +67,63 @@ test "readme: try_create_child_scope supports early cleanup" {
 }
 ```
 
+## Scope-Bound Reference Containers (`ScopedCell`, `ScopedCallback`, `ScopedAction`)
+
+On MoonBit's Native backend (Perceus reference counting), holding a callback closure inside a component struct while the closure captures the component back creates a strong reference cycle. Wrap cycle-forming values and callbacks in `@delta.ScopedCell`, `@delta.ScopedCallback`, or `@delta.ScopedAction` so disposing their `OwnerScope` deterministically clears every internal reference to `None` without introducing `Runtime <-> Container` cycles:
+
+```mbt check
+///|
+priv struct CounterButton {
+  mut count : Int32
+  on_add : @delta.ScopedCallback[Int32, Int32]
+  on_click : @delta.ScopedAction
+}
+
+///|
+test "readme: scoped reference containers break component-callback cycles" {
+  let rt = @delta.Runtime::new()
+  let scope = rt.create_scope()
+  let (button, self_cell) = scope.with_scope(() => {
+    let btn : CounterButton = {
+      count: 0,
+      on_add: @delta.ScopedCallback::empty(rt),
+      on_click: @delta.ScopedAction::empty(rt),
+    }
+    let self_cell = @delta.ScopedCell::new(rt, btn)
+    assert_true(
+      btn.on_add.set(delta => {
+        match self_cell.get() {
+          Some(b) => {
+            b.count += delta
+            b.count
+          }
+          None => -1
+        }
+      }),
+    )
+    assert_true(
+      btn.on_click.set(() => {
+        match self_cell.get() {
+          Some(b) => b.count += 1
+          None => ()
+        }
+      }),
+    )
+    (btn, self_cell)
+  })
+  assert_eq(button.on_add.call(5), Some(5))
+  assert_true(button.on_click.run())
+  assert_eq(button.count, 6)
+  scope.dispose()
+  assert_false(self_cell.is_alive())
+  assert_true(self_cell.get() is None)
+  assert_eq(button.on_add.call(1), None)
+  assert_false(button.on_click.run())
+  assert_false(self_cell.set(button))
+  assert_true(rt.diagnostics().is_clean())
+}
+```
+
 ## Incremental Collection Pipelines (`|>` and `ListChain`)
 
 `fluxionlab/delta` supports both MoonBit's native pipe operator (`|>`) and zero-overhead `#valtype` fluent chaining via `@delta.chain(...)`. Both delegate 1:1 to the same $O(|\Delta|)$ incremental operators:

@@ -999,3 +999,103 @@ test "facade parity: issues #4-#9 public APIs exported through root @delta" {
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+priv struct FacadeWidget {
+  mut clicks : Int32
+  on_change : @delta.ScopedCallback[Int32, Int32]
+  on_click : @delta.ScopedAction
+}
+
+///|
+test "facade: ScopedCell, ScopedCallback, and ScopedAction re-exports and cycle breaking" {
+  let rt = @delta.Runtime::new()
+  let scope = rt.create_scope()
+
+  // Explicit owner + ambient scope construction for all three primitives
+  let explicit_cell : @delta.ScopedCell[Int32] = @delta.ScopedCell::new(
+    rt,
+    10,
+    owner=scope,
+  )
+  let empty_cell : @delta.ScopedCell[String] = @delta.ScopedCell::empty(
+    rt,
+    owner=scope,
+  )
+  assert_true(explicit_cell.is_alive())
+  assert_eq(explicit_cell.get(), Some(10))
+  assert_true(explicit_cell.set(20))
+  assert_eq(explicit_cell.get(), Some(20))
+  explicit_cell.clear()
+  assert_true(explicit_cell.is_alive())
+  assert_eq(explicit_cell.get(), None)
+  assert_true(empty_cell.set("ready"))
+  assert_eq(empty_cell.get(), Some("ready"))
+
+  // Cyclic widget <-> callback/action bound via ambient scope
+  let (widget, self_cell) = scope.with_scope(() => {
+    let w : FacadeWidget = {
+      clicks: 0,
+      on_change: @delta.ScopedCallback::empty(rt),
+      on_click: @delta.ScopedAction::empty(rt),
+    }
+    let cell = @delta.ScopedCell::new(rt, w)
+    assert_true(
+      w.on_change.set(fn(delta : Int32) {
+        match cell.get() {
+          Some(cur) => {
+            cur.clicks += delta
+            cur.clicks
+          }
+          None => -1
+        }
+      }),
+    )
+    assert_true(
+      w.on_click.set(fn() {
+        match cell.get() {
+          Some(cur) => cur.clicks += 1
+          None => ()
+        }
+      }),
+    )
+    (w, cell)
+  })
+
+  // Direct new() variants on ScopedCallback and ScopedAction through @delta
+  let direct_cb = @delta.ScopedCallback::new(
+    rt,
+    fn(x : Int32) { x * 3 },
+    owner=scope,
+  )
+  let mut action_ran = 0
+  let direct_act = @delta.ScopedAction::new(
+    rt,
+    fn() { action_ran += 1 },
+    owner=scope,
+  )
+  assert_eq(direct_cb.call(4), Some(12))
+  assert_true(direct_act.run())
+  assert_eq(action_ran, 1)
+  direct_cb.clear()
+  direct_act.clear()
+  assert_eq(direct_cb.call(4), None)
+  assert_false(direct_act.run())
+
+  assert_eq(widget.on_change.call(5), Some(5))
+  assert_true(widget.on_click.run())
+  assert_eq(widget.clicks, 6)
+
+  // Disposing scope breaks widget <-> callback cycle and clears all primitives
+  scope.dispose()
+  assert_false(self_cell.is_alive())
+  assert_true(self_cell.get() is None)
+  assert_false(widget.on_change.is_alive())
+  assert_eq(widget.on_change.call(1), None)
+  assert_false(widget.on_click.is_alive())
+  assert_false(widget.on_click.run())
+  assert_false(widget.on_change.set(fn(x) { x }))
+  assert_false(widget.on_click.set(fn() { () }))
+  assert_false(@delta.ScopedCell::new(rt, 1, owner=scope).is_alive())
+  assert_true(rt.diagnostics().is_clean())
+}

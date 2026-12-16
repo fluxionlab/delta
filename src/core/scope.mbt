@@ -22,6 +22,23 @@ pub fn Runtime::create_scope(self : Runtime) -> OwnerScope {
 }
 
 ///|
+fn Runtime::resolve_active_scope_idx(
+  self : Runtime,
+  owner : OwnerScope?,
+) -> Int32 {
+  match owner {
+    Some(parent) =>
+      if physical_equal(self, parent.rt) &&
+        self.is_scope_active_raw(parent.idx, parent.gen) {
+        parent.idx
+      } else {
+        -1
+      }
+    None => self.current_scope_idx()
+  }
+}
+
+///|
 /// Creates a child of `owner`, or of the current scope when `owner` is omitted.
 /// Returns `None` without allocating a child if the parent is missing, foreign,
 /// stale, disposed, or disposing. An explicit owner never falls back to the
@@ -34,16 +51,7 @@ pub fn Runtime::try_create_child_scope(
   self : Runtime,
   owner? : OwnerScope,
 ) -> OwnerScope? {
-  let parent_idx = match owner {
-    Some(parent) => {
-      if !physical_equal(self, parent.rt) ||
-        !self.is_scope_active_raw(parent.idx, parent.gen) {
-        return None
-      }
-      parent.idx
-    }
-    None => self.current_scope_idx()
-  }
+  let parent_idx = self.resolve_active_scope_idx(owner)
   if parent_idx < 0 {
     return None
   }

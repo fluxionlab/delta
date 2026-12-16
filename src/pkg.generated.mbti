@@ -216,6 +216,12 @@ pub using @time {type RxTime}
 
 pub using @core {type ScopeId}
 
+pub using @core {type ScopedAction}
+
+pub using @core {type ScopedCallback}
+
+pub using @core {type ScopedCell}
+
 pub using @selection {type SelectionSource}
 
 pub using @selection {type Selector}
