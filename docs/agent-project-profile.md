@@ -76,7 +76,7 @@
 
 - **工具链环境要求**：执行任何构建或测试命令前，确保 `PATH` 包含 MoonBit 工具链与 Node.js 26：
   ```bash
-  export PATH="$HOME/.moon/bin:/Users/camus/.nvm/versions/node/v26.11.1/bin:$PATH"
+  export PATH="$HOME/.moon/bin:$PATH"
   ```
 - **项目标准门禁命令（可作为 A 类验收契约）**：
   ```bash
