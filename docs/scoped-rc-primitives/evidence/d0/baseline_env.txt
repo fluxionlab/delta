@@ -1,0 +1,18 @@
+=== git rev-parse HEAD ===
+d229decc334da73c60721843570e11c57ce7dcc4
+=== git status --short ===
+?? docs/scoped-rc-primitives/
+=== git remote -v ===
+origin	git@github.com:fluxionlab/delta.git (fetch)
+origin	git@github.com:fluxionlab/delta.git (push)
+=== git diff --name-only origin/main..HEAD ===
+docs/agent-project-profile.md
+prompt/skill/new-antigravity-session.md
+prompt/skill/new_antigravity_session.sh
+scripts/ci.sh
+=== gh pr list --head feat/scoped-rc-primitives ===
+[]
+=== moon version ===
+moon 0.1.20261207 (454d7df 2026-12-07)
+=== node version ===
+v26.13.0

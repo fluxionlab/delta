@@ -1,0 +1,100 @@
+=== EXP-1: Positive check across native / js / wasm-gc with --deny-warn ===
+--- moon check --deny-warn --target native ---
+Finished. moon: ran 4 tasks, now up to date
+--- moon test --target native ---
+Total tests: 1, passed: 1, failed: 0.
+--- moon check --deny-warn --target js ---
+Finished. moon: ran 4 tasks, now up to date
+--- moon test --target js ---
+Total tests: 1, passed: 1, failed: 0.
+--- moon check --deny-warn --target wasm-gc ---
+Finished. moon: ran 4 tasks, now up to date
+--- moon test --target wasm-gc ---
+Total tests: 1, passed: 1, failed: 0.
+--- moon info ---
+Finished. moon: ran 4 tasks, now up to date
+--- generated core .mbti ---
+// Generated using `moon info`, DON'T EDIT IT
+package "probe/scoped_rc/core"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct FakeRuntime {
+  mut active : Bool
+  mut disposing : Bool
+  cleanups : Array[() -> Unit]
+}
+pub fn FakeRuntime::create_scope(Self) -> FakeScope
+pub fn FakeRuntime::new() -> Self
+
+pub struct FakeScope {
+  rt : FakeRuntime
+}
+pub fn FakeScope::dispose(Self) -> Unit
+
+pub struct ScopedAction {
+  // private fields
+}
+pub fn ScopedAction::clear(Self) -> Unit
+pub fn ScopedAction::empty(FakeRuntime, owner? : FakeScope) -> Self
+pub fn ScopedAction::is_alive(Self) -> Bool
+pub fn ScopedAction::new(FakeRuntime, () -> Unit, owner? : FakeScope) -> Self
+pub fn ScopedAction::run(Self) -> Bool
+pub fn ScopedAction::set(Self, () -> Unit) -> Bool
+
+pub struct ScopedCallback[A, R] {
+  // private fields
+}
+pub fn[A, R] ScopedCallback::call(Self[A, R], A) -> R?
+pub fn[A, R] ScopedCallback::clear(Self[A, R]) -> Unit
+pub fn[A, R] ScopedCallback::empty(FakeRuntime, owner? : FakeScope) -> Self[A, R]
+pub fn[A, R] ScopedCallback::is_alive(Self[A, R]) -> Bool
+pub fn[A, R] ScopedCallback::new(FakeRuntime, (A) -> R, owner? : FakeScope) -> Self[A, R]
+pub fn[A, R] ScopedCallback::set(Self[A, R], (A) -> R) -> Bool
+
+pub struct ScopedCell[T] {
+  // private fields
+}
+pub fn[T] ScopedCell::clear(Self[T]) -> Unit
+pub fn[T] ScopedCell::empty(FakeRuntime, owner? : FakeScope) -> Self[T]
+pub fn[T] ScopedCell::get(Self[T]) -> T?
+pub fn[T] ScopedCell::is_alive(Self[T]) -> Bool
+pub fn[T] ScopedCell::new(FakeRuntime, T, owner? : FakeScope) -> Self[T]
+pub fn[T] ScopedCell::set(Self[T], T) -> Bool
+
+// Type aliases
+
+// Traits
+--- generated root .mbti ---
+// Generated using `moon info`, DON'T EDIT IT
+package "probe/scoped_rc"
+
+import {
+  "probe/scoped_rc/core",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @core {type FakeRuntime}
+
+pub using @core {type FakeScope}
+
+pub using @core {type ScopedAction}
+
+pub using @core {type ScopedCallback}
+
+pub using @core {type ScopedCell}
+
+// Traits
+=== EXP-2: Negative control (omit state.val = None on cleanup & is_alive guard) ===
+[probe/scoped_rc] test facade_test.mbt:9 ("facade pub using + recursive Widget <-> ScopedCallback/ScopedAction cycle breaks on dispose") failed: src/facade_test.mbt:43:3-43:39@probe/scoped_rc FAILED: `false` is not true
+Total tests: 1, passed: 0, failed: 1.
+NEGATIVE_EXIT_CODE=2

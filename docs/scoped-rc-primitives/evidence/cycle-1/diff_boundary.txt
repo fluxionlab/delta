@@ -1,0 +1,19 @@
+=== git diff --name-only d229dec..HEAD ===
+README.mbt.md
+src/core/pkg.generated.mbti
+src/core/scope.mbt
+src/core/scoped.mbt
+src/core/scoped_test.mbt
+src/core/scoped_wbtest.mbt
+src/delta_test.mbt
+src/facade.mbt
+src/pkg.generated.mbti
+=== git diff --name-only origin/main..HEAD -- src/ ===
+src/core/pkg.generated.mbti
+src/core/scope.mbt
+src/core/scoped.mbt
+src/core/scoped_test.mbt
+src/core/scoped_wbtest.mbt
+src/delta_test.mbt
+src/facade.mbt
+src/pkg.generated.mbti
