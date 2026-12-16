@@ -17,8 +17,13 @@ moon fmt --check
 
 echo "==> [2/6] Updating & verifying package interfaces (.mbti)..."
 moon info
-if ! git diff --exit-code -- '*.mbti'; then
-  echo "error: .mbti interface files are out of date. Run 'moon info && moon fmt' and commit the updated .mbti files." >&2
+UNTRACKED_MBTI="$(git ls-files --others --exclude-standard -- '*.mbti' '**/*.mbti')"
+if ! git diff --exit-code -- '*.mbti' '**/*.mbti' || [[ -n "$UNTRACKED_MBTI" ]]; then
+  echo "error: .mbti interface files are out of date or untracked. Run 'moon info && moon fmt' and commit the updated .mbti files." >&2
+  if [[ -n "$UNTRACKED_MBTI" ]]; then
+    echo "untracked .mbti files:" >&2
+    echo "$UNTRACKED_MBTI" >&2
+  fi
   exit 1
 fi
 

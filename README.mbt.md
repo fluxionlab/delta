@@ -69,7 +69,7 @@ test "readme: try_create_child_scope supports early cleanup" {
 
 ## Scope-Bound Reference Containers (`ScopedCell`, `ScopedCallback`, `ScopedAction`)
 
-On MoonBit's Native backend (Perceus reference counting), holding a callback closure inside a component struct while the closure captures the component back creates a strong reference cycle. Wrap cycle-forming values and callbacks in `@delta.ScopedCell`, `@delta.ScopedCallback`, or `@delta.ScopedAction` so disposing their `OwnerScope` deterministically clears every internal reference to `None` without introducing `Runtime <-> Container` cycles:
+On MoonBit's Native backend (Perceus reference counting), holding a callback closure inside a component struct while the closure captures the component back creates a strong reference cycle. Wrap cycle-forming values and callbacks in `@delta.ScopedCell`, `@delta.ScopedCallback`, or `@delta.ScopedAction` so disposing their `OwnerScope` deterministically clears every internal reference to `None` without introducing `Runtime <-> Container` cycles (on long-lived scopes, reuse containers in place via `set`/`clear` for an $O(1)$ cleanup footprint; for dynamically mounted items, bind each item to its own child `OwnerScope`):
 
 ```mbt check
 ///|
