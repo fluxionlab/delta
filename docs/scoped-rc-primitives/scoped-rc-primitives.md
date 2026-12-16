@@ -1,13 +1,13 @@
 ```text
 status: 实现中
 design-round: 0/3
-cycle: 0/3
-current-milestone: M-01
-milestones: 0/2
-risks: 1/3
-progress: M-01 交付项剩余数(down): 6
+cycle: 1/3
+current-milestone: M-02
+milestones: 1/2
+risks: 2/3
+progress: M-02 远端交付项剩余数(down): 6, 0 || 4
 reentries: 0
-next-step: M-01-S1
+next-step: M-02-S1
 ```
 
 # 设计文档：`scoped-rc-primitives`
@@ -101,7 +101,7 @@ next-step: M-01-S1
 | 编号 | 不确定的量 | 依赖它的决定 | 消除方式与触发分支 | 状态 |
 |---|---|---|---|---|
 | `R-01` | `ScopedCell`/`ScopedCallback`/`ScopedAction` 全部类型名、18 个方法名、`owner?` 参数标签及 `pub using @core` 在 MoonBit 1.0 三后端 `--deny-warn` 下是否触发保留字 `[0035]` 或类型警告 | `D-01`、`D-03`、`D-04` | **立项期义务**：在临时独立模块 `/tmp/delta_scoped_rc_d0_probe` 实跑三后端 `moon check --deny-warn`、`moon test`、`moon info` 及负例对照。已全部通过（证据：`evidence/d0/api_probe.txt`）。 | **已退休** |
-| `R-02` | 真实 `Runtime` / `OwnerScope` 中 `DISPOSING` 预置子树（父销毁期间兄弟子作用域清理回调访问另一子作用域的 `ScopedCell`/`ScopedCallback`/`ScopedAction`）、同作用域 LIFO 清理顺序交错、`ScopeSlot` 回收复用代际、惰性作用域（`enter_lazy_scope` 与 `autorun` 重跑）及回调重入自销毁是否存在未预见的残留或状态不一致 | `D-01`、`D-02`、`D-03` | 在 `M-01-S1` 编写覆盖上述全部矩阵的白盒（含 `ScopeSlot.cleanups` 长度与内部状态核验）与黑盒单测并在三后端运行 `bash scripts/ci.sh`；若发现 `Runtime` 清理顺序边界问题则在本步内同步在 `src/core/` 根因修复并补回归测试。 | `未退休` |
+| `R-02` | 真实 `Runtime` / `OwnerScope` 中 `DISPOSING` 预置子树（父销毁期间兄弟子作用域清理回调访问另一子作用域的 `ScopedCell`/`ScopedCallback`/`ScopedAction`）、同作用域 LIFO 清理顺序交错、`ScopeSlot` 回收复用代际、惰性作用域（`enter_lazy_scope` 与 `autorun` 重跑）及回调重入自销毁是否存在未预见的残留或状态不一致 | `D-01`、`D-02`、`D-03` | 在 `M-01-S1` 编写覆盖上述全部矩阵的白盒（含 `ScopeSlot.cleanups` 长度与内部状态核验）与黑盒单测并在三后端运行 `bash scripts/ci.sh`；`c=1` 独立验收者在干净克隆复验三后端全绿与 3 组真实代码负向变异均被拦截。 | **已退休** |
 | `R-03` | 远端 GitHub Actions（`ubuntu-latest` & `macos-latest`、Node 22、官方最新 MoonBit 安装脚本）是否存在与本地环境不同的编译器告警/测试差异，或 `feat/scoped-rc-primitives` 与 `origin/main` 产生合并冲突 | `D-05` | 在 `M-02-S1` 推送分支并创建 PR，运行 `gh pr checks feat/scoped-rc-primitives --watch` 实测双平台远端 CI；若出现远端失败或冲突，在隔离工作树修复并经本地 `bash scripts/ci.sh` 复验后推送，直至远端全绿再 `--merge`。 | `未退休` |
 
 ## 5. 验收契约
@@ -162,7 +162,7 @@ next-step: M-01-S1
 
 ## 6. 圈计划
 
-### `M-01`（`待审` · 竖切核心交付：`src/core/` 防环原语 + 根门面重导出 + 文档示例 + 本地三后端全量门禁）
+### `M-01`（`已完成` · 竖切核心交付：`src/core/` 防环原语 + 根门面重导出 + 文档示例 + 本地三后端全量门禁）
 - **前置里程碑**：无（第一个里程碑，竖切端到端贯通 `core` 到根门面与 `README.mbt.md`）。
 - **可观察的结果**：
   1. `src/core/scope.mbt` 抽出 `Runtime::resolve_active_scope_idx`（供 `try_create_child_scope` 与 `ScopedCell` 共享），`src/core/scoped.mbt` 实现 `ScopedCell[T]`、`ScopedCallback[A, R]`、`ScopedAction`；

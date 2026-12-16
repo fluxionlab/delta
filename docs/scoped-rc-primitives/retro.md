@@ -86,3 +86,47 @@
 - **本轮用量**：无（宿主环境未报告）。
 - **活动墙钟**：约 `9 分钟`。
 - **下一步**：交主 agent 派发 `cycle 1` 独立验收者复验 `M-01-S1`。
+
+### c1 · 主 agent（核对 `M-01-S1` 检查点并派发 `c=1` 验收者）
+- **核对**：`M-01-S1` 工作者已留下代码检查点 `25d9e3e` 与文档/证据检查点 `2282551`（工作树干净），`M-01` 已标 `待审`，`evidence/cycle-1/` 包含 `ci.txt`、`core_tests.txt`、`facade_tests.txt`、`negative_mutations.txt`、`diff_boundary.txt`，验收记录末尾已写明完整「工作者提案」。
+- **派发对象**：验收者（圈编号：`1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
+
+
+---
+
+## c1 · 验收者（`M-01-S1` 独立复验）
+
+- **角色与模型**：验收者 · Gemini 4 Neon / High（圈编号：`1`，独立会话，干净克隆 `/tmp/delta-scoped-rc-accept-c1`）
+- **结论**：**接受**（`M-01` 由 `待审` 标为 `已完成`，风险 `R-02` 标为 `已退休`，`milestones: 1/2`，`risks: 2/3`，`current-milestone: M-02`，`cycle: 1/3`，`progress` 记录 `M-01` 实测值 `0` 并切换为 `M-02 远端交付项剩余数(down): 6, 0 || 4`，`next-step: M-02-S1`）。
+- **上一轮预期核对**（核对 `d0` 独立评审写入 `scoped-rc-primitives-acceptance.md` 的 3 条预期）：
+  - **预期 1（干净克隆 `/tmp/delta-scoped-rc-accept-c1` 上 `bash scripts/ci.sh` 六段全绿 + `moon test -p fluxionlab/delta --target native/js/wasm-gc -v` 显式执行新增门面测试与 `README.mbt.md` 新增防环 doctest）**：**命中**——在 `/tmp/delta-scoped-rc-accept-c1`（检出 `2282551`）独立运行 `bash scripts/ci.sh` 六段全绿（`28.5s`：`moon fmt --check` 通过、`.mbti` 零漂移、三后端 `--deny-warn` 零警告、`native` `437/576 passed, 0 failed, 139 unsupported`、`js` `576/576 passed`、`wasm-gc` `576/576 passed`，净增 `13` 项测试在三后端 100% 通过、0 新增 `unsupported`）；`moon test -p fluxionlab/delta -v` 在三后端均显式运行并通过 `delta_test.mbt:1011` 与 `README.mbt.md:83`（`28` 项：`native 26/28`、`js 28/28`、`wasm-gc 28/28`）。
+  - **预期 2（`src/core/pkg.generated.mbti` 与 `src/pkg.generated.mbti` 准确声明并重导出三原语全部 18 个公开方法且无内部状态类型泄漏；`src/core/` 白盒/黑盒完整覆盖 `R-01`–`R-04` 与 `R-02` 风险矩阵）**：**命中**——核对 `.mbti` diff 准确导出 `ScopedCell[T]`（6 方法）、`ScopedCallback[A, R]`（6 方法）、`ScopedAction`（6 方法），零内部类型（如 `ScopedCellState`）泄漏；根包准确重导出三类型；`moon test -p fluxionlab/delta/core` 三后端全绿（`132` 项：`native 127 passed / 5` 既有 panic unsupported、`js 132/132`、`wasm-gc 132/132`）；源码与测试对抗审查确认完整覆盖 `R-01`–`R-04`、`D-01`–`D-05`、`R-02` 风险矩阵及 `N-02` 全部 4 项细目。
+  - **预期 3（`evidence/cycle-1/` 留存 ≥2 组真实代码负向变异对照、`git diff --name-only d229dec..HEAD` 无目录越界、主检出目录 `/Users/draco/Work/fluxionlab/delta` 零修改）**：**命中**——核验 `evidence/cycle-1/negative_mutations.txt` 含 2 组负向变异对照，且验收者在干净克隆独立执行 3 组真实代码负向变异（禁用 `on_cleanup` 清零 `M1_RC=2`、弱化 `DISPOSING` 守卫 `M2_WB_RC=2`/`M2_BB_RC=2`、允许无效显式 `owner` 回退当前作用域 `M3_RC=2`，还原后 `11/11` 通过 `RESTORED_RC=0`）；核验 `git diff --name-only d229dec..HEAD` 与 `git diff --name-only origin/main..HEAD -- src/` 严格零越界，临时克隆已删除，未触碰 `/Users/draco/Work/fluxionlab/delta`。
+  - **估算核对**：`M-01-S1` 工作者实测 `~9m`（预计 `10–14m`），`c=1` 验收者实测 `~4m`（预计 `4–6m`），`0` 实现缺陷，维持 `C = 3` 估算不变。
+- **进度量换量理由**：`M-01` 已验收通过并标为 `已完成`（`M-01 交付项剩余数(down)` 到达终点 `0`），按圈计划切换至 `M-02`，实测 `git ls-remote --heads origin feat/scoped-rc-primitives` 为空且 `gh pr list --head feat/scoped-rc-primitives` 为 `[]`，以实测初值 `4` 重定义为 `M-02 远端交付项剩余数(down)`。
+- **本轮预期与预计投入**（写入 `scoped-rc-primitives-acceptance.md` 供 `cycle 2` 验收者核对）：
+  - **预期 1**：`gh pr view feat/scoped-rc-primitives --json number,state,mergeCommit,statusCheckRollup,url` 返回 `state == "MERGED"`、非空 `mergeCommit`，且双平台（`ubuntu-latest` & `macos-latest`）GitHub Actions checks 全部成功。
+  - **预期 2**：`git ls-remote --heads origin feat/scoped-rc-primitives` 非空（远程分支保留），`git diff --name-only d229dec..HEAD` 与 `git diff --name-only origin/main..HEAD -- src/` 零目录越界（若 `M-02-S1` 有代码修改则干净克隆 `bash scripts/ci.sh` 全绿），且 `/Users/draco/Work/fluxionlab/delta` 零触碰。
+  - **预期 3**：`docs/scoped-rc-primitives/evidence/cycle-2/` 留存完整 PR URL、checks 输出与 `mergeCommit` SHA，全部里程碑与风险满足终态核验条件。
+  - **预计投入**：1 步工作者（约 `4–7 分钟`）+ 1 圈验收者（约 `2–4 分钟`），付费验证 `0 美元`。
+- **做法偏离**：无。
+- **缺陷检索行**：无（本圈实现缺陷 `0`、验证缺口 `0`）。
+- **证据位置**：
+  - 更新后设计文档与状态头：`docs/scoped-rc-primitives/scoped-rc-primitives.md`
+  - 更新后验收记录：`docs/scoped-rc-primitives/scoped-rc-primitives-acceptance.md`
+  - 核验对象提交：`25d9e3ecf020f61529c288e93272e2cc57d9da2e`（代码）、`2282551574f09c24f5b408075b70e17d83de2598`（含文档与 `evidence/cycle-1/`）
+  - 临时干净克隆：`/tmp/delta-scoped-rc-accept-c1`（复验 `bash scripts/ci.sh`、`core`/`delta` 三后端测试及 3 组独立负向变异后已清理删除）
+- **本轮用量**：无（宿主环境未报告）。
+- **活动墙钟**：约 `4 分钟`。
+- **下一步**：交由主 agent 派发新工作者执行 `M-02-S1`（提交 `c1` 验收文档 -> 推送 `feat/scoped-rc-primitives` -> 创建 PR -> 等待 GitHub Actions 双平台 CI 全绿 -> `--merge` 合入 `origin/main` 并保留远程分支）。
+
+### c1 -> c2 · 主 agent（处理 `c=1` 验收结论并派发 `M-02-S1` 工作者）
+- **验收结论摘要**：`接受`（`M-01` 标 `已完成`、`R-02` 退休、`milestones: 1/2`、`risks: 2/3`、`cycle: 1/3`、`progress` 切换至 `M-02 远端交付项剩余数(down): 6, 0 || 4`、`next-step: M-02-S1`；零缺陷、零验证缺口）。
+- **状态核对**：状态头 `next-step` 与验收记录「下一步要达成的结果」一致（均指向 `M-02-S1`）。
+- **派发对象**：工作者（步编号：`M-02-S1`，新起独立会话）
+- **模型与强度**：Gemini 4 Neon / High（`invoke_subagent`, `TypeName: "self"`, `Model: "inherit"`）
+- **用量**：待返回
+- **状态**：已派发
