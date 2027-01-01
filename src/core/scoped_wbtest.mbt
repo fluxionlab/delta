@@ -327,3 +327,25 @@ test "wb: callback reentrancy self-dispose followed by set leaves internal state
   assert_true(act.cell.state.val is None)
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: QueueScheduler flush and clear scrub unused backing slots and bound peak capacity" {
+  let sched = QueueScheduler::new()
+  let ran : Ref[Int32] = Ref(0)
+  for _i = 0; _i < 120; _i = _i + 1 {
+    Scheduler::schedule(sched, fn() { ran.val += 1 })
+  }
+  assert_true(sched.queue.capacity() >= 120)
+  sched.flush()
+  assert_eq(ran.val, 120)
+  assert_eq(sched.pending_count(), 0)
+  assert_eq(sched.queue.capacity(), 0)
+
+  for _i = 0; _i < 10; _i = _i + 1 {
+    Scheduler::schedule(sched, fn() { ran.val += 1 })
+  }
+  assert_true(sched.queue.capacity() >= 10)
+  sched.clear()
+  assert_eq(sched.pending_count(), 0)
+  assert_eq(sched.queue.capacity(), 0)
+}

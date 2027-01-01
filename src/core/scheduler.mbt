@@ -71,6 +71,11 @@ pub fn QueueScheduler::pending_count(self : QueueScheduler) -> Int32 {
 }
 
 ///|
+fn noop_queued_task() -> Unit {
+  ()
+}
+
+///|
 /// Drains and executes all buffered tasks in FIFO order, including any
 /// cascading tasks enqueued during execution, until the queue is empty.
 /// Re-entrant calls to `flush()` from inside a running task return immediately
@@ -90,10 +95,12 @@ pub fn QueueScheduler::flush(self : QueueScheduler) -> Unit {
     waves += 1
     if waves > MAX_FLUSH_WAVES {
       self.queue.clear()
+      self.queue.shrink_to_fit()
       abort("QueueScheduler::flush exceeded maximum wave limit")
     }
     let batch = self.queue.copy()
     self.queue.clear()
+    self.queue.release_unused(placeholder=noop_queued_task)
     let start_gen = self.generation
     for i = 0; i < batch.length(); i = i + 1 {
       if self.generation != start_gen {
@@ -102,6 +109,9 @@ pub fn QueueScheduler::flush(self : QueueScheduler) -> Unit {
       batch[i]()
     }
   }
+  if self.queue.is_empty() && self.queue.capacity() > 64 {
+    self.queue.shrink_to_fit()
+  }
 }
 
 ///|
@@ -109,5 +119,6 @@ pub fn QueueScheduler::flush(self : QueueScheduler) -> Unit {
 /// the queue epoch so cleared subscribers can be re-scheduled cleanly.
 pub fn QueueScheduler::clear(self : QueueScheduler) -> Unit {
   self.queue.clear()
+  self.queue.shrink_to_fit()
   self.generation += 1
 }

@@ -411,6 +411,11 @@ fn[T : Hash + Eq] SelectionSpecState::unregister_and_dispose(
                   if extra.is_empty() {
                     self.item_to_extra = None
                   }
+                } else if arr.capacity() > 64 &&
+                  arr.length() * 4 <= arr.capacity() {
+                  arr.shrink_to_fit()
+                } else {
+                  arr.release_unused(placeholder=arr[0])
                 }
                 match self.applied_single_indicator {
                   Some(cached) =>
@@ -460,6 +465,11 @@ fn[T : Hash + Eq] SelectionSpecState::unregister_and_dispose(
                       }
                     None => ()
                   }
+                } else if arr.capacity() > 64 &&
+                  arr.length() * 4 <= arr.capacity() {
+                  arr.shrink_to_fit()
+                } else {
+                  arr.release_unused(placeholder=arr[0])
                 }
               }
               None => ()
@@ -1343,6 +1353,10 @@ pub fn[T : Hash + Eq] create_selection(
                       spec.slot_indicators.capacity()
                     ) {
                     spec.slot_indicators.shrink_to_fit()
+                  } else {
+                    spec.slot_indicators.release_unused(
+                      placeholder=spec.slot_indicators[0],
+                    )
                   }
                   spec.finish_auto_reset(plan)
                 } else if del_len == 0 && ins_len == 1 {

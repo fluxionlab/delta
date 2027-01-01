@@ -128,6 +128,29 @@ pub fn VirtualClock::set_interval(
 }
 
 ///|
+fn noop_timer_callback() -> Unit {
+  ()
+}
+
+///|
+fn pop_timer_released(timers : Array[TimerEntry]) -> Unit {
+  ignore(timers.pop())
+  let len = timers.length()
+  let cap = timers.capacity()
+  if len == 0 || (cap > 64 && len * 4 <= cap) {
+    timers.shrink_to_fit()
+  } else {
+    timers.release_unused(placeholder={
+      id: 0L,
+      due_ms: 0.0,
+      seq: 0L,
+      interval_ms: None,
+      callback: noop_timer_callback,
+    })
+  }
+}
+
+///|
 /// Idempotently cancels the timer identified by `id`, if it is still pending.
 pub fn VirtualClock::cancel_timer(self : VirtualClock, id : TimerId) -> Unit {
   let raw_id = id.raw()
@@ -137,7 +160,7 @@ pub fn VirtualClock::cancel_timer(self : VirtualClock, id : TimerId) -> Unit {
       if i != last_idx {
         self.timers[i] = self.timers[last_idx]
       }
-      ignore(self.timers.pop())
+      pop_timer_released(self.timers)
       return
     }
   }
@@ -213,7 +236,7 @@ pub fn VirtualClock::advance_to(
         if best_idx != last_idx {
           self.timers[best_idx] = self.timers[last_idx]
         }
-        ignore(self.timers.pop())
+        pop_timer_released(self.timers)
         (entry.callback)()
       }
       Some(step) => {
@@ -223,7 +246,7 @@ pub fn VirtualClock::advance_to(
           if best_idx != last_idx {
             self.timers[best_idx] = self.timers[last_idx]
           }
-          ignore(self.timers.pop())
+          pop_timer_released(self.timers)
           abort(
             "VirtualClock::advance_to: periodic timer due_ms overflowed or stalled",
           )
