@@ -47,6 +47,9 @@ priv struct SelectionSpecState[T] {
 }
 
 ///|
+let dead_indicator_atom : @core.Atom[Bool] = @core.Atom::fixed(false)
+
+///|
 /// Package-private in-place array splice helper shared by selection operators.
 /// Assumes `0 <= start <= arr.length()` and `0 <= delete_count <= arr.length() - start`.
 fn[T] splice_array(
@@ -54,6 +57,7 @@ fn[T] splice_array(
   start : Int32,
   delete_count : Int32,
   inserted : Array[T],
+  placeholder? : T,
 ) -> Unit {
   let origin_len = arr.length()
   let ins_len = inserted.length()
@@ -95,6 +99,12 @@ fn[T] splice_array(
     if arr.is_empty() ||
       (arr.capacity() > 64 && arr.length() * 4 <= arr.capacity()) {
       arr.shrink_to_fit()
+    } else if arr.length() < arr.capacity() {
+      let ph = match placeholder {
+        Some(v) => v
+        None => arr[0]
+      }
+      arr.release_unused(placeholder=ph)
     }
   }
 }
@@ -415,7 +425,7 @@ fn[T : Hash + Eq] SelectionSpecState::unregister_and_dispose(
                   arr.length() * 4 <= arr.capacity() {
                   arr.shrink_to_fit()
                 } else {
-                  arr.release_unused(placeholder=arr[0])
+                  arr.release_unused(placeholder=dead_indicator_atom)
                 }
                 match self.applied_single_indicator {
                   Some(cached) =>
@@ -469,7 +479,7 @@ fn[T : Hash + Eq] SelectionSpecState::unregister_and_dispose(
                   arr.length() * 4 <= arr.capacity() {
                   arr.shrink_to_fit()
                 } else {
-                  arr.release_unused(placeholder=arr[0])
+                  arr.release_unused(placeholder=dead_indicator_atom)
                 }
               }
               None => ()
@@ -854,7 +864,13 @@ fn[T : Hash + Eq] SelectionSpecState::apply_splice(
     }
     rt.exit_scope()
   }
-  splice_array(self.slot_indicators, start, del_len, new_inds)
+  splice_array(
+    self.slot_indicators,
+    start,
+    del_len,
+    new_inds,
+    placeholder=dead_indicator_atom,
+  )
   new_inds
 }
 
@@ -1355,7 +1371,7 @@ pub fn[T : Hash + Eq] create_selection(
                     spec.slot_indicators.shrink_to_fit()
                   } else {
                     spec.slot_indicators.release_unused(
-                      placeholder=spec.slot_indicators[0],
+                      placeholder=dead_indicator_atom,
                     )
                   }
                   spec.finish_auto_reset(plan)

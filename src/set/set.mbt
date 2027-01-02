@@ -270,6 +270,16 @@ pub fn[T] RxSet::size(self : RxSet[T]) -> @core.Atom[Int32] {
 }
 
 ///|
+fn[T] scrub_set_order_tail(arr : Array[T]) -> Unit {
+  if arr.is_empty() ||
+    (arr.capacity() > 64 && arr.length() * 4 <= arr.capacity()) {
+    arr.shrink_to_fit()
+  } else if arr.length() < arr.capacity() {
+    arr.release_unused(placeholder=arr[0])
+  }
+}
+
+///|
 fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
   let items_order : Array[T] = []
   let item_to_idx : Ref[Map[T, Int32]] = Ref(Map([]))
@@ -312,10 +322,7 @@ fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
                   for j = idx; j < items_order.length(); j = j + 1 {
                     item_to_idx.val.set(items_order[j], j)
                   }
-                  if items_order.capacity() > 64 &&
-                    items_order.length() * 4 <= items_order.capacity() {
-                    items_order.shrink_to_fit()
-                  }
+                  scrub_set_order_tail(items_order)
                 }
                 ignore(writer.splice(idx, 1))
               }
@@ -354,10 +361,7 @@ fn[T : Hash + Eq] RxSet::build_list_view(self : RxSet[T]) -> @list.RxList[T] {
                 items_order.shrink_to_fit()
                 writer.clear()
               } else {
-                if items_order.capacity() > 64 &&
-                  items_order.length() * 4 <= items_order.capacity() {
-                  items_order.shrink_to_fit()
-                }
+                scrub_set_order_tail(items_order)
                 writer.replace_data(items_order)
               }
             }

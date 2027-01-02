@@ -426,3 +426,22 @@ test "wb: RxSet releases data, item_atoms, and list view on clear, delete-to-emp
   assert_eq(s.peek_size(), 1)
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: RxSet::to_list scrubs vacated tail slots across non-sparse Delete and Replace" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let (s, lv) = root.with_scope(() => {
+    let s = RxSet::new(rt, ["a", "b", "c", "d", "e", "f"])
+    (s, s.to_list())
+  })
+  assert_eq(lv.to_array(), ["a", "b", "c", "d", "e", "f"])
+  // Delete tail element without crossing 1/4 sparse threshold
+  s.delete("f")
+  assert_eq(lv.to_array(), ["a", "b", "c", "d", "e"])
+  // Replace with slightly shorter set without crossing 1/4 sparse threshold
+  s.replace(["a", "b", "c"])
+  assert_eq(lv.to_array(), ["a", "b", "c"])
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

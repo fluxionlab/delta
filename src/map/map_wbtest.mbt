@@ -385,3 +385,44 @@ test "wb: RxMap releases data, key_sigs, and views on clear, delete-to-empty, an
   assert_eq(m.peek_size(), 1)
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: RxMap views scrub vacated tail slots across non-sparse Delete, Replace, and idx 0 overwrite" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let (m, keys, vals, entries) = root.with_scope(() => {
+    let m = RxMap::new(rt, [
+      ("k0", "v0"),
+      ("k1", "v1"),
+      ("k2", "v2"),
+      ("k3", "v3"),
+      ("k4", "v4"),
+    ])
+    (m, m.keys(), m.values(), m.entries())
+  })
+  assert_eq(keys.peek_length(), 5)
+  assert_eq(vals.peek_length(), 5)
+  assert_eq(entries.peek_length(), 5)
+  // Delete tail element leaving length < capacity, then overwrite idx 0 in place
+  m.delete("k4")
+  m.set("k0", "v0-updated")
+  assert_eq(keys.to_array(), ["k0", "k1", "k2", "k3"])
+  assert_eq(vals.to_array(), ["v0-updated", "v1", "v2", "v3"])
+  assert_eq(entries.to_array(), [
+    ("k0", "v0-updated"),
+    ("k1", "v1"),
+    ("k2", "v2"),
+    ("k3", "v3"),
+  ])
+  // Non-sparse Replace shrink
+  m.replace([("k0", "v0-final"), ("k1", "v1-final"), ("k2", "v2-final")])
+  assert_eq(keys.to_array(), ["k0", "k1", "k2"])
+  assert_eq(vals.to_array(), ["v0-final", "v1-final", "v2-final"])
+  assert_eq(entries.to_array(), [
+    ("k0", "v0-final"),
+    ("k1", "v1-final"),
+    ("k2", "v2-final"),
+  ])
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

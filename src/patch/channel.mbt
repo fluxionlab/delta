@@ -25,6 +25,8 @@ fn[P] remove_patch_sub(subs : Array[PatchSub[P]], token : Int32) -> Unit {
       if subs.is_empty() ||
         (subs.capacity() > 64 && subs.length() * 4 <= subs.capacity()) {
         subs.shrink_to_fit()
+      } else if subs.length() < subs.capacity() {
+        subs.release_unused(placeholder=dead_patch_sub())
       }
       return
     }

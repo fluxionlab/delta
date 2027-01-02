@@ -223,7 +223,13 @@ pub fn[T] create_index_key_selection(
                   }
                   rt.exit_scope()
                 }
-                splice_array(indicators, start, del_len, new_inds)
+                splice_array(
+                  indicators,
+                  start,
+                  del_len,
+                  new_inds,
+                  placeholder=dead_indicator_atom,
+                )
                 ignore(writer.splice(start, del_len, inserted=entries))
                 let new_len = indicators.length()
                 if del_len != ins_len {

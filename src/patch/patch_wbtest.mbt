@@ -356,3 +356,28 @@ test "wb: PatchChannel releases subs capacity on unsub, sparse shrink, and dispo
   root.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: PatchChannel non-tail unsub scrubs shifted tail slot while keeping surviving subscriber" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  let ch : PatchChannel[Int32] = root.with_scope(fn() { PatchChannel::new(rt) })
+  let seen : Array[Int32] = []
+  let (s0, s1, s2) = root.with_scope(fn() {
+    let a = ch.on_patch(fn(ps) { seen.push(ps[0]) })
+    let b = ch.on_patch(fn(ps) { seen.push(ps[0] * 10) })
+    let c = ch.on_patch(fn(ps) { seen.push(ps[0] * 100) })
+    (a, b, c)
+  })
+  // Non-tail unsub followed by tail unsub while s0 remains active
+  s1.dispose()
+  s2.dispose()
+  assert_eq(ch.subs.length(), 1)
+  ch.emit(7)
+  assert_eq(seen, [7])
+  s0.dispose()
+  assert_eq(ch.subs.length(), 0)
+  assert_eq(ch.subs.capacity(), 0)
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

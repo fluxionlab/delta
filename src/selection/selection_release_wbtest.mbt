@@ -88,3 +88,30 @@ test "wb: SelectionSpecState drops slot_indicators and map_capacity_hint after d
   scope.dispose()
   assert_true(rt.diagnostics().is_clean())
 }
+
+///|
+test "wb: selection batch splice shrink and SetAt(0) release unused indicator slots cleanly" {
+  let rt = @core.Runtime::new()
+  let root = rt.create_scope()
+  root.with_scope(() => {
+    let src = @list.RxList::new(rt, ["a", "b", "c", "d", "e", "f"])
+    let sel = @core.Atom::new(rt, Some("a"))
+    let idx_sel = @core.Atom::new(rt, Some(0))
+    let s1 = create_single_selection(src, sel, auto_reset=true)
+    let s2 = create_single_index_key_selection(src, idx_sel, auto_reset=true)
+    // Multi-element shrink (del_len == 2, non-sparse) exercises generic splice_array
+    ignore(src.splice(3, 2))
+    assert_eq(s1.peek_length(), 4)
+    assert_eq(s2.peek_length(), 4)
+    // Single delete + SetAt(0) exercises dead_indicator_atom placeholder decoupling
+    ignore(src.splice(3, 1))
+    src.set(0, "a-replaced")
+    assert_eq(s1.peek_length(), 3)
+    assert_eq(s2.peek_length(), 3)
+    assert_eq(sel.peek(), None)
+    assert_false(s1.peek_at(0).unwrap().1.peek())
+    assert_true(s2.peek_at(0).unwrap().1.peek())
+  })
+  root.dispose()
+  assert_true(rt.diagnostics().is_clean())
+}

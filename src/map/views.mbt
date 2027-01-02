@@ -94,10 +94,7 @@ fn[K : Hash + Eq, V] RxMap::build_keys_view(
                   for j = idx; j < keys_order.length(); j = j + 1 {
                     key_to_idx.val.set(keys_order[j], j)
                   }
-                  if keys_order.capacity() > 64 &&
-                    keys_order.length() * 4 <= keys_order.capacity() {
-                    keys_order.shrink_to_fit()
-                  }
+                  scrub_map_order_tail(keys_order)
                 }
                 ignore(writer.splice(idx, 1))
               }
@@ -133,20 +130,13 @@ fn[K : Hash + Eq, V] RxMap::build_keys_view(
                 }
               }
               keys_order.clear()
-              if next_keys.is_empty() {
-                keys_order.shrink_to_fit()
-              }
               key_to_idx.val = Map([])
               for j = 0; j < next_keys.length(); j = j + 1 {
                 let k = next_keys[j]
                 key_to_idx.val.set(k, j)
                 keys_order.push(k)
               }
-              if !keys_order.is_empty() &&
-                keys_order.capacity() > 64 &&
-                keys_order.length() * 4 <= keys_order.capacity() {
-                keys_order.shrink_to_fit()
-              }
+              scrub_map_order_tail(keys_order)
               writer.replace_data(keys_order)
             }
         }
@@ -154,6 +144,16 @@ fn[K : Hash + Eq, V] RxMap::build_keys_view(
       @patch.PatchApplyResult::Applied
     },
   )
+}
+
+///|
+fn[X] scrub_map_order_tail(arr : Array[X]) -> Unit {
+  if arr.is_empty() ||
+    (arr.capacity() > 64 && arr.length() * 4 <= arr.capacity()) {
+    arr.shrink_to_fit()
+  } else if arr.length() < arr.capacity() {
+    arr.release_unused(placeholder=arr[0])
+  }
 }
 
 ///|
@@ -193,6 +193,9 @@ fn[K : Hash + Eq, V] RxMap::build_values_view(
             match key_to_idx.val.get(key) {
               Some(idx) => {
                 vals_order[idx] = value
+                if idx == 0 && vals_order.length() < vals_order.capacity() {
+                  vals_order.release_unused(placeholder=value)
+                }
                 writer.set(idx, value)
               }
               None => {
@@ -206,6 +209,9 @@ fn[K : Hash + Eq, V] RxMap::build_values_view(
             match key_to_idx.val.get(key) {
               Some(idx) => {
                 vals_order[idx] = new_value
+                if idx == 0 && vals_order.length() < vals_order.capacity() {
+                  vals_order.release_unused(placeholder=new_value)
+                }
                 writer.set(idx, new_value)
               }
               None => ()
@@ -224,11 +230,8 @@ fn[K : Hash + Eq, V] RxMap::build_values_view(
                   for j = idx; j < keys_order.length(); j = j + 1 {
                     key_to_idx.val.set(keys_order[j], j)
                   }
-                  if keys_order.capacity() > 64 &&
-                    keys_order.length() * 4 <= keys_order.capacity() {
-                    keys_order.shrink_to_fit()
-                    vals_order.shrink_to_fit()
-                  }
+                  scrub_map_order_tail(keys_order)
+                  scrub_map_order_tail(vals_order)
                 }
                 ignore(writer.splice(idx, 1))
               }
@@ -279,10 +282,6 @@ fn[K : Hash + Eq, V] RxMap::build_values_view(
               }
               keys_order.clear()
               vals_order.clear()
-              if next_keys.is_empty() {
-                keys_order.shrink_to_fit()
-                vals_order.shrink_to_fit()
-              }
               key_to_idx.val = Map([])
               for j = 0; j < next_keys.length(); j = j + 1 {
                 let k = next_keys[j]
@@ -290,12 +289,8 @@ fn[K : Hash + Eq, V] RxMap::build_values_view(
                 keys_order.push(k)
                 vals_order.push(next_vals[j])
               }
-              if !keys_order.is_empty() &&
-                keys_order.capacity() > 64 &&
-                keys_order.length() * 4 <= keys_order.capacity() {
-                keys_order.shrink_to_fit()
-                vals_order.shrink_to_fit()
-              }
+              scrub_map_order_tail(keys_order)
+              scrub_map_order_tail(vals_order)
               writer.replace_data(vals_order)
             }
         }
@@ -343,6 +338,9 @@ fn[K : Hash + Eq, V] RxMap::build_entries_view(
               Some(idx) => {
                 let pair = (key, value)
                 entries_order[idx] = pair
+                if idx == 0 && entries_order.length() < entries_order.capacity() {
+                  entries_order.release_unused(placeholder=pair)
+                }
                 writer.set(idx, pair)
               }
               None => {
@@ -358,6 +356,9 @@ fn[K : Hash + Eq, V] RxMap::build_entries_view(
               Some(idx) => {
                 let pair = (key, new_value)
                 entries_order[idx] = pair
+                if idx == 0 && entries_order.length() < entries_order.capacity() {
+                  entries_order.release_unused(placeholder=pair)
+                }
                 writer.set(idx, pair)
               }
               None => ()
@@ -376,11 +377,8 @@ fn[K : Hash + Eq, V] RxMap::build_entries_view(
                   for j = idx; j < keys_order.length(); j = j + 1 {
                     key_to_idx.val.set(keys_order[j], j)
                   }
-                  if keys_order.capacity() > 64 &&
-                    keys_order.length() * 4 <= keys_order.capacity() {
-                    keys_order.shrink_to_fit()
-                    entries_order.shrink_to_fit()
-                  }
+                  scrub_map_order_tail(keys_order)
+                  scrub_map_order_tail(entries_order)
                 }
                 ignore(writer.splice(idx, 1))
               }
@@ -431,10 +429,6 @@ fn[K : Hash + Eq, V] RxMap::build_entries_view(
               }
               keys_order.clear()
               entries_order.clear()
-              if next_keys.is_empty() {
-                keys_order.shrink_to_fit()
-                entries_order.shrink_to_fit()
-              }
               key_to_idx.val = Map([])
               for j = 0; j < next_keys.length(); j = j + 1 {
                 let k = next_keys[j]
@@ -442,12 +436,8 @@ fn[K : Hash + Eq, V] RxMap::build_entries_view(
                 keys_order.push(k)
                 entries_order.push(next_entries[j])
               }
-              if !keys_order.is_empty() &&
-                keys_order.capacity() > 64 &&
-                keys_order.length() * 4 <= keys_order.capacity() {
-                keys_order.shrink_to_fit()
-                entries_order.shrink_to_fit()
-              }
+              scrub_map_order_tail(keys_order)
+              scrub_map_order_tail(entries_order)
               writer.replace_data(entries_order)
             }
         }
